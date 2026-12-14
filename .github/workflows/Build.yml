@@ -1,0 +1,102 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Install Android SDK Platform 37
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Restore fixed debug key
+        id: keycache
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: debug-keystore-v1
+
+      - name: Create debug key if missing
+        if: steps.keycache.outputs.cache-hit != 'true'
+        run: >
+          keytool -genkeypair -keystore debug.keystore
+          -storepass android -alias androiddebugkey -keypass android
+          -keyalg RSA -keysize 2048 -validity 10000
+          -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Restore release key
+        uses: actions/cache@v4
+        with:
+          path: my-upload-key.jks
+          key: pixeledge-release-keystore-v1
+
+      - name: Prepare release key
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.STORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > my-upload-key.jks
+            echo "STORE_PASSWORD=$KS_PASS" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$KS_PASS" >> $GITHUB_ENV
+            echo "KEY_ALIAS=${KS_ALIAS:-upload}" >> $GITHUB_ENV
+          else
+            if [ ! -f my-upload-key.jks ]; then
+              keytool -genkeypair -keystore my-upload-key.jks \
+                -storepass pixeledgerelease123 -alias upload -keypass pixeledgerelease123 \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=PixelEdge,O=PixelEdge,C=IN"
+            fi
+            echo "STORE_PASSWORD=pixeledgerelease123" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=pixeledgerelease123" >> $GITHUB_ENV
+            echo "KEY_ALIAS=upload" >> $GITHUB_ENV
+          fi
+
+      - name: Build debug APK
+        run: >
+          ./gradlew assembleDebug --no-daemon
+          -PciVersionCode=${{ github.run_number }}
+          -PciVersionName=1.0.${{ github.run_number }}
+
+      - name: Build release APK
+        run: >
+          ./gradlew assembleRelease --no-daemon
+          -PciVersionCode=${{ github.run_number }}
+          -PciVersionName=1.0.${{ github.run_number }}
+
+      - name: Rename APKs
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk PixelEdge-v1.0.${{ github.run_number }}-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk PixelEdge-v1.0.${{ github.run_number }}-debug.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PixelEdge v1.0.${{ github.run_number }}
+          files: |
+            PixelEdge-v1.0.${{ github.run_number }}-release.apk
+            PixelEdge-v1.0.${{ github.run_number }}-debug.apk
+            
