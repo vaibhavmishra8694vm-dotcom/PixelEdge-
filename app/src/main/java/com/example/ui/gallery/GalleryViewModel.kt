@@ -1,0 +1,315 @@
+package com.example.ui.gallery
+
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import com.example.core.common.AppConstants
+import com.example.core.common.AppResult
+import com.example.core.common.DispatcherProvider
+import com.example.core.common.ErrorReason
+import com.example.data.repository.GalleryQueryEngine
+import com.example.data.repository.MediaRepository
+import com.example.data.repository.SettingsRepository
+import com.example.domain.model.GallerySortOrder
+import com.example.domain.model.MediaPermissionState
+import com.example.domain.model.PhotoAsset
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class GalleryViewModel(
+    private val mediaRepository: MediaRepository,
+    private val settingsRepository: SettingsRepository,
+    private val dispatchers: DispatcherProvider,
+    private val savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    private var rawLibrary: List<PhotoAsset> = emptyList()
+    private var mediaObserverJob: Job? = null
+    private var loadLibraryJob: Job? = null
+
+    private val _uiState = MutableStateFlow(
+        GalleryUiState(
+            selectedAlbumId = savedStateHandle[KEY_SELECTED_ALBUM] ?: AppConstants.ALBUM_ALL_ID,
+            searchQuery = savedStateHandle[KEY_SEARCH_QUERY] ?: "",
+            isSearchActive = savedStateHandle[KEY_SEARCH_ACTIVE] ?: false,
+            viewMode = savedStateHandle.get<String>(KEY_VIEW_MODE)
+                ?.let { runCatching { GalleryViewMode.valueOf(it) }.getOrNull() }
+                ?: GalleryViewMode.GRID,
+            savedScrollIndex = savedStateHandle[KEY_SCROLL_INDEX] ?: 0,
+            savedScrollOffset = savedStateHandle[KEY_SCROLL_OFFSET] ?: 0
+        )
+    )
+    val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
+
+    private val _effects = MutableSharedFlow<GalleryEffect>(extraBufferCapacity = 8)
+    val effects: SharedFlow<GalleryEffect> = _effects.asSharedFlow()
+
+    var hasRequestedPermission: Boolean
+        get() = savedStateHandle[KEY_HAS_REQUESTED_PERM] ?: false
+        set(value) {
+            savedStateHandle[KEY_HAS_REQUESTED_PERM] = value
+        }
+
+    init {
+        observeSettings()
+    }
+
+    private fun observeSettings() {
+        viewModelScope.launch {
+            settingsRepository.settings.collectLatest { settings ->
+                _uiState.update { current ->
+                    current.copy(
+                        sortOrder = settings.defaultSortOrder,
+                        gridColumns = settings.gridColumns
+                    )
+                }
+                recomputeDisplayedPhotos()
+            }
+        }
+    }
+
+    fun onPermissionStateEvaluated(newState: MediaPermissionState) {
+        val previous = _uiState.value.permissionState
+        _uiState.update { it.copy(permissionState = newState) }
+
+        val hasAccess = newState == MediaPermissionState.GRANTED_FULL ||
+            newState == MediaPermissionState.GRANTED_PARTIAL
+
+        if (hasAccess) {
+            startObservingMediaStore()
+            if (previous != newState || rawLibrary.isEmpty()) {
+                refreshLibrary()
+            }
+        } else {
+            stopObservingMediaStore()
+            rawLibrary = emptyList()
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    albums = emptyList(),
+                    displayedPhotos = emptyList(),
+                    totalLibraryCount = 0,
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
+    fun refreshLibrary() {
+        val perm = _uiState.value.permissionState
+        if (perm != MediaPermissionState.GRANTED_FULL && perm != MediaPermissionState.GRANTED_PARTIAL) {
+            return
+        }
+
+        loadLibraryJob?.cancel()
+        loadLibraryJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = rawLibrary.isEmpty(), errorMessage = null, storageUnavailable = false) }
+            when (val result = mediaRepository.loadAllPhotos()) {
+                is AppResult.Success -> {
+                    rawLibrary = result.data
+                    recomputeDisplayedPhotos(loading = false)
+                }
+                is AppResult.Error -> {
+                    if (result.reason == ErrorReason.PERMISSION_DENIED) {
+                        rawLibrary = emptyList()
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                permissionState = MediaPermissionState.DENIED,
+                                albums = emptyList(),
+                                displayedPhotos = emptyList(),
+                                totalLibraryCount = 0
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                storageUnavailable = result.reason == ErrorReason.STORAGE_UNAVAILABLE,
+                                errorMessage = result.message
+                            )
+                        }
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun selectAlbum(albumId: String) {
+        savedStateHandle[KEY_SELECTED_ALBUM] = albumId
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        _uiState.update {
+            it.copy(
+                selectedAlbumId = albumId,
+                savedScrollIndex = 0,
+                savedScrollOffset = 0
+            )
+        }
+        recomputeDisplayedPhotos()
+    }
+
+    fun updateSearchQuery(query: String) {
+        savedStateHandle[KEY_SEARCH_QUERY] = query
+        _uiState.update { it.copy(searchQuery = query) }
+        recomputeDisplayedPhotos()
+    }
+
+    fun setSearchActive(active: Boolean) {
+        savedStateHandle[KEY_SEARCH_ACTIVE] = active
+        if (!active) {
+            savedStateHandle[KEY_SEARCH_QUERY] = ""
+            _uiState.update { it.copy(isSearchActive = false, searchQuery = "") }
+            recomputeDisplayedPhotos()
+        } else {
+            _uiState.update { it.copy(isSearchActive = true) }
+        }
+    }
+
+    fun toggleViewMode() {
+        val next = if (_uiState.value.viewMode == GalleryViewMode.GRID) {
+            GalleryViewMode.LIST
+        } else {
+            GalleryViewMode.GRID
+        }
+        savedStateHandle[KEY_VIEW_MODE] = next.name
+        _uiState.update { it.copy(viewMode = next) }
+    }
+
+    fun updateSortOrder(order: GallerySortOrder) {
+        viewModelScope.launch {
+            settingsRepository.updateSortOrder(order)
+        }
+    }
+
+    fun saveScrollPosition(firstVisibleIndex: Int, firstVisibleOffset: Int) {
+        savedStateHandle[KEY_SCROLL_INDEX] = firstVisibleIndex
+        savedStateHandle[KEY_SCROLL_OFFSET] = firstVisibleOffset
+    }
+
+    fun inspectPhotoExif(photo: PhotoAsset) {
+        _uiState.update { it.copy(exifInspector = ExifInspectorState.Loading(photo)) }
+        viewModelScope.launch {
+            when (val result = mediaRepository.readExif(photo)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(exifInspector = ExifInspectorState.Loaded(photo, result.data))
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update {
+                        it.copy(exifInspector = ExifInspectorState.Error(photo, result.message))
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun dismissExifInspector() {
+        _uiState.update { it.copy(exifInspector = ExifInspectorState.Hidden) }
+    }
+
+    fun onPhotoClicked(photo: PhotoAsset) {
+        _effects.tryEmit(GalleryEffect.OpenEditor(photo.uriString))
+    }
+
+    fun onSafDocumentPicked(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            mediaRepository.persistSafPermission(uri)
+            when (val resolved = mediaRepository.resolveExternalUri(uri)) {
+                is AppResult.Success -> _effects.emit(GalleryEffect.OpenEditor(resolved.data.uriString))
+                is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(resolved.message))
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    private fun recomputeDisplayedPhotos(loading: Boolean = _uiState.value.isLoading) {
+        val currentState = _uiState.value
+        val snapshot = rawLibrary
+        viewModelScope.launch {
+            val computed = withContext(dispatchers.default) {
+                val albums = GalleryQueryEngine.buildAlbumFolders(snapshot)
+                val validAlbumId = if (albums.any { it.id == currentState.selectedAlbumId }) {
+                    currentState.selectedAlbumId
+                } else {
+                    AppConstants.ALBUM_ALL_ID
+                }
+                val filtered = GalleryQueryEngine.filterAndSort(
+                    photos = snapshot,
+                    selectedAlbumId = validAlbumId,
+                    searchQuery = currentState.searchQuery,
+                    sortOrder = currentState.sortOrder,
+                    cameraModelCache = mediaRepository.getCachedCameraModels()
+                )
+                Triple(albums, validAlbumId, filtered)
+            }
+
+            _uiState.update {
+                it.copy(
+                    isLoading = loading,
+                    albums = computed.first,
+                    selectedAlbumId = computed.second,
+                    displayedPhotos = computed.third,
+                    totalLibraryCount = snapshot.size
+                )
+            }
+        }
+    }
+
+    private fun startObservingMediaStore() {
+        if (mediaObserverJob?.isActive == true) return
+        mediaObserverJob = viewModelScope.launch {
+            mediaRepository.observeLibraryChanges().collect {
+                refreshLibrary()
+            }
+        }
+    }
+
+    private fun stopObservingMediaStore() {
+        mediaObserverJob?.cancel()
+        mediaObserverJob = null
+    }
+
+    companion object {
+        private const val KEY_SELECTED_ALBUM = "gallery_selected_album"
+        private const val KEY_SEARCH_QUERY = "gallery_search_query"
+        private const val KEY_SEARCH_ACTIVE = "gallery_search_active"
+        private const val KEY_VIEW_MODE = "gallery_view_mode"
+        private const val KEY_SCROLL_INDEX = "gallery_scroll_index"
+        private const val KEY_SCROLL_OFFSET = "gallery_scroll_offset"
+        private const val KEY_HAS_REQUESTED_PERM = "gallery_has_requested_permission"
+
+        fun provideFactory(
+            mediaRepository: MediaRepository,
+            settingsRepository: SettingsRepository,
+            dispatchers: DispatcherProvider
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                return GalleryViewModel(
+                    mediaRepository = mediaRepository,
+                    settingsRepository = settingsRepository,
+                    dispatchers = dispatchers,
+                    savedStateHandle = extras.createSavedStateHandle()
+                ) as T
+            }
+        }
+    }
+}

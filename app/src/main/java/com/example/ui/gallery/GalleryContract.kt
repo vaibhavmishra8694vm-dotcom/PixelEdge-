@@ -1,0 +1,44 @@
+package com.example.ui.gallery
+
+import com.example.core.common.AppConstants
+import com.example.domain.model.AlbumFolder
+import com.example.domain.model.ExifSummary
+import com.example.domain.model.GallerySortOrder
+import com.example.domain.model.MediaPermissionState
+import com.example.domain.model.PhotoAsset
+
+enum class GalleryViewMode {
+    GRID,
+    LIST
+}
+
+sealed interface ExifInspectorState {
+    data object Hidden : ExifInspectorState
+    data class Loading(val photo: PhotoAsset) : ExifInspectorState
+    data class Loaded(val photo: PhotoAsset, val summary: ExifSummary) : ExifInspectorState
+    data class Error(val photo: PhotoAsset, val message: String) : ExifInspectorState
+}
+
+data class GalleryUiState(
+    val permissionState: MediaPermissionState = MediaPermissionState.DENIED,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val storageUnavailable: Boolean = false,
+    val albums: List<AlbumFolder> = emptyList(),
+    val selectedAlbumId: String = AppConstants.ALBUM_ALL_ID,
+    val displayedPhotos: List<PhotoAsset> = emptyList(),
+    val totalLibraryCount: Int = 0,
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val sortOrder: GallerySortOrder = GallerySortOrder.DATE_MODIFIED_DESC,
+    val gridColumns: Int = AppConstants.DEFAULT_GRID_COLUMNS,
+    val viewMode: GalleryViewMode = GalleryViewMode.GRID,
+    val savedScrollIndex: Int = 0,
+    val savedScrollOffset: Int = 0,
+    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden
+)
+
+sealed interface GalleryEffect {
+    data class OpenEditor(val uriString: String) : GalleryEffect
+    data class ShowMessage(val message: String) : GalleryEffect
+}
