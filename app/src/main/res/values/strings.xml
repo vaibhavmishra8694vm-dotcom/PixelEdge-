@@ -98,6 +98,18 @@
     <string name="editor_blend_mode">BLEND</string>
     <string name="editor_node_move_earlier">Move node earlier</string>
     <string name="editor_node_move_later">Move node later</string>
+    <string name="editor_mode_tune">Tune</string>
+    <string name="editor_mode_inspect">Pan / Zoom</string>
+    <string name="editor_mode_toggle">Switch between tune gestures and pan inspection</string>
+    <string name="editor_node_options">Node &amp; recipe options</string>
+    <string name="editor_node_options_title">Node &amp; Recipe Options</string>
+    <string name="editor_node_order">STACK ORDER</string>
+    <string name="editor_recipe_actions">RECIPE &amp; STACK</string>
+    <string name="editor_reset_param">Reset active parameter</string>
+    <string name="editor_hold_compare">Hold to compare original</string>
+    <string name="editor_gesture_hint">↕ Swipe vertically to choose param  •  ↔ Drag horizontally to adjust</string>
+    <string name="editor_inspect_hint">Pinch or drag to inspect  •  Double-tap to reset zoom</string>
+    <string name="editor_node_disabled_tag">OFF</string>
 
     <!-- Settings -->
     <string name="settings_title">Studio Settings</string>

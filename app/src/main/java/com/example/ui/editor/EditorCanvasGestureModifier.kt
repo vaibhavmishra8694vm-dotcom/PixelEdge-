@@ -1,0 +1,207 @@
+package com.example.ui.editor
+
+import android.os.SystemClock
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.runtime.State
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.unit.IntSize
+import com.example.core.graph.EditNodeId
+
+/**
+ * Unified conflict-free pointer gesture modifier for the full-screen darkroom canvas:
+ * - Two-finger pinch/pan always zooms & pans seamlessly without touching parameters.
+ * - Single-finger drag in [EditorInteractionMode.TUNE] at 1x zoom locks dominant axis:
+ *   vertical selects active tool parameters (with haptic ticks), horizontal tunes live value.
+ * - Single-finger drag when zoomed or in [EditorInteractionMode.INSPECT] pans smoothly.
+ * - Double-tap cleanly toggles 1x <-> 2.5x zoom without interfering with drag gestures.
+ */
+fun Modifier.studioCanvasGestures(
+    gestureKey: Any,
+    latestState: State<EditorUiState>,
+    latestCanvasSize: State<IntSize>,
+    axisSlopPx: Float,
+    verticalStepPx: Float,
+    doubleTapSlopPx: Float,
+    haptic: HapticFeedback,
+    onViewportChanged: (CanvasViewportState) -> Unit,
+    onGestureStarted: (GestureAxisLock) -> Unit,
+    onGestureEnded: () -> Unit,
+    onSelectParamIndex: (Int) -> Unit,
+    onApplyParamValue: (Float) -> Unit
+): Modifier = pointerInput(gestureKey) {
+    var lastTapTimeMs = 0L
+    var lastTapPos = Offset.Zero
+
+    awaitEachGesture {
+        val firstDown = awaitFirstDown(requireUnconsumed = false)
+        val downPos = firstDown.position
+        var prevPos = downPos
+        var totalDx = 0f
+        var totalDy = 0f
+        var axisLock = GestureAxisLock.NONE
+        var isMultiTouch = false
+        var didPan = false
+        var verticalAccumDy = 0f
+        var liveParamIndex = 0
+        var dragStartValue = 0f
+        var dragStartDx = 0f
+        var lastAppliedValue = 0f
+        var lockedSpec: AdjustableParamSpec? = null
+
+        while (true) {
+            val event = awaitPointerEvent()
+            val pressed = event.changes.filter { it.pressed }
+            if (pressed.isEmpty()) break
+
+            val snapshot = latestState.value
+            val size = latestCanvasSize.value
+
+            if (pressed.size >= 2) {
+                if (!isMultiTouch) {
+                    isMultiTouch = true
+                    if (axisLock != GestureAxisLock.NONE) {
+                        axisLock = GestureAxisLock.NONE
+                        onGestureEnded()
+                    }
+                }
+                val zoom = event.calculateZoom()
+                val pan = event.calculatePan()
+                if (zoom != 1f || pan != Offset.Zero) {
+                    val nextViewport = EditorGestureEngine.computeClampedViewport(
+                        current = snapshot.viewport,
+                        zoomFactor = zoom,
+                        panDeltaX = pan.x,
+                        panDeltaY = pan.y,
+                        canvasWidthPx = size.width.toFloat(),
+                        canvasHeightPx = size.height.toFloat()
+                    )
+                    onViewportChanged(nextViewport)
+                }
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                continue
+            }
+
+            if (isMultiTouch) {
+                prevPos = pressed.first().position
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                continue
+            }
+
+            val change = pressed.first()
+            val delta = change.position - prevPos
+            prevPos = change.position
+            if (delta == Offset.Zero) continue
+
+            totalDx += delta.x
+            totalDy += delta.y
+
+            val singleFingerPan = EditorGestureEngine.shouldSingleFingerPan(
+                interactionMode = snapshot.interactionMode,
+                viewport = snapshot.viewport
+            )
+
+            if (singleFingerPan) {
+                if (didPan || totalDx * totalDx + totalDy * totalDy > axisSlopPx * axisSlopPx) {
+                    didPan = true
+                    val nextViewport = EditorGestureEngine.computeClampedViewport(
+                        current = snapshot.viewport,
+                        zoomFactor = 1f,
+                        panDeltaX = delta.x,
+                        panDeltaY = delta.y,
+                        canvasWidthPx = size.width.toFloat(),
+                        canvasHeightPx = size.height.toFloat()
+                    )
+                    onViewportChanged(nextViewport)
+                    change.consume()
+                }
+                continue
+            }
+
+            val graph = snapshot.historyState.currentGraph
+            val node = graph.findNode(snapshot.selectedNodeId ?: EditNodeId(""))
+                ?: graph.nodes.firstOrNull()
+            val params = node?.let { EditorGestureEngine.paramsForNode(it) }.orEmpty()
+            if (node == null || params.isEmpty()) continue
+
+            if (axisLock == GestureAxisLock.NONE) {
+                val nextLock = EditorGestureEngine.determineAxisLock(
+                    dx = totalDx,
+                    dy = totalDy,
+                    slopPx = axisSlopPx
+                )
+                if (nextLock != GestureAxisLock.NONE) {
+                    axisLock = nextLock
+                    liveParamIndex = snapshot.selectedParamIndex.coerceIn(0, params.lastIndex)
+                    verticalAccumDy = 0f
+                    val spec = params[liveParamIndex]
+                    lockedSpec = spec
+                    dragStartValue = EditorGestureEngine.readParamValue(node, spec)
+                    lastAppliedValue = dragStartValue
+                    dragStartDx = totalDx
+                    onGestureStarted(axisLock)
+                    change.consume()
+                }
+                continue
+            }
+
+            when (axisLock) {
+                GestureAxisLock.VERTICAL_SELECT -> {
+                    verticalAccumDy += delta.y
+                    val step = EditorGestureEngine.stepVerticalSelection(
+                        currentIndex = liveParamIndex,
+                        paramCount = params.size,
+                        accumulatedDyPx = verticalAccumDy,
+                        stepThresholdPx = verticalStepPx
+                    )
+                    verticalAccumDy = step.remainingDyPx
+                    if (step.stepped) {
+                        liveParamIndex = step.newIndex
+                        onSelectParamIndex(step.newIndex)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    change.consume()
+                }
+                GestureAxisLock.HORIZONTAL_ADJUST -> {
+                    val spec = lockedSpec ?: params[liveParamIndex.coerceIn(0, params.lastIndex)]
+                    val nextVal = EditorGestureEngine.computeHorizontalValue(
+                        startValue = dragStartValue,
+                        totalDxPx = totalDx - dragStartDx,
+                        canvasWidthPx = size.width.toFloat(),
+                        spec = spec
+                    )
+                    if (EditorGestureEngine.crossedDefaultValue(lastAppliedValue, nextVal, spec)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    lastAppliedValue = nextVal
+                    onApplyParamValue(nextVal)
+                    change.consume()
+                }
+                GestureAxisLock.NONE -> Unit
+            }
+        }
+
+        if (axisLock != GestureAxisLock.NONE) {
+            onGestureEnded()
+        } else if (!isMultiTouch && !didPan) {
+            val now = SystemClock.uptimeMillis()
+            val tapDist = (downPos - lastTapPos).getDistance()
+            if (now - lastTapTimeMs in 40L..290L && tapDist <= doubleTapSlopPx) {
+                lastTapTimeMs = 0L
+                val toggled = EditorGestureEngine.toggleDoubleTapZoom(latestState.value.viewport)
+                onViewportChanged(toggled)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } else {
+                lastTapTimeMs = now
+                lastTapPos = downPos
+            }
+        }
+    }
+}

@@ -1,0 +1,105 @@
+package com.example.ui.editor
+
+import android.graphics.Bitmap
+import com.example.core.gpu.GpuRenderTelemetry
+import com.example.core.gpu.ImagePyramidPlan
+import com.example.core.gpu.TileGridPlan
+import com.example.core.gpu.TileMemoryBudget
+import com.example.core.graph.EditGraph
+import com.example.core.graph.EditHistoryState
+import com.example.core.graph.EditNodeId
+import com.example.core.imaging.ColorPipelineTransform
+import com.example.core.imaging.ImageMetadataDescriptor
+import com.example.core.ml.DeviceHardwareProfile
+import com.example.ui.gallery.ExifInspectorState
+
+/**
+ * Primary single-finger interaction mode over the full-screen canvas.
+ * - [TUNE]: Vertical swipe switches active tool parameter; horizontal swipe adjusts value live.
+ * - [INSPECT]: Single-finger drag pans across the canvas (2-finger pinch-zoom works in BOTH modes).
+ */
+enum class EditorInteractionMode {
+    TUNE,
+    INSPECT
+}
+
+/**
+ * Dominant-axis lock acquired during a single-finger Tune drag so diagonal jitter never
+ * accidentally switches parameters mid-adjustment.
+ */
+enum class GestureAxisLock {
+    NONE,
+    VERTICAL_SELECT,
+    HORIZONTAL_ADJUST
+}
+
+/**
+ * Persisted viewport zoom and pan offset (in canvas pixels) for the studio preview canvas.
+ */
+data class CanvasViewportState(
+    val scale: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f
+) {
+    val isZoomed: Boolean
+        get() = scale > 1.05f
+}
+
+/**
+ * Transient HUD visibility state driven by live canvas gestures.
+ */
+data class ActiveGestureOverlayState(
+    val isDragging: Boolean = false,
+    val axisLock: GestureAxisLock = GestureAxisLock.NONE,
+    val showParamHud: Boolean = false,
+    val hasInteractedWithGesture: Boolean = false
+)
+
+sealed interface EditorCanvasState {
+    data object Loading : EditorCanvasState
+
+    data class Ready(
+        val bitmap: Bitmap,
+        val descriptor: ImageMetadataDescriptor,
+        val colorTransform: ColorPipelineTransform,
+        val pyramidPlan: ImagePyramidPlan,
+        val tileGridPlan: TileGridPlan,
+        val budget: TileMemoryBudget,
+        val displayName: String,
+        val graph: EditGraph
+    ) : EditorCanvasState
+
+    data class Error(val message: String) : EditorCanvasState
+}
+
+data class EditorUiState(
+    val uriString: String = "",
+    val canvasState: EditorCanvasState = EditorCanvasState.Loading,
+    val hardwareProfile: DeviceHardwareProfile? = null,
+    val gpuTelemetry: GpuRenderTelemetry = GpuRenderTelemetry(),
+    val historyState: EditHistoryState = EditHistoryState(
+        currentGraph = EditGraph.defaultStudioGraph(""),
+        canUndo = false,
+        canRedo = false,
+        undoDepth = 0,
+        redoDepth = 0,
+        showBeforeOriginal = false,
+        snapshots = emptyList(),
+        lastActionLabel = "Initial"
+    ),
+    val selectedNodeId: EditNodeId? = null,
+    val selectedParamIndex: Int = 0,
+    val interactionMode: EditorInteractionMode = EditorInteractionMode.TUNE,
+    val viewport: CanvasViewportState = CanvasViewportState(),
+    val gestureOverlay: ActiveGestureOverlayState = ActiveGestureOverlayState(),
+    val showNodeOptionsSheet: Boolean = false,
+    val showSnapshotsSheet: Boolean = false,
+    val showGridOverlay: Boolean = false,
+    val showTelemetryHud: Boolean = false,
+    val isDraftPinned: Boolean = false,
+    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden
+)
+
+sealed interface EditorEffect {
+    data class ShowMessage(val message: String) : EditorEffect
+}

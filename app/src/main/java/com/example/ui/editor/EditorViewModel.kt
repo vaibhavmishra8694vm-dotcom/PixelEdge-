@@ -10,21 +10,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.core.common.AppResult
 import com.example.core.gpu.GpuRenderTelemetry
-import com.example.core.gpu.ImagePyramidPlan
-import com.example.core.gpu.TileGridPlan
-import com.example.core.gpu.TileMemoryBudget
 import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.BlendMode
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
-import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.NodeParamValue
 import com.example.core.graph.PxeRecipeCodec
-import com.example.core.imaging.ColorPipelineTransform
-import com.example.core.imaging.ImageMetadataDescriptor
 import com.example.core.imaging.PyramidProxyGenerator
-import com.example.core.ml.DeviceHardwareProfile
 import com.example.core.ml.HardwareProfileInspector
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
@@ -46,76 +39,39 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-sealed interface EditorCanvasState {
-    data object Loading : EditorCanvasState
-    data class Ready(
-        val bitmap: Bitmap,
-        val descriptor: ImageMetadataDescriptor,
-        val colorTransform: ColorPipelineTransform,
-        val pyramidPlan: ImagePyramidPlan,
-        val tileGridPlan: TileGridPlan,
-        val budget: TileMemoryBudget,
-        val displayName: String,
-        val graph: EditGraph
-    ) : EditorCanvasState
-
-    data class Error(val message: String) : EditorCanvasState
-}
-
-data class EditorUiState(
-    val uriString: String = "",
-    val canvasState: EditorCanvasState = EditorCanvasState.Loading,
-    val hardwareProfile: DeviceHardwareProfile? = null,
-    val gpuTelemetry: GpuRenderTelemetry = GpuRenderTelemetry(),
-    val historyState: EditHistoryState = EditHistoryState(
-        currentGraph = EditGraph.defaultStudioGraph(""),
-        canUndo = false,
-        canRedo = false,
-        undoDepth = 0,
-        redoDepth = 0,
-        showBeforeOriginal = false,
-        snapshots = emptyList(),
-        lastActionLabel = "Initial"
-    ),
-    val selectedNodeId: EditNodeId? = null,
-    val showGraphDock: Boolean = false,
-    val showSnapshotsSheet: Boolean = false,
-    val showGridOverlay: Boolean = false,
-    val showTelemetryHud: Boolean = true,
-    val isDraftPinned: Boolean = false,
-    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden
-)
-
-sealed interface EditorEffect {
-    data class ShowMessage(val message: String) : EditorEffect
-}
-
 class EditorViewModel(
     private val pyramidProxyGenerator: PyramidProxyGenerator,
     private val mediaRepository: MediaRepository,
     private val projectDraftRepository: ProjectDraftRepository,
     private val hardwareProfileInspector: HardwareProfileInspector,
     val memoryPressureEvents: SharedFlow<Int>,
-    private val savedStateHandle: SavedStateHandle
+    savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+
+    private val stateStore = EditorSavedStateStore(savedStateHandle)
 
     private val photoUriString: String = savedStateHandle
         .get<String>(PixelEdgeRoutes.ARG_PHOTO_URI)
         .orEmpty()
 
-    private val initialGraph: EditGraph = restoreGraphFromSavedState()
+    private val initialGraph: EditGraph = stateStore.restoreGraph()
         ?: EditGraph.defaultStudioGraph(photoUriString)
 
     private val historyManager = EditGraphHistoryManager(
         initialGraph = initialGraph,
-        initialShowBeforeOriginal = savedStateHandle.get<Boolean>(KEY_BEFORE_AFTER) ?: false
+        initialShowBeforeOriginal = stateStore.restoreBeforeAfter()
     )
+
+    private val initialSelectedNodeId: EditNodeId? = stateStore.restoreSelectedNodeId(initialGraph)
 
     private val _uiState = MutableStateFlow(
         EditorUiState(
             uriString = photoUriString,
             historyState = historyManager.state(),
-            selectedNodeId = initialGraph.nodes.firstOrNull()?.id
+            selectedNodeId = initialSelectedNodeId,
+            selectedParamIndex = stateStore.restoreSelectedParamIndex(initialGraph, initialSelectedNodeId),
+            interactionMode = stateStore.restoreInteractionMode(),
+            viewport = stateStore.restoreViewport()
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -131,11 +87,6 @@ class EditorViewModel(
         observeHardwareProfile()
         observeDraftStatus()
         loadFullResolutionPreview()
-    }
-
-    private fun restoreGraphFromSavedState(): EditGraph? {
-        val raw = savedStateHandle.get<String>(KEY_ACTIVE_PXE_JSON) ?: return null
-        return (PxeRecipeCodec.decode(raw) as? AppResult.Success)?.data?.graph
     }
 
     private fun observeHardwareProfile() {
@@ -157,9 +108,7 @@ class EditorViewModel(
 
     fun loadFullResolutionPreview() {
         if (photoUriString.isBlank()) {
-            _uiState.update {
-                it.copy(canvasState = EditorCanvasState.Error("No image URI was provided."))
-            }
+            _uiState.update { it.copy(canvasState = EditorCanvasState.Error("No image URI was provided.")) }
             return
         }
 
@@ -172,8 +121,7 @@ class EditorViewModel(
             val hw = hardwareProfileInspector.ensureProbed()
             val uri = Uri.parse(photoUriString)
 
-            // Restore persisted Room draft (if no newer SavedStateHandle edit) & snapshots off main thread
-            if (savedStateHandle.get<String>(KEY_ACTIVE_PXE_JSON) == null) {
+            if (!stateStore.hasSavedGraph()) {
                 val persistedDraft = projectDraftRepository.getDraftByUri(photoUriString)
                 val restored = persistedDraft?.graphJson?.let { json ->
                     (PxeRecipeCodec.decode(json) as? AppResult.Success)?.data?.graph
@@ -192,16 +140,13 @@ class EditorViewModel(
             val displayName = when (resolvedMeta) {
                 is AppResult.Success -> resolvedMeta.data.displayName
                 is AppResult.Error -> {
-                    _uiState.update {
-                        it.copy(canvasState = EditorCanvasState.Error(resolvedMeta.message))
-                    }
+                    _uiState.update { it.copy(canvasState = EditorCanvasState.Error(resolvedMeta.message)) }
                     return@launch
                 }
                 AppResult.Loading -> "Image"
             }
 
             val budget = TilePyramidScheduler.computeBudget(hw)
-
             when (val sessionResult = pyramidProxyGenerator.prepareStudioSession(uri, budget)) {
                 is AppResult.Success -> {
                     val session = sessionResult.data
@@ -223,10 +168,8 @@ class EditorViewModel(
                         )
                     }
                 }
-                is AppResult.Error -> {
-                    _uiState.update {
-                        it.copy(canvasState = EditorCanvasState.Error(sessionResult.message))
-                    }
+                is AppResult.Error -> _uiState.update {
+                    it.copy(canvasState = EditorCanvasState.Error(sessionResult.message))
                 }
                 AppResult.Loading -> Unit
             }
@@ -237,48 +180,125 @@ class EditorViewModel(
         _uiState.update { it.copy(gpuTelemetry = telemetry) }
     }
 
-    fun toggleGraphDock() {
+    fun selectNode(nodeId: EditNodeId) {
+        val currentState = _uiState.value
+        val nextParamIndex = if (currentState.selectedNodeId == nodeId) {
+            stateStore.clampParamIndex(currentState.historyState.currentGraph, nodeId, currentState.selectedParamIndex)
+        } else {
+            0
+        }
+        stateStore.saveSelectedNode(nodeId, nextParamIndex)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
         _uiState.update { state ->
-            val nextOpen = !state.showGraphDock
-            val selected = state.selectedNodeId ?: state.historyState.currentGraph.nodes.firstOrNull()?.id
-            state.copy(showGraphDock = nextOpen, selectedNodeId = selected)
+            state.copy(
+                selectedNodeId = nodeId,
+                selectedParamIndex = nextParamIndex,
+                interactionMode = EditorInteractionMode.TUNE,
+                gestureOverlay = state.gestureOverlay.copy(showParamHud = true)
+            )
         }
     }
 
-    fun selectNode(nodeId: EditNodeId) {
-        _uiState.update { it.copy(selectedNodeId = nodeId) }
+    fun selectParameterIndex(index: Int) {
+        val state = _uiState.value
+        val clamped = stateStore.clampParamIndex(state.historyState.currentGraph, state.selectedNodeId, index)
+        stateStore.saveSelectedParamIndex(clamped)
+        _uiState.update { current ->
+            current.copy(
+                selectedParamIndex = clamped,
+                gestureOverlay = current.gestureOverlay.copy(showParamHud = true)
+            )
+        }
     }
 
-    fun updateNodeFloatParam(
-        nodeId: EditNodeId,
-        paramKey: String,
-        value: Float,
-        actionLabel: String
-    ) {
-        val next = historyManager.state().currentGraph.updateParameter(
-            nodeId = nodeId,
-            key = paramKey,
-            value = NodeParamValue.FloatValue(value)
-        )
-        historyManager.commit(next, actionLabel = actionLabel, coalesceSameAction = true)
+    fun applyActiveParameterValue(value: Float) {
+        val state = _uiState.value
+        val graph = state.historyState.currentGraph
+        val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
+        val params = EditorGestureEngine.paramsForNode(node)
+        val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
+        val clamped = value.coerceIn(spec.min, spec.max)
+        val nextGraph = if (spec.isOpacity) {
+            graph.setNodeOpacity(node.id, clamped)
+        } else {
+            graph.updateParameter(node.id, spec.key, NodeParamValue.FloatValue(clamped))
+        }
+        historyManager.commit(nextGraph, actionLabel = "${node.label}: ${spec.label}", coalesceSameAction = true)
         syncHistoryToUiState(scheduleAutoSave = true)
     }
+
+    fun resetActiveParameter() {
+        val state = _uiState.value
+        val graph = state.historyState.currentGraph
+        val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
+        val params = EditorGestureEngine.paramsForNode(node)
+        val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
+        val nextGraph = if (spec.isOpacity) {
+            graph.setNodeOpacity(node.id, spec.defaultValue)
+        } else {
+            graph.updateParameter(node.id, spec.key, NodeParamValue.FloatValue(spec.defaultValue))
+        }
+        historyManager.commit(nextGraph, actionLabel = "Reset ${spec.label}")
+        syncHistoryToUiState(scheduleAutoSave = true)
+        _uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
+    }
+
+    fun onGestureStarted(axisLock: GestureAxisLock) {
+        _uiState.update { state ->
+            state.copy(
+                gestureOverlay = state.gestureOverlay.copy(
+                    isDragging = true,
+                    axisLock = axisLock,
+                    showParamHud = true,
+                    hasInteractedWithGesture = true
+                )
+            )
+        }
+    }
+
+    fun onGestureEnded() {
+        _uiState.update { state ->
+            state.copy(gestureOverlay = state.gestureOverlay.copy(isDragging = false, axisLock = GestureAxisLock.NONE))
+        }
+    }
+
+    fun hideParamHud() {
+        _uiState.update { state ->
+            if (state.gestureOverlay.isDragging) state
+            else state.copy(gestureOverlay = state.gestureOverlay.copy(showParamHud = false))
+        }
+    }
+
+    fun toggleInteractionMode() {
+        val nextMode = if (_uiState.value.interactionMode == EditorInteractionMode.TUNE) {
+            EditorInteractionMode.INSPECT
+        } else {
+            EditorInteractionMode.TUNE
+        }
+        stateStore.saveInteractionMode(nextMode)
+        _uiState.update { state ->
+            state.copy(
+                interactionMode = nextMode,
+                gestureOverlay = state.gestureOverlay.copy(
+                    isDragging = false,
+                    axisLock = GestureAxisLock.NONE,
+                    showParamHud = nextMode == EditorInteractionMode.TUNE
+                )
+            )
+        }
+    }
+
+    fun updateViewport(viewport: CanvasViewportState) {
+        stateStore.saveViewport(viewport)
+        _uiState.update { it.copy(viewport = viewport) }
+    }
+
+    fun resetViewport() = updateViewport(CanvasViewportState())
 
     fun toggleNodeEnabled(nodeId: EditNodeId) {
         val current = historyManager.state().currentGraph
         val label = current.findNode(nodeId)?.label ?: "Node"
         historyManager.commit(current.toggleNodeEnabled(nodeId), "Toggle $label")
-        syncHistoryToUiState(scheduleAutoSave = true)
-    }
-
-    fun setNodeOpacity(nodeId: EditNodeId, opacity: Float) {
-        val current = historyManager.state().currentGraph
-        val label = current.findNode(nodeId)?.label ?: "Node"
-        historyManager.commit(
-            current.setNodeOpacity(nodeId, opacity),
-            actionLabel = "$label Opacity",
-            coalesceSameAction = true
-        )
         syncHistoryToUiState(scheduleAutoSave = true)
     }
 
@@ -294,14 +314,14 @@ class EditorViewModel(
         val idx = current.indexOfNode(nodeId)
         val target = idx + delta
         if (idx < 0 || target !in current.nodes.indices) return
-        val label = current.nodes[idx].label
-        historyManager.commit(current.reorderNode(idx, target), "Reorder $label")
+        historyManager.commit(current.reorderNode(idx, target), "Reorder ${current.nodes[idx].label}")
         syncHistoryToUiState(scheduleAutoSave = true)
     }
 
     fun resetNode(nodeId: EditNodeId) {
         historyManager.resetNode(nodeId)
         syncHistoryToUiState(scheduleAutoSave = true)
+        _uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
     }
 
     fun resetAllNodes() {
@@ -325,13 +345,16 @@ class EditorViewModel(
         syncHistoryToUiState(scheduleAutoSave = false)
     }
 
-    fun openSnapshotsSheet() {
-        _uiState.update { it.copy(showSnapshotsSheet = true) }
+    fun setHoldBeforeAfter(holding: Boolean) {
+        if (historyManager.state().showBeforeOriginal == holding) return
+        historyManager.setBeforeAfter(holding)
+        syncHistoryToUiState(scheduleAutoSave = false)
     }
 
-    fun dismissSnapshotsSheet() {
-        _uiState.update { it.copy(showSnapshotsSheet = false) }
-    }
+    fun openNodeOptionsSheet() = _uiState.update { it.copy(showNodeOptionsSheet = true) }
+    fun dismissNodeOptionsSheet() = _uiState.update { it.copy(showNodeOptionsSheet = false) }
+    fun openSnapshotsSheet() = _uiState.update { it.copy(showSnapshotsSheet = true) }
+    fun dismissSnapshotsSheet() = _uiState.update { it.copy(showSnapshotsSheet = false) }
 
     fun createSnapshot(name: String) {
         val (snapshot, _) = historyManager.createSnapshot(name)
@@ -352,18 +375,14 @@ class EditorViewModel(
     fun deleteSnapshot(snapshotId: String) {
         historyManager.deleteSnapshot(snapshotId)
         syncHistoryToUiState(scheduleAutoSave = false)
-        viewModelScope.launch {
-            projectDraftRepository.deleteSnapshot(snapshotId)
-        }
+        viewModelScope.launch { projectDraftRepository.deleteSnapshot(snapshotId) }
     }
 
     fun exportPxeRecipe(destinationUri: Uri) {
         val state = historyManager.state()
         viewModelScope.launch {
             when (val res = projectDraftRepository.exportPxeRecipeToUri(destinationUri, state.currentGraph, state.snapshots)) {
-                is AppResult.Success -> _effects.emit(
-                    EditorEffect.ShowMessage("Exported .pxe recipe (${res.data} bytes)")
-                )
+                is AppResult.Success -> _effects.emit(EditorEffect.ShowMessage("Exported .pxe recipe (${res.data} bytes)"))
                 is AppResult.Error -> _effects.emit(EditorEffect.ShowMessage(res.message))
                 AppResult.Loading -> Unit
             }
@@ -376,13 +395,9 @@ class EditorViewModel(
                 is AppResult.Success -> {
                     val doc = res.data
                     historyManager.replaceFromImportedRecipe(doc.graph, doc.snapshots)
-                    doc.snapshots.forEach { snap ->
-                        projectDraftRepository.saveSnapshot(photoUriString, snap)
-                    }
+                    doc.snapshots.forEach { snap -> projectDraftRepository.saveSnapshot(photoUriString, snap) }
                     syncHistoryToUiState(scheduleAutoSave = true)
-                    _effects.emit(
-                        EditorEffect.ShowMessage("Imported .pxe recipe (${doc.graph.nodes.size} nodes)")
-                    )
+                    _effects.emit(EditorEffect.ShowMessage("Imported .pxe recipe (${doc.graph.nodes.size} nodes)"))
                 }
                 is AppResult.Error -> _effects.emit(EditorEffect.ShowMessage(res.message))
                 AppResult.Loading -> Unit
@@ -390,13 +405,8 @@ class EditorViewModel(
         }
     }
 
-    fun toggleGridOverlay() {
-        _uiState.update { it.copy(showGridOverlay = !it.showGridOverlay) }
-    }
-
-    fun toggleTelemetryHud() {
-        _uiState.update { it.copy(showTelemetryHud = !it.showTelemetryHud) }
-    }
+    fun toggleGridOverlay() = _uiState.update { it.copy(showGridOverlay = !it.showGridOverlay) }
+    fun toggleTelemetryHud() = _uiState.update { it.copy(showTelemetryHud = !it.showTelemetryHud) }
 
     fun togglePinDraft() {
         val ready = _uiState.value.canvasState as? EditorCanvasState.Ready ?: return
@@ -428,63 +438,47 @@ class EditorViewModel(
             bucketDisplayName = "Studio",
             relativePath = null
         )
-
-        val existing = cachedExif
-        if (existing != null) {
-            _uiState.update {
-                it.copy(exifInspector = ExifInspectorState.Loaded(syntheticPhoto, existing))
-            }
+        cachedExif?.let { existing ->
+            _uiState.update { it.copy(exifInspector = ExifInspectorState.Loaded(syntheticPhoto, existing)) }
             return
         }
-
         _uiState.update { it.copy(exifInspector = ExifInspectorState.Loading(syntheticPhoto)) }
         viewModelScope.launch {
-            val uri = Uri.parse(photoUriString)
-            when (val result = mediaRepository.readExifForUri(uri)) {
+            when (val result = mediaRepository.readExifForUri(Uri.parse(photoUriString))) {
                 is AppResult.Success -> {
                     cachedExif = result.data
-                    _uiState.update {
-                        it.copy(exifInspector = ExifInspectorState.Loaded(syntheticPhoto, result.data))
-                    }
+                    _uiState.update { it.copy(exifInspector = ExifInspectorState.Loaded(syntheticPhoto, result.data)) }
                 }
-                is AppResult.Error -> {
-                    _uiState.update {
-                        it.copy(exifInspector = ExifInspectorState.Error(syntheticPhoto, result.message))
-                    }
+                is AppResult.Error -> _uiState.update {
+                    it.copy(exifInspector = ExifInspectorState.Error(syntheticPhoto, result.message))
                 }
                 AppResult.Loading -> Unit
             }
         }
     }
 
-    fun dismissExifInspector() {
-        _uiState.update { it.copy(exifInspector = ExifInspectorState.Hidden) }
-    }
+    fun dismissExifInspector() = _uiState.update { it.copy(exifInspector = ExifInspectorState.Hidden) }
 
     private fun syncHistoryToUiState(scheduleAutoSave: Boolean) {
         val hState = historyManager.state()
-        savedStateHandle[KEY_ACTIVE_PXE_JSON] = hState.currentGraph.toCompactJson()
-        savedStateHandle[KEY_BEFORE_AFTER] = hState.showBeforeOriginal
-
+        stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
         _uiState.update { state ->
             val updatedCanvas = when (val c = state.canvasState) {
                 is EditorCanvasState.Ready -> c.copy(graph = hState.currentGraph)
                 else -> c
             }
-            val validSelected = state.selectedNodeId?.takeIf { id ->
-                hState.currentGraph.findNode(id) != null
-            } ?: hState.currentGraph.nodes.firstOrNull()?.id
-
+            val validSelected = state.selectedNodeId?.takeIf { hState.currentGraph.findNode(it) != null }
+                ?: hState.currentGraph.nodes.firstOrNull()?.id
+            val validParamIdx = stateStore.clampParamIndex(hState.currentGraph, validSelected, state.selectedParamIndex)
+            stateStore.saveSelectedNode(validSelected, validParamIdx)
             state.copy(
                 canvasState = updatedCanvas,
                 historyState = hState,
-                selectedNodeId = validSelected
+                selectedNodeId = validSelected,
+                selectedParamIndex = validParamIdx
             )
         }
-
-        if (scheduleAutoSave) {
-            scheduleDebouncedDraftSave(hState.currentGraph)
-        }
+        if (scheduleAutoSave) scheduleDebouncedDraftSave(hState.currentGraph)
     }
 
     private fun scheduleDebouncedDraftSave(graph: EditGraph) {
@@ -497,16 +491,17 @@ class EditorViewModel(
     }
 
     private suspend fun persistDraftToRoom(ready: EditorCanvasState.Ready, graph: EditGraph) {
-        val draft = ProjectDraft(
-            photoUri = photoUriString,
-            displayName = ready.displayName,
-            formatName = ready.descriptor.format.name,
-            width = ready.descriptor.width,
-            height = ready.descriptor.height,
-            graphJson = graph.toCompactJson(),
-            updatedAtMillis = System.currentTimeMillis()
+        projectDraftRepository.saveDraft(
+            ProjectDraft(
+                photoUri = photoUriString,
+                displayName = ready.displayName,
+                formatName = ready.descriptor.format.name,
+                width = ready.descriptor.width,
+                height = ready.descriptor.height,
+                graphJson = graph.toCompactJson(),
+                updatedAtMillis = System.currentTimeMillis()
+            )
         )
-        projectDraftRepository.saveDraft(draft)
     }
 
     override fun onCleared() {
@@ -519,14 +514,10 @@ class EditorViewModel(
     }
 
     private fun recycleBitmapSafely(bitmap: Bitmap?) {
-        if (bitmap != null && !bitmap.isRecycled) {
-            runCatching { bitmap.recycle() }
-        }
+        if (bitmap != null && !bitmap.isRecycled) runCatching { bitmap.recycle() }
     }
 
     companion object {
-        private const val KEY_ACTIVE_PXE_JSON = "editor_active_pxe_json"
-        private const val KEY_BEFORE_AFTER = "editor_before_after_original"
         private const val AUTO_SAVE_DEBOUNCE_MS = 600L
 
         fun provideFactory(
@@ -537,8 +528,8 @@ class EditorViewModel(
             memoryPressureEvents: SharedFlow<Int>
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
-                return EditorViewModel(
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+                EditorViewModel(
                     pyramidProxyGenerator = pyramidProxyGenerator,
                     mediaRepository = mediaRepository,
                     projectDraftRepository = projectDraftRepository,
@@ -546,7 +537,6 @@ class EditorViewModel(
                     memoryPressureEvents = memoryPressureEvents,
                     savedStateHandle = extras.createSavedStateHandle()
                 ) as T
-            }
         }
     }
 }
