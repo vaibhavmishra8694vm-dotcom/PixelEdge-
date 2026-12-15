@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
+    <!-- PixelEdge is 100% offline-first: exclude app data from cloud backups -->
     <cloud-backup>
-        <exclude domain="cache" path="." />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
+    <!-- Allow direct cable/local device-to-device transfer of local drafts and settings -->
     <device-transfer>
-        <exclude domain="cache" path="." />
+        <include domain="database" path="." />
+        <include domain="file" path="datastore" />
     </device-transfer>
 </data-extraction-rules>
