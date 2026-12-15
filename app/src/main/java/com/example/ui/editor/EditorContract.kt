@@ -9,9 +9,23 @@ import com.example.core.graph.EditGraph
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNodeId
 import com.example.core.imaging.ColorPipelineTransform
+import com.example.core.imaging.ColorWheelZone
+import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.HslBand
 import com.example.core.imaging.ImageMetadataDescriptor
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.ui.gallery.ExifInspectorState
+
+/**
+ * Active modal bottom sheet in the studio editor (persisted across configuration changes).
+ */
+enum class EditorActiveSheet {
+    NONE,
+    TOOL_HUB,
+    MASK,
+    LAYERS,
+    SNAPSHOTS
+}
 
 /**
  * Primary single-finger interaction mode over the full-screen canvas.
@@ -89,11 +103,15 @@ data class EditorUiState(
     ),
     val selectedNodeId: EditNodeId? = null,
     val selectedParamIndex: Int = 0,
+    val selectedCurveChannel: CurveChannel = CurveChannel.MASTER,
+    val selectedColorWheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
+    val selectedHslBand: HslBand = HslBand.RED,
+    val showCurveMiniGraph: Boolean = true,
+    val lumaHistogram: List<Float> = emptyList(),
     val interactionMode: EditorInteractionMode = EditorInteractionMode.TUNE,
     val viewport: CanvasViewportState = CanvasViewportState(),
     val gestureOverlay: ActiveGestureOverlayState = ActiveGestureOverlayState(),
-    val showNodeOptionsSheet: Boolean = false,
-    val showSnapshotsSheet: Boolean = false,
+    val activeSheet: EditorActiveSheet = EditorActiveSheet.NONE,
     val showGridOverlay: Boolean = false,
     val showTelemetryHud: Boolean = false,
     val isDraftPinned: Boolean = false,

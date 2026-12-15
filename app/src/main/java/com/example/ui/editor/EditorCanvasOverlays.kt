@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNode
+import com.example.core.imaging.CurveChannel
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 import kotlin.math.max
@@ -342,9 +343,19 @@ fun EditorVerticalParamSelectorOverlay(
     node: EditNode,
     params: List<AdjustableParamSpec>,
     selectedParamIndex: Int,
+    selectedCurveChannel: CurveChannel,
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    // Keep vertical menu compact when nodes have many parameters (e.g. Curves + Levels)
+    val visibleWindow = if (params.size <= 7) {
+        params.indices.toList()
+    } else {
+        val half = 3
+        val start = (selectedParamIndex - half).coerceIn(0, (params.size - 7).coerceAtLeast(0))
+        val end = (start + 6).coerceAtMost(params.lastIndex)
+        (start..end).toList()
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = Color(0xDC0E1117),
@@ -363,9 +374,10 @@ fun EditorVerticalParamSelectorOverlay(
                 color = Color(0xFF8B95A8),
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
-            params.forEachIndexed { idx, spec ->
+            visibleWindow.forEach { idx ->
+                val spec = params[idx]
                 val isSelected = idx == selectedParamIndex
-                val value = EditorGestureEngine.readParamValue(node, spec)
+                val value = EditorGestureEngine.readParamValue(node, spec, selectedCurveChannel)
                 val formatted = EditorGestureEngine.formatParamValue(spec, value)
                 Surface(
                     shape = RoundedCornerShape(10.dp),

@@ -7,10 +7,11 @@ value class EditNodeId(val value: String)
 
 enum class EditNodeKind(val displayName: String) {
     SOURCE_INPUT("Source Input"),
-    EXPOSURE_TONE("Exposure & Tone"),
+    EXPOSURE_TONE("Tune Image"),
     WHITE_BALANCE("White Balance"),
     COLOR_GRADE_LUT("Color Grade"),
-    CURVE("Tone Curve"),
+    HSL_MIXER("HSL Color"),
+    CURVE("Curves & Levels"),
     SHARPEN_DETAIL("Detail & Clarity"),
     VIGNETTE_OPTICS("Vignette"),
     CROP_TRANSFORM("Crop & Transform"),
@@ -68,6 +69,9 @@ data class EditNode(
 
     fun stringParam(key: String, default: String = ""): String =
         (parameters[key] as? NodeParamValue.StringValue)?.value ?: default
+
+    fun floatListParam(key: String): List<Float>? =
+        (parameters[key] as? NodeParamValue.FloatListValue)?.values
 }
 
 /**
@@ -179,13 +183,45 @@ data class EditGraph(
         const val PARAM_CONTRAST = "contrast"
         const val PARAM_HIGHLIGHTS = "highlights"
         const val PARAM_SHADOWS = "shadows"
+        const val PARAM_WHITES = "whites"
+        const val PARAM_BLACKS = "blacks"
+        const val PARAM_CURVE_MASTER = "curveMaster"
+        const val PARAM_CURVE_RED = "curveRed"
+        const val PARAM_CURVE_GREEN = "curveGreen"
+        const val PARAM_CURVE_BLUE = "curveBlue"
+        const val PARAM_LEVELS_IN_BLACK = "levelsInBlack"
+        const val PARAM_LEVELS_IN_WHITE = "levelsInWhite"
+        const val PARAM_LEVELS_GAMMA = "levelsGamma"
+        const val PARAM_LEVELS_OUT_BLACK = "levelsOutBlack"
+        const val PARAM_LEVELS_OUT_WHITE = "levelsOutWhite"
         const val PARAM_TEMPERATURE = "temperature"
         const val PARAM_TINT = "tint"
         const val PARAM_VIBRANCE = "vibrance"
         const val PARAM_SATURATION = "saturation"
+        const val PARAM_GRADE_SHADOW_HUE = "gradeShadowHue"
+        const val PARAM_GRADE_SHADOW_SAT = "gradeShadowSat"
+        const val PARAM_GRADE_SHADOW_LUM = "gradeShadowLum"
+        const val PARAM_GRADE_MID_HUE = "gradeMidHue"
+        const val PARAM_GRADE_MID_SAT = "gradeMidSat"
+        const val PARAM_GRADE_MID_LUM = "gradeMidLum"
+        const val PARAM_GRADE_HIGH_HUE = "gradeHighHue"
+        const val PARAM_GRADE_HIGH_SAT = "gradeHighSat"
+        const val PARAM_GRADE_HIGH_LUM = "gradeHighLum"
+        const val PARAM_GRADE_BALANCE = "gradeBalance"
+        const val PARAM_HSL_BANDS = "hslBands"
         const val PARAM_CLARITY = "clarity"
         const val PARAM_VIGNETTE_AMOUNT = "vignetteAmount"
         const val PARAM_VIGNETTE_FEATHER = "vignetteFeather"
+
+        private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
+            0.00f, 0.00f,
+            0.25f, 0.25f,
+            0.50f, 0.50f,
+            0.75f, 0.75f,
+            1.00f, 1.00f
+        )
+
+        private val DEFAULT_HSL_BANDS_FLAT: List<Float> = List(24) { 0f }
 
         fun defaultNodeForKind(kind: EditNodeKind, id: EditNodeId): EditNode = when (kind) {
             EditNodeKind.EXPOSURE_TONE -> EditNode(
@@ -199,7 +235,28 @@ data class EditGraph(
                     PARAM_EXPOSURE_EV to NodeParamValue.FloatValue(0f),
                     PARAM_CONTRAST to NodeParamValue.FloatValue(0f),
                     PARAM_HIGHLIGHTS to NodeParamValue.FloatValue(0f),
-                    PARAM_SHADOWS to NodeParamValue.FloatValue(0f)
+                    PARAM_SHADOWS to NodeParamValue.FloatValue(0f),
+                    PARAM_WHITES to NodeParamValue.FloatValue(0f),
+                    PARAM_BLACKS to NodeParamValue.FloatValue(0f)
+                )
+            )
+            EditNodeKind.CURVE -> EditNode(
+                id = id,
+                kind = kind,
+                label = "Curves & Levels",
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_CURVE_MASTER to NodeParamValue.FloatListValue(DEFAULT_CURVE_POINTS_FLAT),
+                    PARAM_CURVE_RED to NodeParamValue.FloatListValue(DEFAULT_CURVE_POINTS_FLAT),
+                    PARAM_CURVE_GREEN to NodeParamValue.FloatListValue(DEFAULT_CURVE_POINTS_FLAT),
+                    PARAM_CURVE_BLUE to NodeParamValue.FloatListValue(DEFAULT_CURVE_POINTS_FLAT),
+                    PARAM_LEVELS_IN_BLACK to NodeParamValue.FloatValue(0f),
+                    PARAM_LEVELS_IN_WHITE to NodeParamValue.FloatValue(1f),
+                    PARAM_LEVELS_GAMMA to NodeParamValue.FloatValue(1f),
+                    PARAM_LEVELS_OUT_BLACK to NodeParamValue.FloatValue(0f),
+                    PARAM_LEVELS_OUT_WHITE to NodeParamValue.FloatValue(1f)
                 )
             )
             EditNodeKind.WHITE_BALANCE -> EditNode(
@@ -223,7 +280,28 @@ data class EditGraph(
                 blendMode = BlendMode.NORMAL,
                 parameters = mapOf(
                     PARAM_VIBRANCE to NodeParamValue.FloatValue(0f),
-                    PARAM_SATURATION to NodeParamValue.FloatValue(0f)
+                    PARAM_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_SHADOW_HUE to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_SHADOW_SAT to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_SHADOW_LUM to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_MID_HUE to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_MID_SAT to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_MID_LUM to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_HIGH_HUE to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_HIGH_SAT to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_HIGH_LUM to NodeParamValue.FloatValue(0f),
+                    PARAM_GRADE_BALANCE to NodeParamValue.FloatValue(0f)
+                )
+            )
+            EditNodeKind.HSL_MIXER -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_HSL_BANDS to NodeParamValue.FloatListValue(DEFAULT_HSL_BANDS_FLAT)
                 )
             )
             EditNodeKind.VIGNETTE_OPTICS -> EditNode(
@@ -264,8 +342,10 @@ data class EditGraph(
             sourceUri = sourceUri,
             nodes = listOf(
                 defaultNodeForKind(EditNodeKind.EXPOSURE_TONE, EditNodeId("node_exposure")),
+                defaultNodeForKind(EditNodeKind.CURVE, EditNodeId("node_tone_curve")),
                 defaultNodeForKind(EditNodeKind.WHITE_BALANCE, EditNodeId("node_white_balance")),
                 defaultNodeForKind(EditNodeKind.COLOR_GRADE_LUT, EditNodeId("node_color_grade")),
+                defaultNodeForKind(EditNodeKind.HSL_MIXER, EditNodeId("node_hsl_mixer")),
                 defaultNodeForKind(EditNodeKind.VIGNETTE_OPTICS, EditNodeId("node_vignette"))
             )
         )

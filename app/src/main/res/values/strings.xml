@@ -110,6 +110,28 @@
     <string name="editor_gesture_hint">↕ Swipe vertically to choose param  •  ↔ Drag horizontally to adjust</string>
     <string name="editor_inspect_hint">Pinch or drag to inspect  •  Double-tap to reset zoom</string>
     <string name="editor_node_disabled_tag">OFF</string>
+    <string name="editor_auto_tone">Auto-Tone</string>
+    <string name="editor_auto_tone_desc">Apply deterministic on-device Auto-Tone</string>
+    <string name="editor_curve_toggle">Toggle curve graph</string>
+    <string name="editor_curve_reset_channel">Reset active curve channel</string>
+    <string name="editor_curve_hint">Drag knots or swipe canvas  •  Double-tap knot to remove</string>
+    <string name="editor_action_tools">Tools</string>
+    <string name="editor_action_auto">Auto</string>
+    <string name="editor_action_mask">Mask</string>
+    <string name="editor_action_layers">Layers</string>
+    <string name="editor_tool_hub_title">Studio Tools</string>
+    <string name="editor_tool_search_hint">Search tools (e.g., HSL, Curves, WB)…</string>
+    <string name="editor_tool_empty">No matching tools</string>
+    <string name="editor_mask_title">Node Mask</string>
+    <string name="editor_mask_subtitle">GPU-evaluated non-destructive mask for %1$s</string>
+    <string name="editor_mask_invert">Invert Mask</string>
+    <string name="editor_mask_feather">FEATHER</string>
+    <string name="editor_mask_clear">Clear Mask</string>
+    <string name="editor_layers_title">Edit Layers &amp; Stack</string>
+    <string name="editor_layers_active_count">%1$d active</string>
+    <string name="editor_layers_masked_tag">MASKED</string>
+    <string name="editor_wheel_zone_label">WHEEL</string>
+    <string name="editor_hsl_band_label">HSL</string>
 
     <!-- Settings -->
     <string name="settings_title">Studio Settings</string>

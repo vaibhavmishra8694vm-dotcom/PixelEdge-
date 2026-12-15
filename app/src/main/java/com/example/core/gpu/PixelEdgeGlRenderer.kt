@@ -84,6 +84,7 @@ class PixelEdgeGlRenderer(
     private var nodeEvalProgram: GlShaderProgram? = null
     private var pass2Program: GlShaderProgram? = null
     private val fboPool = GlFramebufferPool(maxCapacity = maxCachedFbos.coerceAtLeast(3))
+    private val curveLutTexture = GlCurveLutTexture()
     private var activeBaseSceneTarget: GlFramebufferTarget? = null
     private var activeFinalSceneTarget: GlFramebufferTarget? = null
 
@@ -192,6 +193,7 @@ class PixelEdgeGlRenderer(
         activeBaseSceneTarget = null
         activeFinalSceneTarget = null
         fboPool.releaseAll()
+        curveLutTexture.release()
         graphDirtyTracker.invalidateAll()
         scenePassDirty = true
         graphDirty = true
@@ -336,6 +338,9 @@ class PixelEdgeGlRenderer(
             sourceTextureId = 0
             uploadedBitmapVersion = -1L
         }
+        if (critical) {
+            curveLutTexture.release()
+        }
     }
 
     fun releaseGlResources() {
@@ -344,6 +349,7 @@ class PixelEdgeGlRenderer(
             GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
             sourceTextureId = 0
         }
+        curveLutTexture.release()
         fboPool.releaseAll()
         activeBaseSceneTarget = null
         activeFinalSceneTarget = null
@@ -416,14 +422,44 @@ class PixelEdgeGlRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTextureId)
         program.setInt("uInputTex", 0)
+        curveLutTexture.bindAndSync(
+            payload = node.curveLut,
+            preferHalfFloat = preferHalfFloat16Bit,
+            textureUnit = GLES30.GL_TEXTURE1
+        )
+        program.setInt("uCurveLutTex", 1)
         program.setInt("uNodeKind", node.shaderKindId)
         program.setInt("uBlendMode", node.blendModeId)
         program.setFloat("uOpacity", node.opacity)
         program.setVec4("uParams", node.p0, node.p1, node.p2, node.p3)
+        program.setVec4("uParams2", node.p4, node.p5, 0f, 0f)
+        program.setVec4(
+            "uMaskParams",
+            node.mask.maskType.toFloat(),
+            node.mask.inverted,
+            node.mask.feather,
+            0f
+        )
+        val wheels = node.colorWheels
+        if (wheels != null) {
+            val s = wheels.shadowsRgba
+            val m = wheels.midtonesRgba
+            val h = wheels.highlightsRgba
+            program.setVec4("uWheelShadows", s[0], s[1], s[2], s[3])
+            program.setVec4("uWheelMidtones", m[0], m[1], m[2], m[3])
+            program.setVec4("uWheelHighlights", h[0], h[1], h[2], h[3])
+        } else {
+            program.setVec4("uWheelShadows", 0f, 0f, 0f, 0f)
+            program.setVec4("uWheelMidtones", 0f, 0f, 0f, 0f)
+            program.setVec4("uWheelHighlights", 0f, 0f, 0f, 0f)
+        }
         program.setVec2("uTexelSize", 1f / target.width.coerceAtLeast(1), 1f / target.height.coerceAtLeast(1))
 
         drawQuad(fboQuadBuffer)
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }

@@ -61,6 +61,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.graph.EditNodeId
+import com.example.core.graph.EditNodeKind
 import com.example.ui.gallery.ExifInspectorBottomSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
@@ -129,8 +130,21 @@ fun EditorScreen(
     val currentGraph = uiState.historyState.currentGraph
     val selectedNode = currentGraph.findNode(uiState.selectedNodeId ?: EditNodeId(""))
         ?: currentGraph.nodes.firstOrNull()
-    val activeParams = remember(selectedNode?.id, selectedNode?.kind) {
-        selectedNode?.let { EditorGestureEngine.paramsForNode(it) }.orEmpty()
+    val isCurveNodeSelected = selectedNode?.kind == EditNodeKind.CURVE
+    val activeParams = remember(
+        selectedNode,
+        uiState.selectedCurveChannel,
+        uiState.selectedColorWheelZone,
+        uiState.selectedHslBand
+    ) {
+        selectedNode?.let {
+            EditorGestureEngine.paramsForNode(
+                node = it,
+                curveChannel = uiState.selectedCurveChannel,
+                wheelZone = uiState.selectedColorWheelZone,
+                hslBand = uiState.selectedHslBand
+            )
+        }.orEmpty()
     }
     val safeParamIndex = uiState.selectedParamIndex.coerceIn(0, (activeParams.size - 1).coerceAtLeast(0))
     val activeSpec = activeParams.getOrNull(safeParamIndex)
@@ -279,7 +293,11 @@ fun EditorScreen(
                             )
                         }
                     } else if (selectedNode != null && activeSpec != null) {
-                        val activeVal = EditorGestureEngine.readParamValue(selectedNode, activeSpec)
+                        val activeVal = EditorGestureEngine.readParamValue(
+                            selectedNode,
+                            activeSpec,
+                            uiState.selectedCurveChannel
+                        )
                         AnimatedVisibility(
                             visible = uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging,
                             enter = fadeIn(),
@@ -308,7 +326,8 @@ fun EditorScreen(
                         EditorVerticalParamSelectorOverlay(
                             node = selectedNode,
                             params = activeParams,
-                            selectedParamIndex = safeParamIndex
+                            selectedParamIndex = safeParamIndex,
+                            selectedCurveChannel = uiState.selectedCurveChannel
                         )
                     }
                 }
@@ -321,6 +340,29 @@ fun EditorScreen(
                     verticalArrangement = Arrangement.Bottom,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (selectedNode != null && selectedNode.kind == EditNodeKind.CURVE) {
+                        AnimatedVisibility(
+                            visible = uiState.showCurveMiniGraph && !uiState.gestureOverlay.isDragging,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(end = 12.dp, bottom = 6.dp)
+                        ) {
+                            EditorCurveFloatingOverlay(
+                                node = selectedNode,
+                                selectedChannel = uiState.selectedCurveChannel,
+                                selectedParamIndex = safeParamIndex,
+                                lumaHistogram = uiState.lumaHistogram,
+                                onSelectChannel = viewModel::selectCurveChannel,
+                                onUpsertPoint = viewModel::upsertActiveCurvePoint,
+                                onRemovePoint = viewModel::removeActiveCurvePoint,
+                                onResetChannel = viewModel::resetActiveCurveChannel,
+                                onCollapse = viewModel::toggleCurveMiniGraph
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(
                         visible = uiState.showTelemetryHud && !uiState.gestureOverlay.isDragging,
                         enter = fadeIn(),
@@ -367,16 +409,41 @@ fun EditorScreen(
                         }
                     }
 
+                    if (selectedNode != null &&
+                        (selectedNode.kind == EditNodeKind.COLOR_GRADE_LUT ||
+                            selectedNode.kind == EditNodeKind.HSL_MIXER)
+                    ) {
+                        AnimatedVisibility(
+                            visible = !uiState.gestureOverlay.isDragging,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            EditorColorQuickBar(
+                                selectedNode = selectedNode,
+                                selectedZone = uiState.selectedColorWheelZone,
+                                selectedHslBand = uiState.selectedHslBand,
+                                onSelectZone = viewModel::selectColorWheelZone,
+                                onSelectHslBand = viewModel::selectHslBand
+                            )
+                        }
+                    }
+
                     EditorCompactBottomBar(
                         graph = currentGraph,
-                        selectedNodeId = selectedNode?.id,
+                        selectedNode = selectedNode,
+                        isCurveNodeSelected = isCurveNodeSelected,
+                        showCurveMiniGraph = uiState.showCurveMiniGraph,
                         interactionMode = uiState.interactionMode,
                         viewport = uiState.viewport,
                         showGridOverlay = uiState.showGridOverlay,
                         showTelemetryHud = uiState.showTelemetryHud,
-                        onSelectNode = viewModel::selectNode,
+                        onOpenToolHub = { viewModel.openSheet(EditorActiveSheet.TOOL_HUB) },
+                        onApplyAuto = viewModel::applyAutoToActiveNode,
+                        onOpenMaskSheet = { viewModel.openSheet(EditorActiveSheet.MASK) },
+                        onOpenLayersSheet = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
+                        onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
                         onToggleInteractionMode = viewModel::toggleInteractionMode,
-                        onOpenNodeOptions = viewModel::openNodeOptionsSheet,
                         onResetViewport = viewModel::resetViewport,
                         onToggleGrid = viewModel::toggleGridOverlay,
                         onToggleHud = viewModel::toggleTelemetryHud
@@ -394,7 +461,7 @@ fun EditorScreen(
             onRedo = viewModel::redo,
             onHoldCompareChanged = viewModel::setHoldBeforeAfter,
             onToggleCompare = viewModel::toggleBeforeAfter,
-            onOpenSnapshots = viewModel::openSnapshotsSheet,
+            onOpenSnapshots = { viewModel.openSheet(EditorActiveSheet.SNAPSHOTS) },
             onTogglePinDraft = viewModel::togglePinDraft,
             onOpenExif = viewModel::openExifInspector,
             modifier = Modifier.align(Alignment.TopCenter)
@@ -405,15 +472,31 @@ fun EditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 124.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 132.dp, start = 16.dp, end = 16.dp)
         )
     }
 
-    EditorNodeOptionsSheet(
-        visible = uiState.showNodeOptionsSheet,
+    EditorToolHubSheet(
+        visible = uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
+        graph = currentGraph,
+        selectedNode = selectedNode,
+        onSelectTool = viewModel::selectToolFromHub,
+        onDismiss = viewModel::dismissSheet
+    )
+
+    EditorMaskSheet(
+        visible = uiState.activeSheet == EditorActiveSheet.MASK,
+        selectedNode = selectedNode,
+        onUpdateMask = viewModel::updateNodeMask,
+        onDismiss = viewModel::dismissSheet
+    )
+
+    EditorLayersSheet(
+        visible = uiState.activeSheet == EditorActiveSheet.LAYERS,
         graph = currentGraph,
         selectedNode = selectedNode,
         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
+        onSelectNode = viewModel::selectNode,
         onToggleNodeEnabled = viewModel::toggleNodeEnabled,
         onSetBlendMode = viewModel::setNodeBlendMode,
         onMoveNode = viewModel::moveNode,
@@ -428,16 +511,16 @@ fun EditorScreen(
         onImportRecipe = {
             importPxeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
         },
-        onDismiss = viewModel::dismissNodeOptionsSheet
+        onDismiss = viewModel::dismissSheet
     )
 
     EditorSnapshotsBottomSheet(
-        visible = uiState.showSnapshotsSheet,
+        visible = uiState.activeSheet == EditorActiveSheet.SNAPSHOTS,
         snapshots = uiState.historyState.snapshots,
         onCreateSnapshot = viewModel::createSnapshot,
         onRestoreSnapshot = viewModel::restoreSnapshot,
         onDeleteSnapshot = viewModel::deleteSnapshot,
-        onDismiss = viewModel::dismissSnapshotsSheet
+        onDismiss = viewModel::dismissSheet
     )
 
     ExifInspectorBottomSheet(

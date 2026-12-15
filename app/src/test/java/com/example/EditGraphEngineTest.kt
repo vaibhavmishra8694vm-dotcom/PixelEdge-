@@ -20,7 +20,7 @@ class EditGraphEngineTest {
     @Test
     fun editGraphImmutableMutationsPreserveOrderAndClamping() {
         val base = EditGraph.defaultStudioGraph("content://media/external/images/media/101")
-        assertEquals(4, base.nodes.size)
+        assertEquals(6, base.nodes.size)
         val expId = EditNodeId("node_exposure")
         val wbId = EditNodeId("node_white_balance")
 
@@ -58,33 +58,41 @@ class EditGraphEngineTest {
         val tracker = EditGraphDirtyTracker<String>(maxCacheEntries = 4)
         val g0 = EditGraph.defaultStudioGraph("content://photo/1")
 
-        // Initial pass: all 4 nodes dirty
+        // Initial pass: all 6 nodes dirty
         val diff0 = tracker.evaluateDiff(g0)
         assertFalse(diff0.isFullCacheHit)
         assertEquals(0, diff0.dirtyFromIndex)
         assertEquals(0, diff0.reusedUpstreamCount)
-        assertEquals(4, diff0.dirtyCount)
+        assertEquals(6, diff0.dirtyCount)
 
         // Identical graph: full cache hit
         val diffSame = tracker.evaluateDiff(g0)
         assertTrue(diffSame.isFullCacheHit)
         assertEquals(-1, diffSame.dirtyFromIndex)
-        assertEquals(4, diffSame.reusedUpstreamCount)
+        assertEquals(6, diffSame.reusedUpstreamCount)
         assertEquals(0, diffSame.dirtyCount)
 
-        // Modify node index 2 (Color Grade) -> indices 0, 1 stay CLEAN; indices 2, 3 are DIRTY
+        // Modify node index 3 (Color Grade) -> indices 0, 1, 2 stay CLEAN; indices 3, 4, 5 are DIRTY
         val colorId = EditNodeId("node_color_grade")
         val g1 = g0.updateParameter(colorId, EditGraph.PARAM_VIBRANCE, NodeParamValue.FloatValue(0.45f))
         val diff1 = tracker.evaluateDiff(g1)
 
         assertFalse(diff1.isFullCacheHit)
-        assertEquals(2, diff1.dirtyFromIndex)
+        assertEquals(3, diff1.dirtyFromIndex)
         assertEquals(
-            listOf(EditNodeId("node_exposure"), EditNodeId("node_white_balance")),
+            listOf(
+                EditNodeId("node_exposure"),
+                EditNodeId("node_tone_curve"),
+                EditNodeId("node_white_balance")
+            ),
             diff1.cleanNodeIds
         )
         assertEquals(
-            listOf(EditNodeId("node_color_grade"), EditNodeId("node_vignette")),
+            listOf(
+                EditNodeId("node_color_grade"),
+                EditNodeId("node_hsl_mixer"),
+                EditNodeId("node_vignette")
+            ),
             diff1.dirtyNodeIds
         )
         // Upstream cumulative fingerprints must remain identical, downstream must differ
@@ -97,12 +105,12 @@ class EditGraphEngineTest {
             diff1.cumulativeFingerprints[EditNodeId("node_vignette")]
         )
 
-        // Reorder nodes 1 and 2 -> index 0 stays CLEAN, indices 1..3 are DIRTY
+        // Reorder nodes 1 and 2 -> index 0 stays CLEAN, indices 1..5 are DIRTY
         val g2 = g1.reorderNode(1, 2)
         val diff2 = tracker.evaluateDiff(g2)
         assertEquals(1, diff2.dirtyFromIndex)
         assertEquals(listOf(EditNodeId("node_exposure")), diff2.cleanNodeIds)
-        assertEquals(3, diff2.dirtyCount)
+        assertEquals(5, diff2.dirtyCount)
 
         // Verify LRU cache eviction cap
         for (i in 1..6) {
@@ -186,11 +194,11 @@ class EditGraphEngineTest {
             parameters = mapOf(EditGraph.PARAM_CLARITY to NodeParamValue.FloatValue(0.35f))
         )
         val added = base.addNode(clarityNode, insertAtIndex = 1)
-        assertEquals(5, added.nodes.size)
+        assertEquals(7, added.nodes.size)
         assertEquals(clarityNode.id, added.nodes[1].id)
 
         val removed = added.removeNode(clarityNode.id)
-        assertEquals(4, removed.nodes.size)
+        assertEquals(6, removed.nodes.size)
         assertEquals(null, removed.findNode(clarityNode.id))
     }
 }

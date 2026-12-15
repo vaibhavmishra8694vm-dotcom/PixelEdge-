@@ -1,0 +1,222 @@
+package com.example.ui.editor
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.graph.EditNode
+import com.example.core.graph.EditNodeId
+import com.example.core.imaging.StudioMaskPreset
+import com.example.ui.theme.MonoBadgeStyle
+import java.util.Locale
+import kotlin.math.abs
+
+private fun iconForMaskPreset(preset: StudioMaskPreset): ImageVector = when (preset) {
+    StudioMaskPreset.NONE -> Icons.Rounded.SelectAll
+    StudioMaskPreset.RADIAL_CENTER -> Icons.Rounded.RadioButtonChecked
+    StudioMaskPreset.LINEAR_TOP -> Icons.Rounded.Gradient
+    StudioMaskPreset.LUMA_HIGHLIGHTS -> Icons.Rounded.LightMode
+    StudioMaskPreset.LUMA_SHADOWS -> Icons.Rounded.DarkMode
+}
+
+private val FEATHER_PRESETS = listOf(
+    "Tight" to 0.25f,
+    "Medium" to 0.50f,
+    "Soft" to 0.80f
+)
+
+/**
+ * Compact darkroom modal sheet for selecting GPU-evaluated non-destructive masks on the active node.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorMaskSheet(
+    visible: Boolean,
+    selectedNode: EditNode?,
+    onUpdateMask: (EditNodeId, StudioMaskPreset, Boolean, Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!visible || selectedNode == null) return
+
+    val currentPreset = StudioMaskPreset.fromMaskReference(selectedNode.maskRef)
+    val isInverted = selectedNode.maskRef?.inverted ?: false
+    val currentFeather = selectedNode.maskRef?.featherPx ?: 0.5f
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF11141B),
+        contentColor = Color(0xFFF3F4F6)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .testTag("editor_mask_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = stringResource(R.string.editor_mask_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFF3F4F6)
+                    )
+                    Text(
+                        text = stringResource(R.string.editor_mask_subtitle, selectedNode.label),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF8B94A6)
+                    )
+                }
+                if (currentPreset != StudioMaskPreset.NONE) {
+                    TextButton(
+                        onClick = {
+                            onUpdateMask(selectedNode.id, StudioMaskPreset.NONE, false, 0.5f)
+                        },
+                        modifier = Modifier.testTag("editor_mask_clear_button")
+                    ) {
+                        Text(stringResource(R.string.editor_mask_clear))
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioMaskPreset.entries.forEach { preset ->
+                    val isSelected = currentPreset == preset
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                        } else {
+                            Color(0xFF171B24)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFF282F3D)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onUpdateMask(selectedNode.id, preset, isInverted, currentFeather)
+                            }
+                            .testTag("mask_preset_${preset.name.lowercase(Locale.US)}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = iconForMaskPreset(preset),
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = preset.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color(0xFFF3F4F6)
+                                )
+                                Text(
+                                    text = preset.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF8B94A6)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (currentPreset != StudioMaskPreset.NONE) {
+                HorizontalDivider(color = Color(0xFF252B37))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_mask_invert),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFF3F4F6)
+                    )
+                    Switch(
+                        checked = isInverted,
+                        onCheckedChange = { inv ->
+                            onUpdateMask(selectedNode.id, currentPreset, inv, currentFeather)
+                        },
+                        modifier = Modifier.testTag("editor_mask_invert_switch")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.editor_mask_feather),
+                        style = MonoBadgeStyle,
+                        color = Color(0xFF9AA2B1)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FEATHER_PRESETS.forEach { (label, value) ->
+                            FilterChip(
+                                selected = abs(currentFeather - value) < 0.08f,
+                                onClick = {
+                                    onUpdateMask(selectedNode.id, currentPreset, isInverted, value)
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("mask_feather_${label.lowercase(Locale.US)}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}

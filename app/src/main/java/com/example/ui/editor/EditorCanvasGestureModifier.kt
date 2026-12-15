@@ -128,7 +128,14 @@ fun Modifier.studioCanvasGestures(
             val graph = snapshot.historyState.currentGraph
             val node = graph.findNode(snapshot.selectedNodeId ?: EditNodeId(""))
                 ?: graph.nodes.firstOrNull()
-            val params = node?.let { EditorGestureEngine.paramsForNode(it) }.orEmpty()
+            val params = node?.let {
+                EditorGestureEngine.paramsForNode(
+                    node = it,
+                    curveChannel = snapshot.selectedCurveChannel,
+                    wheelZone = snapshot.selectedColorWheelZone,
+                    hslBand = snapshot.selectedHslBand
+                )
+            }.orEmpty()
             if (node == null || params.isEmpty()) continue
 
             if (axisLock == GestureAxisLock.NONE) {
@@ -143,7 +150,7 @@ fun Modifier.studioCanvasGestures(
                     verticalAccumDy = 0f
                     val spec = params[liveParamIndex]
                     lockedSpec = spec
-                    dragStartValue = EditorGestureEngine.readParamValue(node, spec)
+                    dragStartValue = EditorGestureEngine.readParamValue(node, spec, snapshot.selectedCurveChannel)
                     lastAppliedValue = dragStartValue
                     dragStartDx = totalDx
                     onGestureStarted(axisLock)

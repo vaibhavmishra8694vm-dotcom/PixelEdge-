@@ -153,11 +153,20 @@ class EditorGestureEngineTest {
 
         val exposureNode = graph.findNode(EditNodeId("node_exposure"))!!
         val params = EditorGestureEngine.paramsForNode(exposureNode)
-        assertEquals(listOf("Exposure", "Contrast", "Highlights", "Shadows", "Opacity"), params.map { it.label })
+        assertEquals(
+            listOf("Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks", "Opacity"),
+            params.map { it.label }
+        )
         assertEquals(1.25f, EditorGestureEngine.readParamValue(exposureNode, params[0]), 0.001f)
         assertEquals("+1.25 EV", EditorGestureEngine.formatParamValue(params[0], 1.25f))
-        assertEquals(0.8f, EditorGestureEngine.readParamValue(exposureNode, params[4]), 0.001f)
-        assertEquals("80%", EditorGestureEngine.formatParamValue(params[4], 0.8f))
+        assertEquals(0.8f, EditorGestureEngine.readParamValue(exposureNode, params[6]), 0.001f)
+        assertEquals("80%", EditorGestureEngine.formatParamValue(params[6], 0.8f))
+
+        val curveNode = graph.findNode(EditNodeId("node_tone_curve"))!!
+        val curveParams = EditorGestureEngine.paramsForNode(curveNode)
+        assertTrue(curveParams.any { it.label == "RGB Midtones Pt" })
+        assertTrue(curveParams.any { it.label == "In Black" })
+        assertTrue(curveParams.any { it.label == "Mid Gamma" })
 
         val wbNode = graph.findNode(EditNodeId("node_white_balance"))!!
         assertEquals(listOf("Temperature", "Tint", "Opacity"), EditorGestureEngine.paramsForNode(wbNode).map { it.label })
