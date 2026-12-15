@@ -1,0 +1,79 @@
+package com.example
+
+import android.content.Context
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.example.core.common.AppConstants
+import com.example.core.common.DefaultDispatcherProvider
+import com.example.core.common.DispatcherProvider
+import com.example.core.gpu.GpuCapabilityDetector
+import com.example.core.imaging.FullResImageDecoder
+import com.example.core.imaging.ImageDecoderContract
+import com.example.core.ml.AndroidMlDelegateDetector
+import com.example.core.ml.HardwareProfileInspector
+import com.example.core.storage.CacheDirectoryManager
+import com.example.core.storage.ExifMetadataReader
+import com.example.core.storage.MediaStoreDataSource
+import com.example.core.storage.SafDocumentHelper
+import com.example.data.local.PixelEdgeDatabase
+import com.example.data.local.SettingsDataStore
+import com.example.data.repository.MediaRepository
+import com.example.data.repository.ProjectDraftRepository
+import com.example.data.repository.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+
+class PixelEdgeContainer(appContext: Context) {
+    val dispatchers: DispatcherProvider = DefaultDispatcherProvider()
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.default)
+
+    val cacheDirectoryManager = CacheDirectoryManager(appContext, dispatchers)
+
+    val thumbnailImageLoader: ImageLoader = ImageLoader.Builder(appContext)
+        .memoryCache {
+            MemoryCache.Builder(appContext)
+                .maxSizePercent(0.22)
+                .build()
+        }
+        .diskCache {
+            DiskCache.Builder()
+                .directory(cacheDirectoryManager.thumbnailCacheDir)
+                .maxSizeBytes(AppConstants.THUMBNAIL_DISK_CACHE_MAX_BYTES)
+                .build()
+        }
+        .respectCacheHeaders(false)
+        .allowHardware(true)
+        .crossfade(120)
+        .build()
+
+    val database: PixelEdgeDatabase = PixelEdgeDatabase.build(appContext)
+    val settingsDataStore = SettingsDataStore(appContext)
+
+    val mediaStoreDataSource = MediaStoreDataSource(appContext, dispatchers)
+    val exifMetadataReader = ExifMetadataReader(appContext, dispatchers)
+    val safDocumentHelper = SafDocumentHelper(appContext, dispatchers)
+
+    val mediaRepository = MediaRepository(
+        mediaStoreDataSource = mediaStoreDataSource,
+        exifMetadataReader = exifMetadataReader,
+        safDocumentHelper = safDocumentHelper,
+        cacheDirectoryManager = cacheDirectoryManager,
+        thumbnailImageLoader = thumbnailImageLoader
+    )
+
+    val settingsRepository = SettingsRepository(settingsDataStore)
+    val projectDraftRepository = ProjectDraftRepository(database.projectDraftDao())
+
+    val fullResImageDecoder: ImageDecoderContract = FullResImageDecoder(appContext, dispatchers)
+
+    private val gpuCapabilityDetector = GpuCapabilityDetector(appContext, dispatchers)
+    private val mlDelegateDetector = AndroidMlDelegateDetector(appContext)
+
+    val hardwareProfileInspector = HardwareProfileInspector(
+        context = appContext,
+        gpuDetector = gpuCapabilityDetector,
+        mlDetector = mlDelegateDetector,
+        dispatchers = dispatchers
+    )
+}

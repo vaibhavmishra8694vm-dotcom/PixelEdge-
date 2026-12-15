@@ -1,0 +1,465 @@
+package com.example.ui.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.core.common.UriFileHelper
+import com.example.core.ml.DeviceHardwareProfile
+import com.example.ui.gallery.SortOrderBottomSheet
+import com.example.ui.gallery.labelResId
+import com.example.ui.theme.LocalStudioSpacing
+import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.MonoSpecStyle
+import kotlinx.coroutines.flow.collectLatest
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    onNavigateBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showSortSheet by remember { mutableStateOf(false) }
+    val spacing = LocalStudioSpacing.current
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshCacheSize()
+        viewModel.effects.collectLatest { effect ->
+            when (effect) {
+                is SettingsEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+            }
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                ),
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.testTag("settings_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                }
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = spacing.screenEdge, vertical = spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(spacing.md)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_privacy_badge),
+                            style = MonoBadgeStyle,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+
+                SettingsSectionCard(title = stringResource(R.string.settings_section_gallery)) {
+                    Text(
+                        text = stringResource(R.string.settings_grid_columns),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(spacing.sm))
+
+                    val options = listOf(3, 4, 5)
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_grid_density_selector")
+                    ) {
+                        options.forEachIndexed { index, count ->
+                            SegmentedButton(
+                                selected = uiState.settings.gridColumns == count,
+                                onClick = { viewModel.updateGridColumns(count) },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                                modifier = Modifier.testTag("settings_grid_col_$count")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_grid_columns_option, count),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(spacing.md))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(spacing.sm))
+
+                    Surface(
+                        onClick = { showSortSheet = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_default_sort_row")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_default_sort),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(uiState.settings.defaultSortOrder.labelResId()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                SettingsSectionCard(title = stringResource(R.string.settings_section_storage)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_cache_size),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${UriFileHelper.formatFileSize(uiState.cacheSizeBytes)} • ${uiState.savedDraftCount} pinned draft(s)",
+                                style = MonoSpecStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("settings_cache_size_text")
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        OutlinedButton(
+                            onClick = viewModel::clearCache,
+                            enabled = !uiState.isClearingCache,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_clear_cache_button")
+                        ) {
+                            if (uiState.isClearingCache) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.settings_clear_cache))
+                        }
+                    }
+                }
+
+                HardwareInfoCard(
+                    profile = uiState.hardwareProfile,
+                    isProbing = uiState.isProbingHardware,
+                    onRefresh = viewModel::refreshHardwareProbe
+                )
+
+                Spacer(modifier = Modifier.height(spacing.lg))
+            }
+        }
+    }
+
+    if (showSortSheet) {
+        SortOrderBottomSheet(
+            currentSortOrder = uiState.settings.defaultSortOrder,
+            onSelect = viewModel::updateSortOrder,
+            onDismiss = { showSortSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    val spacing = LocalStudioSpacing.current
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(spacing.cardPadding)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    style = MonoBadgeStyle,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                trailing?.invoke()
+            }
+            Spacer(modifier = Modifier.height(spacing.sm))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun HardwareInfoCard(
+    profile: DeviceHardwareProfile?,
+    isProbing: Boolean,
+    onRefresh: () -> Unit
+) {
+    val supportedLabel = stringResource(R.string.settings_hw_supported)
+    val unavailableLabel = stringResource(R.string.settings_hw_unavailable)
+
+    SettingsSectionCard(
+        title = stringResource(R.string.settings_section_hardware),
+        trailing = {
+            IconButton(
+                onClick = onRefresh,
+                enabled = !isProbing,
+                modifier = Modifier.testTag("settings_refresh_hardware_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh hardware probe",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    ) {
+        if (profile == null || isProbing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.settings_hw_probing),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            Column(modifier = Modifier.testTag("settings_hardware_info_card")) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Memory,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "${profile.gpu.glVendor} • ${profile.gpu.glRenderer}",
+                        style = MonoSpecStyle,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_gles),
+                    value = "${profile.gpu.glEsMajorVersion}.${profile.gpu.glEsMinorVersion} (${if (profile.gpu.supportsGlEs32) "ES 3.2 ✓" else "Legacy"})"
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_max_tex),
+                    value = "${profile.gpu.maxTextureSize} × ${profile.gpu.maxTextureSize} px"
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_float_tex),
+                    value = buildString {
+                        append("FP32: ")
+                        append(if (profile.gpu.supportsTextureFloat) supportedLabel else unavailableLabel)
+                        append(" • FP16: ")
+                        append(if (profile.gpu.supportsColorBufferHalfFloat) supportedLabel else unavailableLabel)
+                    }
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_vulkan),
+                    value = profile.gpu.vulkan.formattedVersion
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_ram),
+                    value = "${UriFileHelper.formatFileSize(profile.memory.availableRamBytes)} free / ${UriFileHelper.formatFileSize(profile.memory.totalRamBytes)}" +
+                        if (profile.memory.isLowMemory) " (Low Mem)" else ""
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_tile),
+                    value = "${profile.memory.recommendedTileSizePx} px tile"
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_cpu),
+                    value = "${profile.cpuCoreCount} cores"
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_ml),
+                    value = "${profile.ml.recommendedDelegate.label} (${profile.ml.summary})",
+                    isLast = true
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HardwareSpecRow(
+    label: String,
+    value: String,
+    isLast: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = MonoSpecStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+    }
+    if (!isLast) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    }
+}

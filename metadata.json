@@ -1,0 +1,6 @@
+{
+  "name": "PixelEdge",
+  "description": "Offline pro photo studio with high-speed RAW/DNG gallery, EXIF inspector, full-resolution preview canvas, and GPU/hardware capability engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

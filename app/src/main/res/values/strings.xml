@@ -1,0 +1,105 @@
+<resources>
+    <string name="app_name">PixelEdge</string>
+
+    <!-- Navigation & Top Bars -->
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_settings">Studio Settings</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_search">Search photos</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_sort">Sort photos</string>
+    <string name="action_open_file">Open file</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_info">Photo details</string>
+    <string name="action_refresh">Refresh library</string>
+
+    <!-- Gallery -->
+    <string name="gallery_subtitle_offline">100% OFFLINE ENGINE</string>
+    <string name="gallery_search_placeholder">Search filename or camera…</string>
+    <string name="gallery_album_all">All Photos</string>
+    <string name="gallery_album_camera">Camera</string>
+    <string name="gallery_album_raw">RAW / DNG</string>
+    <string name="gallery_empty_title">No photos found</string>
+    <string name="gallery_empty_subtitle">Capture a photo, adjust your filter, or open an image file directly from storage.</string>
+    <string name="gallery_search_empty_title">No matching images</string>
+    <string name="gallery_search_empty_subtitle">Try a different filename, format, or camera model.</string>
+    <string name="gallery_partial_access_title">Selected photos access active</string>
+    <string name="gallery_partial_access_subtitle">PixelEdge can only view photos you selected.</string>
+    <string name="gallery_action_select_more">Select more</string>
+    <string name="gallery_action_open_settings">Settings</string>
+    <string name="gallery_storage_unmounted">External storage is currently unavailable.</string>
+
+    <!-- Permissions -->
+    <string name="permission_title">Local Photo Library Access</string>
+    <string name="permission_body">PixelEdge runs 100% offline with zero network permissions. Grant photo access to browse JPEG, HEIC, DNG, and camera RAW files directly from your device.</string>
+    <string name="permission_denied_permanent_body">Photo permission was denied. Enable photo access in system settings, or open a single image directly via Android’s document picker.</string>
+    <string name="permission_grant_button">Allow Photo Access</string>
+    <string name="permission_settings_button">Open App Settings</string>
+    <string name="permission_pick_file_button">Open Single File (SAF)</string>
+
+    <!-- Sort Orders -->
+    <string name="sort_sheet_title">Sort Library</string>
+    <string name="sort_date_desc">Date Modified (Newest)</string>
+    <string name="sort_date_asc">Date Modified (Oldest)</string>
+    <string name="sort_size_desc">File Size (Largest)</string>
+    <string name="sort_size_asc">File Size (Smallest)</string>
+    <string name="sort_name_asc">Name (A–Z)</string>
+    <string name="sort_name_desc">Name (Z–A)</string>
+
+    <!-- EXIF Sheet -->
+    <string name="exif_sheet_title">Image Inspector</string>
+    <string name="exif_open_editor">Open in Editor</string>
+    <string name="exif_section_optics">Exposure &amp; Optics</string>
+    <string name="exif_section_file">File &amp; Color Profile</string>
+    <string name="exif_label_resolution">Resolution</string>
+    <string name="exif_label_megapixels">Megapixels</string>
+    <string name="exif_label_size">File Size</string>
+    <string name="exif_label_format">Format</string>
+    <string name="exif_label_color_space">Color Space</string>
+    <string name="exif_label_camera">Camera</string>
+    <string name="exif_label_iso">ISO</string>
+    <string name="exif_label_shutter">Shutter</string>
+    <string name="exif_label_aperture">Aperture</string>
+    <string name="exif_label_focal">Focal Length</string>
+    <string name="exif_label_date">Captured / Modified</string>
+    <string name="exif_label_path">Path</string>
+    <string name="exif_unknown">Unavailable</string>
+
+    <!-- Editor Shell -->
+    <string name="editor_title">Studio Preview</string>
+    <string name="editor_pipeline_badge">16-BIT GPU READY</string>
+    <string name="editor_loading">Decoding full-resolution image…</string>
+    <string name="editor_error_title">Unable to open image</string>
+    <string name="editor_error_back">Return to Gallery</string>
+    <string name="editor_reset_zoom">Reset zoom</string>
+    <string name="editor_toggle_grid">Toggle rule-of-thirds grid</string>
+    <string name="editor_toggle_hud">Toggle telemetry HUD</string>
+    <string name="editor_save_draft">Pin Draft</string>
+    <string name="editor_draft_saved">Draft registered locally</string>
+    <string name="editor_zoom_percent">%1$d%%</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Studio Settings</string>
+    <string name="settings_section_gallery">Gallery Preferences</string>
+    <string name="settings_default_sort">Default Sort Order</string>
+    <string name="settings_grid_columns">Grid Density</string>
+    <string name="settings_grid_columns_option">%1$d Columns</string>
+    <string name="settings_section_storage">Local Cache &amp; Storage</string>
+    <string name="settings_cache_size">Thumbnail &amp; Decode Cache</string>
+    <string name="settings_clear_cache">Clear Cache</string>
+    <string name="settings_cache_cleared">Local cache cleared</string>
+    <string name="settings_section_hardware">Engine &amp; Hardware Info</string>
+    <string name="settings_hw_probing">Probing GPU &amp; memory capabilities…</string>
+    <string name="settings_hw_gles">OpenGL ES</string>
+    <string name="settings_hw_max_tex">Max Texture Size</string>
+    <string name="settings_hw_float_tex">Float / Half-Float</string>
+    <string name="settings_hw_vulkan">Vulkan</string>
+    <string name="settings_hw_ram">Device RAM</string>
+    <string name="settings_hw_tile">Recommended Tile</string>
+    <string name="settings_hw_cpu">CPU Cores</string>
+    <string name="settings_hw_ml">ML Acceleration</string>
+    <string name="settings_hw_supported">Supported</string>
+    <string name="settings_hw_unavailable">Unavailable</string>
+    <string name="settings_privacy_badge">Offline-Only Build • Zero Network Permissions</string>
+</resources>

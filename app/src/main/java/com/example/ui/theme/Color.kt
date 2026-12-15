@@ -1,0 +1,48 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Obsidian Darkroom Studio Palette (Dark-first pro studio)
+val ObsidianBg = Color(0xFF0B0C0E)
+val ObsidianSurface = Color(0xFF121418)
+val ObsidianSurfaceLow = Color(0xFF16191F)
+val ObsidianSurfaceContainer = Color(0xFF1B1F27)
+val ObsidianSurfaceHigh = Color(0xFF232833)
+val ObsidianSurfaceHighest = Color(0xFF2C3240)
+val ObsidianOutline = Color(0xFF3A4152)
+val ObsidianOutlineVariant = Color(0xFF252A34)
+
+val AlabasterText = Color(0xFFF3F4F6)
+val SlateMutedText = Color(0xFF9AA2B1)
+val StudioAmber = Color(0xFFF5A623)
+val StudioAmberOn = Color(0xFF1E1300)
+val StudioAmberContainer = Color(0xFF3A2706)
+val StudioAmberOnContainer = Color(0xFFFFDFA6)
+
+val TelemetryCyan = Color(0xFF38BDF8)
+val TelemetryCyanOn = Color(0xFF001E2B)
+val TelemetryCyanContainer = Color(0xFF082E3F)
+val TelemetryCyanOnContainer = Color(0xFFBBE9FF)
+
+val SignalEmerald = Color(0xFF34D399)
+val SignalEmeraldContainer = Color(0xFF0A2E22)
+val SignalCoralError = Color(0xFFF87171)
+val SignalCoralContainer = Color(0xFF3F1316)
+
+// Daylight Studio Palette (for light system theme support)
+val DaylightBg = Color(0xFFF5F6F8)
+val DaylightSurface = Color(0xFFFFFFFF)
+val DaylightSurfaceContainer = Color(0xFFECEEF2)
+val DaylightSurfaceHigh = Color(0xFFE3E6EC)
+val DaylightOutline = Color(0xFFC5CBD6)
+val DaylightOutlineVariant = Color(0xFFDCDEE5)
+val InkPrimary = Color(0xFF101318)
+val InkSecondary = Color(0xFF535B6A)
+val DaylightAmber = Color(0xFFB86E00)
+val DaylightAmberContainer = Color(0xFFFFE7C2)
+val DaylightAmberOnContainer = Color(0xFF3B2200)
+val DaylightCyan = Color(0xFF0277A8)
+val DaylightCyanContainer = Color(0xFFD6F0FC)
+val DaylightCyanOnContainer = Color(0xFF00273B)
+val DaylightError = Color(0xFFC62828)
+val DaylightErrorContainer = Color(0xFFFFDAD6)
