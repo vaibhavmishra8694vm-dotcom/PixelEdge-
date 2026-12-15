@@ -22,13 +22,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Brightness7
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Flare
+import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.LensBlur
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vignette
+import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -122,15 +129,64 @@ object StudioToolCatalog {
         StudioToolDescriptor(
             kind = EditNodeKind.SHARPEN_DETAIL,
             title = "Detail & Clarity",
-            subtitle = "Micro-Contrast",
-            keywords = "detail clarity sharpen texture micro contrast structure",
+            subtitle = "Sharpen & Structure",
+            keywords = "detail clarity structure sharpen sharpening radius halo micro contrast texture",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX, ToolHubCategory.REFINE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.FILM_GRAIN,
+            title = "Film Grain",
+            subtitle = "Organic Texture",
+            keywords = "film grain texture analog silver halide roughness noise seed",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.CROP_TRANSFORM,
+            title = "Crop & Transform",
+            subtitle = "Crop, Rotate, Perspective",
+            keywords = "crop aspect ratio rotate flip straighten perspective keystone lens distortion framing geometry",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX, ToolHubCategory.REFINE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.NOISE_REDUCTION,
+            title = "Denoise",
+            subtitle = "Luma & Chroma NR",
+            keywords = "denoise noise reduction luminance chroma nr smooth clean iso",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX, ToolHubCategory.REFINE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.DEHAZE,
+            title = "Dehaze",
+            subtitle = "Atmospheric Clarity",
+            keywords = "dehaze haze fog mist clarity contrast atmosphere sky",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX, ToolHubCategory.REFINE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.CHROMATIC_ABERRATION,
+            title = "Lens Fringe",
+            subtitle = "CA & Defringe",
+            keywords = "chromatic aberration ca lens fringe purple green red cyan blue yellow optics",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.BLOOM_GLOW,
+            title = "Bloom & Glow",
+            subtitle = "Soft Highlight Glow",
+            keywords = "bloom glow glamour dreamy diffusion mist highlight soft",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.HALATION,
+            title = "Halation",
+            subtitle = "Analog Film Glow",
+            keywords = "halation analog film red glow cinestill backlight cinema",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         ),
         StudioToolDescriptor(
             kind = EditNodeKind.VIGNETTE_OPTICS,
             title = "Vignette",
-            subtitle = "Edge Falloff",
-            keywords = "vignette optics edge darken spotlight frame",
+            subtitle = "Optical Falloff",
+            keywords = "vignette optics edge darken spotlight frame midpoint roundness feather highlight",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         )
     )
@@ -155,6 +211,13 @@ private fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
     EditNodeKind.COLOR_GRADE_LUT -> Icons.Rounded.Palette
     EditNodeKind.HSL_MIXER -> Icons.Rounded.ColorLens
     EditNodeKind.SHARPEN_DETAIL -> Icons.Rounded.CenterFocusStrong
+    EditNodeKind.FILM_GRAIN -> Icons.Rounded.Grain
+    EditNodeKind.CROP_TRANSFORM -> Icons.Rounded.Crop
+    EditNodeKind.NOISE_REDUCTION -> Icons.Rounded.BlurOn
+    EditNodeKind.DEHAZE -> Icons.Rounded.WbCloudy
+    EditNodeKind.CHROMATIC_ABERRATION -> Icons.Rounded.LensBlur
+    EditNodeKind.BLOOM_GLOW -> Icons.Rounded.Flare
+    EditNodeKind.HALATION -> Icons.Rounded.Brightness7
     EditNodeKind.VIGNETTE_OPTICS -> Icons.Rounded.Vignette
     else -> Icons.Rounded.Tune
 }

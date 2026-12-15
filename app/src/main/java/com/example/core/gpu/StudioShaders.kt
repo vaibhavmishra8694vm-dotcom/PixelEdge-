@@ -164,7 +164,7 @@ object StudioShaders {
 
         uniform sampler2D uInputTex;
         uniform sampler2D uCurveLutTex;
-        uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Clarity, 6=Curves/Levels, 7=HSLMixer
+        uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Detail/Structure/Sharpen, 6=Curves/Levels, 7=HSLMixer, 8=FilmGrain, 9=GeometryTransform, 10=NoiseReduction, 11=Dehaze, 12=BloomGlow, 13=Halation, 14=ChromaticAberration
         uniform int uBlendMode;  // 0=Normal, 1=Multiply, 2=Screen, 3=Overlay, 4=SoftLight, 5=Luminosity, 6=Color
         uniform float uOpacity;
         uniform vec4 uParams;
@@ -173,6 +173,7 @@ object StudioShaders {
         uniform vec4 uWheelShadows;    // rgb=chromatic tint, a=luminance offset
         uniform vec4 uWheelMidtones;
         uniform vec4 uWheelHighlights;
+        uniform mat3 uGeomMatrix;
         uniform vec2 uTexelSize;
 
         float luma(vec3 c) {
@@ -302,26 +303,160 @@ object StudioShaders {
             return max(shifted * valScale * lumGain, vec3(0.0));
         }
 
-        vec3 applyVignette(vec3 rgb, vec4 p) {
-            vec2 centered = (vTexCoord - vec2(0.5)) * 2.0;
-            float dist = length(centered);
-            float inner = max(0.1, 1.05 - p.y * 0.75);
-            float mask = smoothstep(inner, 1.45, dist);
-            float gain = exp2(p.x * 1.8 * mask);
-            return max(rgb * gain, vec3(0.0));
+        float samplePercLuma(vec2 uv) {
+            return pow(max(luma(texture(uInputTex, uv).rgb), 0.0), 0.45);
         }
 
-        vec3 applyClarity(vec3 rgb, vec4 p) {
-            vec2 off = uTexelSize * 2.0;
-            vec3 blur = (
-                texture(uInputTex, vTexCoord + vec2(off.x, 0.0)).rgb +
-                texture(uInputTex, vTexCoord - vec2(off.x, 0.0)).rgb +
-                texture(uInputTex, vTexCoord + vec2(0.0, off.y)).rgb +
-                texture(uInputTex, vTexCoord - vec2(0.0, off.y)).rgb
-            ) * 0.25;
-            vec3 detail = rgb - blur;
-            return max(rgb + detail * (p.x * 0.9), vec3(0.0));
+        float sampleRing8(vec2 uv, vec2 radiusUv) {
+            vec2 diag = radiusUv * 0.7071;
+            float sum =
+                samplePercLuma(uv + vec2(radiusUv.x, 0.0)) +
+                samplePercLuma(uv - vec2(radiusUv.x, 0.0)) +
+                samplePercLuma(uv + vec2(0.0, radiusUv.y)) +
+                samplePercLuma(uv - vec2(0.0, radiusUv.y)) +
+                samplePercLuma(uv + vec2(diag.x, diag.y)) +
+                samplePercLuma(uv + vec2(-diag.x, diag.y)) +
+                samplePercLuma(uv + vec2(diag.x, -diag.y)) +
+                samplePercLuma(uv + vec2(-diag.x, -diag.y));
+            return sum * 0.125;
         }
+
+        vec3 applyDetailAndStructure(vec3 rgb, vec4 p, vec4 p2) {
+            // p: x=clarity, y=structure, z=sharpenAmount, w=sharpenRadius; p2: x=haloControl
+            vec3 safeRgb = max(rgb, vec3(0.0));
+            float baseLinLuma = max(luma(safeRgb), 0.0);
+            float centerL = pow(baseLinLuma, 0.45);
+            float targetL = centerL;
+
+            // 1) Edge-aware sharpening with anti-ringing neighborhood clamp & halo control
+            if (p.z > 0.0005) {
+                vec2 r = clamp(p.w, 0.5, 3.0) * uTexelSize;
+                float nE = samplePercLuma(vTexCoord + vec2(r.x, 0.0));
+                float nW = samplePercLuma(vTexCoord - vec2(r.x, 0.0));
+                float nN = samplePercLuma(vTexCoord + vec2(0.0, r.y));
+                float nS = samplePercLuma(vTexCoord - vec2(0.0, r.y));
+                float fineBlur = (nE + nW + nN + nS + sampleRing8(vTexCoord, r) * 4.0) * 0.125;
+
+                float minL = min(centerL, min(min(nE, nW), min(nN, nS)));
+                float maxL = max(centerL, max(max(nE, nW), max(nN, nS)));
+                float edgeSpan = maxL - minL;
+                float noiseGate = smoothstep(0.004, 0.025, edgeSpan);
+                float highlightProtect = 1.0 - smoothstep(0.88, 1.40, baseLinLuma);
+
+                float rawSharp = (centerL - fineBlur) * (p.z * 2.15) * noiseGate * highlightProtect;
+                float margin = mix(0.16, 0.018, clamp(p2.x, 0.0, 1.0)) * max(edgeSpan + 0.04, 0.05);
+                float sharpClamped = clamp(centerL + rawSharp, max(0.0, minL - margin), maxL + margin);
+                targetL += (sharpClamped - centerL);
+            }
+
+            // 2) Structure: medium-radius micro-detail enhancement with soft compression
+            if (abs(p.y) > 0.0005) {
+                float medBlur = sampleRing8(vTexCoord, uTexelSize * 3.0);
+                float detail = centerL - medBlur;
+                float softDetail = detail / (1.0 + abs(detail) * 2.8);
+                float midWeight = smoothstep(0.02, 0.16, centerL) * (1.0 - smoothstep(0.85, 1.25, centerL));
+                targetL += softDetail * (p.y * 0.95) * midWeight;
+            }
+
+            // 3) Clarity: broader midtone local contrast without crushing blacks or blowing highlights
+            if (abs(p.x) > 0.0005) {
+                float broadBlur = sampleRing8(vTexCoord, uTexelSize * 6.5);
+                float localDelta = centerL - broadBlur;
+                float midBell = smoothstep(0.03, 0.22, centerL) * (1.0 - smoothstep(0.76, 1.08, centerL));
+                targetL += (localDelta / (1.0 + abs(localDelta) * 1.8)) * (p.x * 0.72) * midBell;
+            }
+
+            float newPercL = max(targetL, 0.0);
+            float gain = clamp(pow(newPercL / max(centerL, 0.0001), 2.2222), 0.25, 3.0);
+            return max(safeRgb * gain, vec3(0.0));
+        }
+
+        float grainHash21(vec2 p, float seed) {
+            vec3 p3 = fract(vec3(p.xyx + vec3(seed * 0.1031, seed * 0.11369, seed * 0.13787)) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+        }
+
+        float grainValueNoise(vec2 coord, float seed) {
+            vec2 i = floor(coord);
+            vec2 f = fract(coord);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            float a = grainHash21(i, seed);
+            float b = grainHash21(i + vec2(1.0, 0.0), seed);
+            float c = grainHash21(i + vec2(0.0, 1.0), seed);
+            float d = grainHash21(i + vec2(1.0, 1.0), seed);
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        vec3 applyFilmGrain(vec3 rgb, vec4 p, vec4 p2) {
+            // p: x=amount, y=size, z=roughness, w=shadowWeight; p2: x=midtoneWeight, y=highlightWeight, z=seed
+            vec3 safeRgb = max(rgb, vec3(0.0));
+            vec2 imgSize = vec2(1.0) / max(uTexelSize, vec2(1e-6));
+            float aspect = imgSize.x / max(imgSize.y, 1.0);
+            vec2 canonGrid = (aspect >= 1.0)
+                ? vec2(2048.0, 2048.0 / aspect)
+                : vec2(2048.0 * aspect, 2048.0);
+            float grainScale = clamp(p.y, 0.5, 3.0) * 1.35;
+            vec2 gCoord = (vTexCoord * canonGrid) / grainScale;
+
+            float seed = p2.z;
+            float oct1 = grainValueNoise(gCoord, seed);
+            float oct2 = grainValueNoise(gCoord * 2.13 + vec2(19.7, 37.3), seed + 17.0);
+            float rawNoise = mix(oct1, oct1 * 0.45 + oct2 * 0.55, clamp(p.z, 0.0, 1.0)) * 2.0 - 1.0;
+            float chromaNoise = grainValueNoise(gCoord * 0.85 + vec2(7.3, 11.9), seed + 53.0) * 2.0 - 1.0;
+
+            float t = clamp(pow(max(luma(safeRgb), 0.0), 0.45), 0.0, 1.2);
+            float wSh = 1.0 - smoothstep(0.06, 0.42, t);
+            float wHi = smoothstep(0.55, 0.96, t);
+            float wMid = clamp(1.0 - wSh - wHi, 0.0, 1.0);
+            float toneWeight = clamp(wSh * p.w + wMid * p2.x + wHi * p2.y, 0.0, 1.5);
+
+            float strength = p.x * toneWeight;
+            vec3 grainVec = vec3(
+                rawNoise + chromaNoise * 0.08,
+                rawNoise,
+                rawNoise - chromaNoise * 0.09
+            ) * strength;
+
+            vec3 outRgb = safeRgb * (vec3(1.0) + grainVec * 0.34) + grainVec * (0.015 * wSh);
+            return max(outRgb, vec3(0.0));
+        }
+
+        vec4 applyGeometryTransform(vec4 cropWindow, vec4 lensInfo) {
+            // cropWindow: x=left, y=top, z=width, w=height
+            // lensInfo: x=lensK1, y=sourceAspect
+            vec2 frameUv = vec2(
+                cropWindow.x + vTexCoord.x * cropWindow.z,
+                cropWindow.y + vTexCoord.y * cropWindow.w
+            );
+            vec2 centered = frameUv * 2.0 - vec2(1.0);
+            vec3 h = uGeomMatrix * vec3(centered, 1.0);
+            if (abs(h.z) < 0.05) {
+                return vec4(0.0, 0.0, 0.0, 1.0);
+            }
+            vec2 n = h.xy / h.z;
+
+            // Aspect-normalized Brown-Conrady radial lens distortion
+            float k1 = lensInfo.x;
+            if (abs(k1) > 0.0001) {
+                float asp = max(lensInfo.y, 0.05);
+                vec2 metric = (asp >= 1.0) ? vec2(n.x, n.y / asp) : vec2(n.x * asp, n.y);
+                float r2 = min(dot(metric, metric), 4.0);
+                float radialScale = max(1.0 + k1 * r2, 0.25);
+                n *= radialScale;
+            }
+
+            vec2 uvIn = n * 0.5 + vec2(0.5);
+            if (uvIn.x < 0.0 || uvIn.x > 1.0 || uvIn.y < 0.0 || uvIn.y > 1.0) {
+                return vec4(0.0, 0.0, 0.0, 1.0);
+            }
+            vec2 edgeDist = min(uvIn, vec2(1.0) - uvIn);
+            float aaEdge = smoothstep(0.0, max(uTexelSize.x, uTexelSize.y) * 1.25, min(edgeDist.x, edgeDist.y));
+            vec4 sampled = texture(uInputTex, uvIn);
+            return vec4(max(sampled.rgb, vec3(0.0)) * aaEdge, sampled.a);
+        }
+
+${StudioOpticalShaders.OPTICAL_FUNCTIONS_GLSL}
 
         float computeMaskWeight(vec3 baseRgb, vec2 uv, vec4 mp) {
             int maskType = int(mp.x + 0.5);
@@ -383,6 +518,11 @@ object StudioShaders {
         }
 
         void main() {
+            if (uNodeKind == 9) {
+                fragColor = applyGeometryTransform(uParams, uParams2);
+                return;
+            }
+
             vec4 src = texture(uInputTex, vTexCoord);
             vec3 base = src.rgb;
             vec3 processed = base;
@@ -394,13 +534,25 @@ object StudioShaders {
             } else if (uNodeKind == 3) {
                 processed = applyColorGrade(base, uParams, uWheelShadows, uWheelMidtones, uWheelHighlights);
             } else if (uNodeKind == 4) {
-                processed = applyVignette(base, uParams);
+                processed = applyVignetteOptics(base, uParams, uParams2);
             } else if (uNodeKind == 5) {
-                processed = applyClarity(base, uParams);
+                processed = applyDetailAndStructure(base, uParams, uParams2);
             } else if (uNodeKind == 6) {
                 processed = applyCurveLevels(base);
             } else if (uNodeKind == 7) {
                 processed = applyHslMixer(base);
+            } else if (uNodeKind == 8) {
+                processed = applyFilmGrain(base, uParams, uParams2);
+            } else if (uNodeKind == 10) {
+                processed = applyNoiseReduction(base, uParams);
+            } else if (uNodeKind == 11) {
+                processed = applyDehaze(base, uParams);
+            } else if (uNodeKind == 12) {
+                processed = applyBloomGlow(base, uParams);
+            } else if (uNodeKind == 13) {
+                processed = applyHalation(base, uParams);
+            } else if (uNodeKind == 14) {
+                processed = applyChromaticAberration(base, uParams);
             }
 
             vec3 blended = applyBlend(base, processed, uBlendMode);

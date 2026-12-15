@@ -11,6 +11,7 @@ import com.example.core.graph.EditGraphDirtyTracker
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.ColorSpaceManager
 import com.example.core.imaging.DisplayColorTarget
+import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.InputColorProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +63,7 @@ class PixelEdgeGlRenderer(
 
     private var activeGraph: EditGraph? = null
     private var showBeforeOriginal: Boolean = false
+    private var applyCropWindow: Boolean = true
     private var graphDirty: Boolean = true
     private val graphDirtyTracker = EditGraphDirtyTracker<Unit>(maxCacheEntries = 32)
 
@@ -128,10 +130,15 @@ class PixelEdgeGlRenderer(
         }
     }
 
-    fun setEditGraph(graph: EditGraph, showBeforeOriginal: Boolean) {
+    fun setEditGraph(
+        graph: EditGraph,
+        showBeforeOriginal: Boolean,
+        applyCropWindow: Boolean = true
+    ) {
         synchronized(lock) {
             activeGraph = graph
             this.showBeforeOriginal = showBeforeOriginal
+            this.applyCropWindow = applyCropWindow
             graphDirty = true
         }
     }
@@ -225,6 +232,7 @@ class PixelEdgeGlRenderer(
         val activeTransform: ColorPipelineTransform
         val currentGraph: EditGraph?
         val bypassOriginal: Boolean
+        val cropEnabled: Boolean
         var runPass1: Boolean
         var runGraphPass: Boolean
 
@@ -234,6 +242,7 @@ class PixelEdgeGlRenderer(
             activeTransform = colorTransform
             currentGraph = activeGraph
             bypassOriginal = showBeforeOriginal
+            cropEnabled = applyCropWindow
             runPass1 = scenePassDirty || bitmapToUpload != null || activeBaseSceneTarget == null
             runGraphPass = runPass1 || graphDirty || activeFinalSceneTarget == null
         }
@@ -271,15 +280,20 @@ class PixelEdgeGlRenderer(
             val compiled = EditGraphGpuBridge.compile(
                 graph = currentGraph,
                 showBeforeOriginal = bypassOriginal,
-                dirtyTracker = graphDirtyTracker
+                dirtyTracker = graphDirtyTracker,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                applyCropWindow = cropEnabled
             )
             activeNodesTotal = compiled.activeNodes.size
             var currentTarget = baseScene
             var currentProtectedKey = SCENE_FBO_KEY
 
             for (node in compiled.activeNodes) {
-                val cacheKey = "node_fp_${node.cumulativeFingerprint}"
-                val cached = fboPool.peekValid(cacheKey, sourceWidth, sourceHeight)
+                val targetW = node.geometry?.outputWidth ?: currentTarget.width
+                val targetH = node.geometry?.outputHeight ?: currentTarget.height
+                val cacheKey = "node_fp_${node.cumulativeFingerprint}_c${if (cropEnabled) 1 else 0}"
+                val cached = fboPool.peekValid(cacheKey, targetW, targetH)
                 if (cached != null) {
                     currentTarget = cached
                     currentProtectedKey = cacheKey
@@ -287,8 +301,8 @@ class PixelEdgeGlRenderer(
                 } else {
                     val outFbo = fboPool.acquireOrCreate(
                         key = cacheKey,
-                        width = sourceWidth,
-                        height = sourceHeight,
+                        width = targetW,
+                        height = targetH,
                         preferHalfFloat16Bit = preferHalfFloat16Bit,
                         protectedKeys = setOf(SCENE_FBO_KEY, currentProtectedKey)
                     ) ?: break
@@ -432,7 +446,7 @@ class PixelEdgeGlRenderer(
         program.setInt("uBlendMode", node.blendModeId)
         program.setFloat("uOpacity", node.opacity)
         program.setVec4("uParams", node.p0, node.p1, node.p2, node.p3)
-        program.setVec4("uParams2", node.p4, node.p5, 0f, 0f)
+        program.setVec4("uParams2", node.p4, node.p5, node.p6, 0f)
         program.setVec4(
             "uMaskParams",
             node.mask.maskType.toFloat(),
@@ -453,6 +467,10 @@ class PixelEdgeGlRenderer(
             program.setVec4("uWheelMidtones", 0f, 0f, 0f, 0f)
             program.setVec4("uWheelHighlights", 0f, 0f, 0f, 0f)
         }
+        program.setMat3(
+            "uGeomMatrix",
+            node.geometry?.inverseHomographyColMajor3x3 ?: GeometryTransformEngine.MATRIX_IDENTITY_3X3
+        )
         program.setVec2("uTexelSize", 1f / target.width.coerceAtLeast(1), 1f / target.height.coerceAtLeast(1))
 
         drawQuad(fboQuadBuffer)
@@ -487,7 +505,7 @@ class PixelEdgeGlRenderer(
         program.setInt("uSceneTex", 0)
         program.setMat3("uWorkingToOutputMatrix", outputMatrix)
         program.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping) 1 else 0)
-        program.setFloat("uImageAspect", sourceWidth.toFloat() / sourceHeight.coerceAtLeast(1).toFloat())
+        program.setFloat("uImageAspect", sceneTarget.width.toFloat() / sceneTarget.height.coerceAtLeast(1).toFloat())
         program.setFloat("uViewportAspect", viewportWidth.toFloat() / viewportHeight.coerceAtLeast(1).toFloat())
         program.setFloat("uScale", viewportScale)
         program.setVec2("uPanNdc", panNdcX, panNdcY)

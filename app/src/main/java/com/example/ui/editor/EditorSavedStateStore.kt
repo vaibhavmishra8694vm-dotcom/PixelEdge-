@@ -78,6 +78,13 @@ internal class EditorSavedStateStore(
         handle[KEY_ACTIVE_SHEET] = sheet.name
     }
 
+    fun restoreShowCropFrameOverlay(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_CROP_FRAME_OVERLAY) ?: true
+
+    fun saveShowCropFrameOverlay(show: Boolean) {
+        handle[KEY_SHOW_CROP_FRAME_OVERLAY] = show
+    }
+
     fun restoreSelectedParamIndex(
         graph: EditGraph,
         nodeId: EditNodeId?,
@@ -145,5 +152,6 @@ internal class EditorSavedStateStore(
         private const val KEY_VIEWPORT_SCALE = "editor_viewport_scale"
         private const val KEY_VIEWPORT_PAN_X = "editor_viewport_pan_x"
         private const val KEY_VIEWPORT_PAN_Y = "editor_viewport_pan_y"
+        private const val KEY_SHOW_CROP_FRAME_OVERLAY = "editor_show_crop_frame_overlay"
     }
 }

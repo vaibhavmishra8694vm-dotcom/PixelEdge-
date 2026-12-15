@@ -172,7 +172,10 @@ class EditorGestureEngineTest {
         assertEquals(listOf("Temperature", "Tint", "Opacity"), EditorGestureEngine.paramsForNode(wbNode).map { it.label })
 
         val vignetteNode = EditGraph.defaultNodeForKind(EditNodeKind.VIGNETTE_OPTICS, EditNodeId("v"))
-        assertEquals(listOf("Vignette", "Feather", "Opacity"), EditorGestureEngine.paramsForNode(vignetteNode).map { it.label })
+        assertEquals(
+            listOf("Vignette", "Midpoint", "Feather", "Roundness", "Highlight Prot.", "Opacity"),
+            EditorGestureEngine.paramsForNode(vignetteNode).map { it.label }
+        )
     }
 
     @Test

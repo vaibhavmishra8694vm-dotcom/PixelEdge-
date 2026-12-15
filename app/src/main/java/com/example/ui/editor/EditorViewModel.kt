@@ -21,9 +21,13 @@ import com.example.core.imaging.AutoToneAnalyzer
 import com.example.core.imaging.AutoWhiteBalanceSuggestion
 import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
+import com.example.core.imaging.CropAspectRatio
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.GeometryTransformEngine
+import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.LuminanceHistogram
+import com.example.core.imaging.NormalizedCropRect
 import com.example.core.imaging.PyramidProxyGenerator
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.ml.HardwareProfileInspector
@@ -93,7 +97,8 @@ class EditorViewModel(
             ),
             interactionMode = stateStore.restoreInteractionMode(),
             viewport = stateStore.restoreViewport(),
-            activeSheet = stateStore.restoreActiveSheet()
+            activeSheet = stateStore.restoreActiveSheet(),
+            showCropFrameOverlay = stateStore.restoreShowCropFrameOverlay()
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -104,6 +109,7 @@ class EditorViewModel(
     private var cachedExif: ExifSummary? = null
     private var cachedHistogram: LuminanceHistogram? = null
     private var cachedAutoWb: AutoWhiteBalanceSuggestion? = null
+    private var cachedAutoStraightenDeg: Float? = null
     private var activeProxyBitmap: Bitmap? = null
     private var autoSaveJob: Job? = null
 
@@ -141,6 +147,7 @@ class EditorViewModel(
             activeProxyBitmap = null
             cachedHistogram = null
             cachedAutoWb = null
+            cachedAutoStraightenDeg = null
             _uiState.update { it.copy(canvasState = EditorCanvasState.Loading, lumaHistogram = emptyList()) }
             recycleBitmapSafely(previousBitmap)
 
@@ -426,6 +433,112 @@ class EditorViewModel(
         _uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
     }
 
+    fun updateCropRect(rect: NormalizedCropRect) {
+        mutateActiveGeometry(actionLabel = "Crop Frame", coalesce = true) { current ->
+            current.copy(cropRect = rect.sanitized())
+        }
+    }
+
+    fun selectCropAspectRatio(ratio: CropAspectRatio) {
+        val (srcW, srcH) = currentSourceDimensions()
+        mutateActiveGeometry(actionLabel = "Aspect ${ratio.displayName}", coalesce = false) { current ->
+            val orientedAsp = GeometryTransformEngine.computeOrientedAspect(srcW, srcH, current.rotationQuarterTurns)
+            val nextSwapped = if (ratio == CropAspectRatio.FREE || ratio == CropAspectRatio.SQUARE_1_1) {
+                false
+            } else {
+                current.aspectSwapped
+            }
+            val fitted = GeometryTransformEngine.fitCropToAspectRatio(
+                current = current.cropRect,
+                aspectRatio = ratio,
+                swapped = nextSwapped,
+                orientedAspect = orientedAsp
+            )
+            current.copy(cropRect = fitted, aspectRatio = ratio, aspectSwapped = nextSwapped)
+        }
+    }
+
+    fun swapCropAspectOrientation() {
+        val (srcW, srcH) = currentSourceDimensions()
+        mutateActiveGeometry(actionLabel = "Swap Crop Orientation", coalesce = false) { current ->
+            if (current.aspectRatio == CropAspectRatio.FREE || current.aspectRatio == CropAspectRatio.SQUARE_1_1) {
+                current
+            } else {
+                val nextSwapped = !current.aspectSwapped
+                val orientedAsp = GeometryTransformEngine.computeOrientedAspect(srcW, srcH, current.rotationQuarterTurns)
+                val fitted = GeometryTransformEngine.fitCropToAspectRatio(
+                    current = current.cropRect,
+                    aspectRatio = current.aspectRatio,
+                    swapped = nextSwapped,
+                    orientedAspect = orientedAsp
+                )
+                current.copy(cropRect = fitted, aspectSwapped = nextSwapped)
+            }
+        }
+    }
+
+    fun rotateGeometry90() {
+        val (srcW, srcH) = currentSourceDimensions()
+        mutateActiveGeometry(actionLabel = "Rotate 90°", coalesce = false) { current ->
+            val nextTurns = (current.rotationQuarterTurns + 1) % 4
+            val orientedAsp = GeometryTransformEngine.computeOrientedAspect(srcW, srcH, nextTurns)
+            val nextRect = if (current.aspectRatio == CropAspectRatio.FREE) {
+                current.cropRect
+            } else {
+                GeometryTransformEngine.fitCropToAspectRatio(
+                    current = current.cropRect,
+                    aspectRatio = current.aspectRatio,
+                    swapped = current.aspectSwapped,
+                    orientedAspect = orientedAsp
+                )
+            }
+            current.copy(rotationQuarterTurns = nextTurns, cropRect = nextRect)
+        }
+    }
+
+    fun toggleFlipHorizontal() = mutateActiveGeometry("Flip Horizontal", coalesce = false) {
+        it.copy(flipHorizontal = !it.flipHorizontal)
+    }
+
+    fun toggleFlipVertical() = mutateActiveGeometry("Flip Vertical", coalesce = false) {
+        it.copy(flipVertical = !it.flipVertical)
+    }
+
+    fun toggleAutoCropFraming() = mutateActiveGeometry("Toggle Auto-Fit", coalesce = false) {
+        it.copy(autoCropFraming = !it.autoCropFraming)
+    }
+
+    fun toggleCropFrameOverlay() {
+        val next = !_uiState.value.showCropFrameOverlay
+        stateStore.saveShowCropFrameOverlay(next)
+        _uiState.update { it.copy(showCropFrameOverlay = next) }
+    }
+
+    private fun currentSourceDimensions(): Pair<Int, Int> {
+        val ready = _uiState.value.canvasState as? EditorCanvasState.Ready
+        val w = ready?.descriptor?.width?.takeIf { it > 0 } ?: ready?.bitmap?.width ?: 1000
+        val h = ready?.descriptor?.height?.takeIf { it > 0 } ?: ready?.bitmap?.height ?: 1000
+        return w to h
+    }
+
+    private fun mutateActiveGeometry(
+        actionLabel: String,
+        coalesce: Boolean,
+        transform: (GeometryTransformParams) -> GeometryTransformParams
+    ) {
+        val state = _uiState.value
+        val graph = state.historyState.currentGraph
+        val node = graph.findNode(state.selectedNodeId ?: EditNodeId(""))
+            ?.takeIf { it.kind == EditNodeKind.CROP_TRANSFORM }
+            ?: graph.nodes.firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM }
+            ?: return
+        val nextGraph = EditorGraphMutations.updateGeometryParams(graph, node.id, transform)
+        if (nextGraph != graph) {
+            historyManager.commit(nextGraph, actionLabel = actionLabel, coalesceSameAction = coalesce)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
     fun applyAutoToActiveNode() {
         val bitmap = activeProxyBitmap
         viewModelScope.launch {
@@ -446,11 +559,22 @@ class EditorViewModel(
             val activeNode = currentGraph.findNode(state.selectedNodeId ?: EditNodeId(""))
                 ?: currentGraph.nodes.firstOrNull()
                 ?: return@launch
+            val straightenDeg = if (activeNode.kind == EditNodeKind.CROP_TRANSFORM) {
+                cachedAutoStraightenDeg ?: if (bitmap != null && !bitmap.isRecycled) {
+                    withContext(Dispatchers.Default) { GeometryTransformEngine.estimateAutoStraightenDegrees(bitmap) }
+                        .also { cachedAutoStraightenDeg = it }
+                } else {
+                    0f
+                }
+            } else {
+                0f
+            }
             val (nextGraph, message) = EditorGraphMutations.applyAutoForNode(
                 graph = currentGraph,
                 node = activeNode,
                 histogram = hist,
-                wbSuggestion = wb
+                wbSuggestion = wb,
+                autoStraightenDeg = straightenDeg
             )
             if (nextGraph != currentGraph) {
                 historyManager.commit(nextGraph, actionLabel = "Auto ${activeNode.label}")
@@ -742,6 +866,7 @@ class EditorViewModel(
         autoSaveJob?.cancel()
         cachedHistogram = null
         cachedAutoWb = null
+        cachedAutoStraightenDeg = null
         val bitmapToRelease = activeProxyBitmap
         activeProxyBitmap = null
         _uiState.update { it.copy(canvasState = EditorCanvasState.Loading, lumaHistogram = emptyList()) }

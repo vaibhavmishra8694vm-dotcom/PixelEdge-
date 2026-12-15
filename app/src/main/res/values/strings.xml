@@ -132,6 +132,19 @@
     <string name="editor_layers_masked_tag">MASKED</string>
     <string name="editor_wheel_zone_label">WHEEL</string>
     <string name="editor_hsl_band_label">HSL</string>
+    <string name="editor_crop_move_frame">Move crop frame</string>
+    <string name="editor_geom_rotate_90">Rotate 90 degrees clockwise</string>
+    <string name="editor_geom_flip_h">Flip H</string>
+    <string name="editor_geom_flip_h_desc">Flip image horizontally</string>
+    <string name="editor_geom_flip_v">Flip V</string>
+    <string name="editor_geom_flip_v_desc">Flip image vertically</string>
+    <string name="editor_geom_swap_aspect">Swap</string>
+    <string name="editor_geom_swap_aspect_desc">Swap crop aspect ratio orientation</string>
+    <string name="editor_geom_auto_fit">Auto-Fit</string>
+    <string name="editor_geom_auto_fit_desc">Toggle edge-safe auto-crop framing</string>
+    <string name="editor_geom_preview_crop">Preview</string>
+    <string name="editor_geom_edit_frame">Frame</string>
+    <string name="editor_geom_toggle_frame_desc">Toggle crop frame handles and final crop preview</string>
 
     <!-- Settings -->
     <string name="settings_title">Studio Settings</string>

@@ -47,6 +47,7 @@ fun EditorGlCanvas(
     colorTransform: ColorPipelineTransform,
     editGraph: EditGraph,
     showBeforeOriginal: Boolean,
+    applyCropWindow: Boolean = true,
     budget: TileMemoryBudget,
     supportsGlEs3: Boolean,
     scale: Float,
@@ -100,8 +101,8 @@ fun EditorGlCanvas(
         }
     }
 
-    LaunchedEffect(editGraph, showBeforeOriginal) {
-        renderer.setEditGraph(editGraph, showBeforeOriginal)
+    LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow) {
+        renderer.setEditGraph(editGraph, showBeforeOriginal, applyCropWindow)
         glSurfaceViewRef?.requestRender()
     }
 
@@ -169,7 +170,7 @@ fun EditorGlCanvas(
                     if (!bitmap.isRecycled) {
                         renderer.setSourceImage(bitmap, colorTransform)
                     }
-                    renderer.setEditGraph(editGraph, showBeforeOriginal)
+                    renderer.setEditGraph(editGraph, showBeforeOriginal, applyCropWindow)
                     renderer.updateViewportTransform(scale, offset.x, offset.y)
                     requestRender()
                     glSurfaceViewRef = this

@@ -13,7 +13,13 @@ enum class EditNodeKind(val displayName: String) {
     HSL_MIXER("HSL Color"),
     CURVE("Curves & Levels"),
     SHARPEN_DETAIL("Detail & Clarity"),
+    NOISE_REDUCTION("Noise Reduction"),
+    DEHAZE("Dehaze"),
+    FILM_GRAIN("Film Grain"),
     VIGNETTE_OPTICS("Vignette"),
+    BLOOM_GLOW("Bloom & Glow"),
+    HALATION("Halation"),
+    CHROMATIC_ABERRATION("Chromatic Aberration"),
     CROP_TRANSFORM("Crop & Transform"),
     ML_MASK_REFINEMENT("Mask Refinement")
 }
@@ -210,8 +216,54 @@ data class EditGraph(
         const val PARAM_GRADE_BALANCE = "gradeBalance"
         const val PARAM_HSL_BANDS = "hslBands"
         const val PARAM_CLARITY = "clarity"
+        const val PARAM_STRUCTURE = "structure"
+        const val PARAM_SHARPEN_AMOUNT = "sharpenAmount"
+        const val PARAM_SHARPEN_RADIUS = "sharpenRadius"
+        const val PARAM_HALO_CONTROL = "haloControl"
+        const val PARAM_GRAIN_AMOUNT = "grainAmount"
+        const val PARAM_GRAIN_SIZE = "grainSize"
+        const val PARAM_GRAIN_ROUGHNESS = "grainRoughness"
+        const val PARAM_GRAIN_SHADOW_WEIGHT = "grainShadowWeight"
+        const val PARAM_GRAIN_MIDTONE_WEIGHT = "grainMidtoneWeight"
+        const val PARAM_GRAIN_HIGHLIGHT_WEIGHT = "grainHighlightWeight"
+        const val PARAM_GRAIN_SEED = "grainSeed"
+        const val PARAM_DENOISE_LUMA = "denoiseLuma"
+        const val PARAM_DENOISE_DETAIL = "denoiseDetail"
+        const val PARAM_DENOISE_CHROMA = "denoiseChroma"
+        const val PARAM_DENOISE_CHROMA_EDGE = "denoiseChromaEdge"
+        const val PARAM_DEHAZE_STRENGTH = "dehazeStrength"
+        const val PARAM_DEHAZE_DEPTH_PROTECT = "dehazeDepthProtect"
+        const val PARAM_DEHAZE_HIGHLIGHT_ROLLOFF = "dehazeHighlightRollOff"
         const val PARAM_VIGNETTE_AMOUNT = "vignetteAmount"
+        const val PARAM_VIGNETTE_MIDPOINT = "vignetteMidpoint"
+        const val PARAM_VIGNETTE_ROUNDNESS = "vignetteRoundness"
         const val PARAM_VIGNETTE_FEATHER = "vignetteFeather"
+        const val PARAM_VIGNETTE_HIGHLIGHT_PROTECT = "vignetteHighlightProtect"
+        const val PARAM_BLOOM_INTENSITY = "bloomIntensity"
+        const val PARAM_BLOOM_THRESHOLD = "bloomThreshold"
+        const val PARAM_BLOOM_RADIUS = "bloomRadius"
+        const val PARAM_BLOOM_WARMTH = "bloomWarmth"
+        const val PARAM_HALATION_INTENSITY = "halationIntensity"
+        const val PARAM_HALATION_THRESHOLD = "halationThreshold"
+        const val PARAM_HALATION_SPREAD = "halationSpread"
+        const val PARAM_HALATION_WARMTH = "halationWarmth"
+        const val PARAM_CA_RED_CYAN = "caRedCyan"
+        const val PARAM_CA_BLUE_YELLOW = "caBlueYellow"
+        const val PARAM_CA_DEFRINGE = "caDefringe"
+        const val PARAM_CROP_LEFT = "cropLeft"
+        const val PARAM_CROP_TOP = "cropTop"
+        const val PARAM_CROP_RIGHT = "cropRight"
+        const val PARAM_CROP_BOTTOM = "cropBottom"
+        const val PARAM_CROP_ASPECT_RATIO = "cropAspectRatio"
+        const val PARAM_CROP_ASPECT_SWAPPED = "cropAspectSwapped"
+        const val PARAM_ROTATION_TURNS = "rotationQuarterTurns"
+        const val PARAM_FLIP_HORIZONTAL = "flipHorizontal"
+        const val PARAM_FLIP_VERTICAL = "flipVertical"
+        const val PARAM_STRAIGHTEN_DEG = "straightenDegrees"
+        const val PARAM_PERSPECTIVE_V = "perspectiveVertical"
+        const val PARAM_PERSPECTIVE_H = "perspectiveHorizontal"
+        const val PARAM_LENS_DISTORTION = "lensDistortion"
+        const val PARAM_AUTO_CROP_FRAMING = "autoCropFraming"
 
         private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
             0.00f, 0.00f,
@@ -313,7 +365,78 @@ data class EditGraph(
                 blendMode = BlendMode.NORMAL,
                 parameters = mapOf(
                     PARAM_VIGNETTE_AMOUNT to NodeParamValue.FloatValue(0f),
-                    PARAM_VIGNETTE_FEATHER to NodeParamValue.FloatValue(0.65f)
+                    PARAM_VIGNETTE_MIDPOINT to NodeParamValue.FloatValue(0.50f),
+                    PARAM_VIGNETTE_ROUNDNESS to NodeParamValue.FloatValue(0.50f),
+                    PARAM_VIGNETTE_FEATHER to NodeParamValue.FloatValue(0.65f),
+                    PARAM_VIGNETTE_HIGHLIGHT_PROTECT to NodeParamValue.FloatValue(0.50f)
+                )
+            )
+            EditNodeKind.NOISE_REDUCTION -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_DENOISE_LUMA to NodeParamValue.FloatValue(0f),
+                    PARAM_DENOISE_DETAIL to NodeParamValue.FloatValue(0.55f),
+                    PARAM_DENOISE_CHROMA to NodeParamValue.FloatValue(0f),
+                    PARAM_DENOISE_CHROMA_EDGE to NodeParamValue.FloatValue(0.60f)
+                )
+            )
+            EditNodeKind.DEHAZE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_DEHAZE_STRENGTH to NodeParamValue.FloatValue(0f),
+                    PARAM_DEHAZE_DEPTH_PROTECT to NodeParamValue.FloatValue(0.50f),
+                    PARAM_DEHAZE_HIGHLIGHT_ROLLOFF to NodeParamValue.FloatValue(0.65f)
+                )
+            )
+            EditNodeKind.BLOOM_GLOW -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_BLOOM_INTENSITY to NodeParamValue.FloatValue(0f),
+                    PARAM_BLOOM_THRESHOLD to NodeParamValue.FloatValue(0.65f),
+                    PARAM_BLOOM_RADIUS to NodeParamValue.FloatValue(0.45f),
+                    PARAM_BLOOM_WARMTH to NodeParamValue.FloatValue(0.15f)
+                )
+            )
+            EditNodeKind.HALATION -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_HALATION_INTENSITY to NodeParamValue.FloatValue(0f),
+                    PARAM_HALATION_THRESHOLD to NodeParamValue.FloatValue(0.72f),
+                    PARAM_HALATION_SPREAD to NodeParamValue.FloatValue(0.50f),
+                    PARAM_HALATION_WARMTH to NodeParamValue.FloatValue(0.65f)
+                )
+            )
+            EditNodeKind.CHROMATIC_ABERRATION -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_CA_RED_CYAN to NodeParamValue.FloatValue(0f),
+                    PARAM_CA_BLUE_YELLOW to NodeParamValue.FloatValue(0f),
+                    PARAM_CA_DEFRINGE to NodeParamValue.FloatValue(0f)
                 )
             )
             EditNodeKind.SHARPEN_DETAIL -> EditNode(
@@ -324,7 +447,52 @@ data class EditGraph(
                 opacity = 1f,
                 blendMode = BlendMode.NORMAL,
                 parameters = mapOf(
-                    PARAM_CLARITY to NodeParamValue.FloatValue(0f)
+                    PARAM_CLARITY to NodeParamValue.FloatValue(0f),
+                    PARAM_STRUCTURE to NodeParamValue.FloatValue(0f),
+                    PARAM_SHARPEN_AMOUNT to NodeParamValue.FloatValue(0f),
+                    PARAM_SHARPEN_RADIUS to NodeParamValue.FloatValue(1.2f),
+                    PARAM_HALO_CONTROL to NodeParamValue.FloatValue(0.55f)
+                )
+            )
+            EditNodeKind.FILM_GRAIN -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_GRAIN_AMOUNT to NodeParamValue.FloatValue(0f),
+                    PARAM_GRAIN_SIZE to NodeParamValue.FloatValue(1.25f),
+                    PARAM_GRAIN_ROUGHNESS to NodeParamValue.FloatValue(0.45f),
+                    PARAM_GRAIN_SHADOW_WEIGHT to NodeParamValue.FloatValue(0.65f),
+                    PARAM_GRAIN_MIDTONE_WEIGHT to NodeParamValue.FloatValue(1.0f),
+                    PARAM_GRAIN_HIGHLIGHT_WEIGHT to NodeParamValue.FloatValue(0.35f),
+                    PARAM_GRAIN_SEED to NodeParamValue.IntValue(137)
+                )
+            )
+            EditNodeKind.CROP_TRANSFORM -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_CROP_LEFT to NodeParamValue.FloatValue(0f),
+                    PARAM_CROP_TOP to NodeParamValue.FloatValue(0f),
+                    PARAM_CROP_RIGHT to NodeParamValue.FloatValue(1f),
+                    PARAM_CROP_BOTTOM to NodeParamValue.FloatValue(1f),
+                    PARAM_CROP_ASPECT_RATIO to NodeParamValue.StringValue("FREE"),
+                    PARAM_CROP_ASPECT_SWAPPED to NodeParamValue.BoolValue(false),
+                    PARAM_ROTATION_TURNS to NodeParamValue.IntValue(0),
+                    PARAM_FLIP_HORIZONTAL to NodeParamValue.BoolValue(false),
+                    PARAM_FLIP_VERTICAL to NodeParamValue.BoolValue(false),
+                    PARAM_STRAIGHTEN_DEG to NodeParamValue.FloatValue(0f),
+                    PARAM_PERSPECTIVE_V to NodeParamValue.FloatValue(0f),
+                    PARAM_PERSPECTIVE_H to NodeParamValue.FloatValue(0f),
+                    PARAM_LENS_DISTORTION to NodeParamValue.FloatValue(0f),
+                    PARAM_AUTO_CROP_FRAMING to NodeParamValue.BoolValue(true)
                 )
             )
             else -> EditNode(

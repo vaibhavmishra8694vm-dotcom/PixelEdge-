@@ -11,12 +11,15 @@ import com.example.core.imaging.AutoWhiteBalanceSuggestion
 import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.LevelsParams
 import com.example.core.imaging.LuminanceHistogram
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.ToneCurveEngine
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Pure, immutable graph mutation helpers for pro tone, curves, levels, color grading, HSL,
@@ -62,6 +65,9 @@ internal object EditorGraphMutations {
         if (spec.isOpacity) {
             return graph.setNodeOpacity(node.id, clamped)
         }
+        if (spec.isIntParam) {
+            return graph.updateParameter(node.id, spec.key, NodeParamValue.IntValue(clamped.roundToInt()))
+        }
         // Maintain safe non-crossing separation between Levels input black & input white
         if (spec.key == EditGraph.PARAM_LEVELS_IN_BLACK) {
             val inWhite = node.floatParam(EditGraph.PARAM_LEVELS_IN_WHITE, 1f)
@@ -87,7 +93,29 @@ internal object EditorGraphMutations {
         }
         val newId = EditNodeId("node_${kind.name.lowercase(Locale.US)}")
         val newNode = EditGraph.defaultNodeForKind(kind, newId)
-        return graph.addNode(newNode) to newId
+        val insertIndex = when (kind) {
+            EditNodeKind.CROP_TRANSFORM -> 0
+            EditNodeKind.NOISE_REDUCTION,
+            EditNodeKind.CHROMATIC_ABERRATION -> {
+                val cropIdx = graph.nodes.indexOfFirst { it.kind == EditNodeKind.CROP_TRANSFORM }
+                if (cropIdx >= 0) cropIdx + 1 else 0
+            }
+            else -> graph.nodes.size
+        }
+        return graph.addNode(newNode, insertAtIndex = insertIndex) to newId
+    }
+
+    fun updateGeometryParams(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        transform: (GeometryTransformParams) -> GeometryTransformParams
+    ): EditGraph = graph.updateNode(nodeId) { node ->
+        val current = GeometryTransformParams.fromNode(node)
+        val updated = transform(current).sanitized()
+        val nextParams = node.parameters.toMutableMap().apply {
+            putAll(updated.toNodeParameters())
+        }
+        node.copy(isEnabled = true, parameters = nextParams)
     }
 
     fun setNodeMask(
@@ -172,7 +200,8 @@ internal object EditorGraphMutations {
         graph: EditGraph,
         node: EditNode,
         histogram: LuminanceHistogram?,
-        wbSuggestion: AutoWhiteBalanceSuggestion?
+        wbSuggestion: AutoWhiteBalanceSuggestion?,
+        autoStraightenDeg: Float = 0f
     ): Pair<EditGraph, String> = when (node.kind) {
         EditNodeKind.EXPOSURE_TONE -> {
             val suggestion = histogram?.let { AutoToneAnalyzer.analyze(it) }
@@ -247,21 +276,120 @@ internal object EditorGraphMutations {
         EditNodeKind.SHARPEN_DETAIL -> {
             val next = graph.updateNode(node.id) { n ->
                 val p = n.parameters.toMutableMap().apply {
-                    put(EditGraph.PARAM_CLARITY, NodeParamValue.FloatValue(0.22f))
+                    put(EditGraph.PARAM_STRUCTURE, NodeParamValue.FloatValue(0.18f))
+                    put(EditGraph.PARAM_SHARPEN_AMOUNT, NodeParamValue.FloatValue(0.28f))
+                    put(EditGraph.PARAM_SHARPEN_RADIUS, NodeParamValue.FloatValue(1.1f))
+                    put(EditGraph.PARAM_HALO_CONTROL, NodeParamValue.FloatValue(0.65f))
+                    put(EditGraph.PARAM_CLARITY, NodeParamValue.FloatValue(0.15f))
                 }
                 n.copy(isEnabled = true, parameters = p)
             }
-            next to "Auto Clarity (+22) applied"
+            next to "Auto Detail & Structure applied"
+        }
+        EditNodeKind.FILM_GRAIN -> {
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    put(EditGraph.PARAM_GRAIN_AMOUNT, NodeParamValue.FloatValue(0.24f))
+                    put(EditGraph.PARAM_GRAIN_SIZE, NodeParamValue.FloatValue(1.15f))
+                    put(EditGraph.PARAM_GRAIN_ROUGHNESS, NodeParamValue.FloatValue(0.42f))
+                    put(EditGraph.PARAM_GRAIN_SHADOW_WEIGHT, NodeParamValue.FloatValue(0.60f))
+                    put(EditGraph.PARAM_GRAIN_MIDTONE_WEIGHT, NodeParamValue.FloatValue(0.95f))
+                    put(EditGraph.PARAM_GRAIN_HIGHLIGHT_WEIGHT, NodeParamValue.FloatValue(0.28f))
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to "35mm Fine Film Grain applied"
         }
         EditNodeKind.VIGNETTE_OPTICS -> {
             val next = graph.updateNode(node.id) { n ->
                 val p = n.parameters.toMutableMap().apply {
                     put(EditGraph.PARAM_VIGNETTE_AMOUNT, NodeParamValue.FloatValue(-0.22f))
+                    put(EditGraph.PARAM_VIGNETTE_MIDPOINT, NodeParamValue.FloatValue(0.48f))
+                    put(EditGraph.PARAM_VIGNETTE_ROUNDNESS, NodeParamValue.FloatValue(0.52f))
                     put(EditGraph.PARAM_VIGNETTE_FEATHER, NodeParamValue.FloatValue(0.68f))
+                    put(EditGraph.PARAM_VIGNETTE_HIGHLIGHT_PROTECT, NodeParamValue.FloatValue(0.58f))
                 }
                 n.copy(isEnabled = true, parameters = p)
             }
-            next to "Subtle Vignette (-22) applied"
+            next to "Optical Vignette (-22) applied"
+        }
+        EditNodeKind.NOISE_REDUCTION -> {
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    put(EditGraph.PARAM_DENOISE_LUMA, NodeParamValue.FloatValue(0.28f))
+                    put(EditGraph.PARAM_DENOISE_DETAIL, NodeParamValue.FloatValue(0.62f))
+                    put(EditGraph.PARAM_DENOISE_CHROMA, NodeParamValue.FloatValue(0.42f))
+                    put(EditGraph.PARAM_DENOISE_CHROMA_EDGE, NodeParamValue.FloatValue(0.65f))
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to "Auto Denoise (Luma 28%, Chroma 42%) applied"
+        }
+        EditNodeKind.DEHAZE -> {
+            val shadowFloor = histogram?.percentile(0.05f) ?: 0.06f
+            val targetStrength = (0.18f + ((shadowFloor - 0.04f).coerceAtLeast(0f) * 1.1f))
+                .coerceIn(0.18f, 0.36f)
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    put(EditGraph.PARAM_DEHAZE_STRENGTH, NodeParamValue.FloatValue(targetStrength))
+                    put(EditGraph.PARAM_DEHAZE_DEPTH_PROTECT, NodeParamValue.FloatValue(0.55f))
+                    put(EditGraph.PARAM_DEHAZE_HIGHLIGHT_ROLLOFF, NodeParamValue.FloatValue(0.70f))
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to String.format(Locale.US, "Auto Dehaze (+%d) applied", (targetStrength * 100f).roundToInt())
+        }
+        EditNodeKind.BLOOM_GLOW -> {
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    put(EditGraph.PARAM_BLOOM_INTENSITY, NodeParamValue.FloatValue(0.26f))
+                    put(EditGraph.PARAM_BLOOM_THRESHOLD, NodeParamValue.FloatValue(0.68f))
+                    put(EditGraph.PARAM_BLOOM_RADIUS, NodeParamValue.FloatValue(0.48f))
+                    put(EditGraph.PARAM_BLOOM_WARMTH, NodeParamValue.FloatValue(0.18f))
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to "Soft Highlight Bloom applied"
+        }
+        EditNodeKind.HALATION -> {
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    put(EditGraph.PARAM_HALATION_INTENSITY, NodeParamValue.FloatValue(0.30f))
+                    put(EditGraph.PARAM_HALATION_THRESHOLD, NodeParamValue.FloatValue(0.74f))
+                    put(EditGraph.PARAM_HALATION_SPREAD, NodeParamValue.FloatValue(0.52f))
+                    put(EditGraph.PARAM_HALATION_WARMTH, NodeParamValue.FloatValue(0.62f))
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to "35mm Film Halation applied"
+        }
+        EditNodeKind.CHROMATIC_ABERRATION -> {
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    put(EditGraph.PARAM_CA_DEFRINGE, NodeParamValue.FloatValue(0.55f))
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to "Auto Fringe Removal (55%) applied"
+        }
+        EditNodeKind.CROP_TRANSFORM -> {
+            val safeDeg = if (autoStraightenDeg.isFinite()) {
+                autoStraightenDeg.coerceIn(-10f, 10f)
+            } else {
+                0f
+            }
+            val next = updateGeometryParams(graph, node.id) { current ->
+                current.copy(
+                    straightenDegrees = safeDeg,
+                    autoCropFraming = true
+                )
+            }
+            val msg = if (abs(safeDeg) >= 0.1f) {
+                String.format(Locale.US, "Auto-Straighten (%+.1f°) & Auto-Fit applied", safeDeg)
+            } else {
+                "Horizon level — Auto-Fit framing enabled"
+            }
+            next to msg
         }
         else -> graph to "No auto adjustment for ${node.label}"
     }

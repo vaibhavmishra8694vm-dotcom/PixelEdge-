@@ -6,11 +6,22 @@ import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.graph.GraphDirtyDiff
+import com.example.core.imaging.BloomGlowParams
+import com.example.core.imaging.ChromaticAberrationParams
 import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
+import com.example.core.imaging.CompiledGeometryPayload
+import com.example.core.imaging.DehazeParams
+import com.example.core.imaging.DetailStructureParams
+import com.example.core.imaging.FilmGrainParams
+import com.example.core.imaging.GeometryTransformEngine
+import com.example.core.imaging.GeometryTransformParams
+import com.example.core.imaging.HalationParams
 import com.example.core.imaging.LevelsParams
+import com.example.core.imaging.NoiseReductionParams
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.ToneCurveEngine
+import com.example.core.imaging.VignetteOpticsParams
 import kotlin.math.abs
 
 /**
@@ -74,8 +85,10 @@ data class CompiledGpuNode(
     val p3: Float,
     val p4: Float = 0f,
     val p5: Float = 0f,
+    val p6: Float = 0f,
     val curveLut: CurveLutPayload? = null,
     val colorWheels: ColorWheelGpuPayload? = null,
+    val geometry: CompiledGeometryPayload? = null,
     val mask: MaskGpuPayload = MaskGpuPayload(),
     val cumulativeFingerprint: Long
 )
@@ -98,11 +111,21 @@ object EditGraphGpuBridge {
     const val SHADER_KIND_DETAIL_CLARITY = 5
     const val SHADER_KIND_CURVE_LEVELS = 6
     const val SHADER_KIND_HSL_MIXER = 7
+    const val SHADER_KIND_FILM_GRAIN = 8
+    const val SHADER_KIND_GEOMETRY_TRANSFORM = 9
+    const val SHADER_KIND_NOISE_REDUCTION = 10
+    const val SHADER_KIND_DEHAZE = 11
+    const val SHADER_KIND_BLOOM_GLOW = 12
+    const val SHADER_KIND_HALATION = 13
+    const val SHADER_KIND_CHROMATIC_ABERRATION = 14
 
     fun compile(
         graph: EditGraph?,
         showBeforeOriginal: Boolean,
-        dirtyTracker: EditGraphDirtyTracker<Unit>
+        dirtyTracker: EditGraphDirtyTracker<Unit>,
+        sourceWidth: Int = 2048,
+        sourceHeight: Int = 2048,
+        applyCropWindow: Boolean = true
     ): CompiledGpuGraphPlan {
         if (graph == null) {
             return CompiledGpuGraphPlan(
@@ -128,12 +151,21 @@ object EditGraphGpuBridge {
         }
 
         val compiled = ArrayList<CompiledGpuNode>(graph.nodes.size)
+        var runningW = sourceWidth.coerceAtLeast(1)
+        var runningH = sourceHeight.coerceAtLeast(1)
         for (node in graph.nodes) {
             if (!node.isEnabled || node.clampedOpacity <= 0.001f) continue
             val gpuNode = compileNode(
                 node = node,
-                cumulativeFp = diff.cumulativeFingerprints[node.id] ?: 0L
+                cumulativeFp = diff.cumulativeFingerprints[node.id] ?: 0L,
+                inputWidth = runningW,
+                inputHeight = runningH,
+                applyCropWindow = applyCropWindow
             ) ?: continue
+            gpuNode.geometry?.let { geom ->
+                runningW = geom.outputWidth
+                runningH = geom.outputHeight
+            }
             compiled.add(gpuNode)
         }
 
@@ -155,7 +187,13 @@ object EditGraphGpuBridge {
         )
     }
 
-    private fun compileNode(node: EditNode, cumulativeFp: Long): CompiledGpuNode? {
+    private fun compileNode(
+        node: EditNode,
+        cumulativeFp: Long,
+        inputWidth: Int,
+        inputHeight: Int,
+        applyCropWindow: Boolean
+    ): CompiledGpuNode? {
         val mask = compileMask(node)
         return when (node.kind) {
             EditNodeKind.EXPOSURE_TONE -> {
@@ -317,9 +355,8 @@ object EditGraphGpuBridge {
                 )
             }
             EditNodeKind.VIGNETTE_OPTICS -> {
-                val amount = node.floatParam(EditGraph.PARAM_VIGNETTE_AMOUNT, 0f).coerceIn(-1f, 1f)
-                val feather = node.floatParam(EditGraph.PARAM_VIGNETTE_FEATHER, 0.65f).coerceIn(0.15f, 1f)
-                if (abs(amount) < 0.001f && node.blendMode.shaderId == 0) {
+                val v = VignetteOpticsParams.fromNode(node)
+                if (v.isNeutral() && node.blendMode.shaderId == 0) {
                     return null
                 }
                 CompiledGpuNode(
@@ -327,17 +364,18 @@ object EditGraphGpuBridge {
                     shaderKindId = SHADER_KIND_VIGNETTE,
                     opacity = node.clampedOpacity,
                     blendModeId = node.blendMode.shaderId,
-                    p0 = amount,
-                    p1 = feather,
-                    p2 = 0f,
-                    p3 = 0f,
+                    p0 = v.amount,
+                    p1 = v.midpoint,
+                    p2 = v.roundness,
+                    p3 = v.feather,
+                    p4 = v.highlightProtection,
                     mask = mask,
                     cumulativeFingerprint = cumulativeFp
                 )
             }
             EditNodeKind.SHARPEN_DETAIL -> {
-                val clarity = node.floatParam(EditGraph.PARAM_CLARITY, 0f).coerceIn(-1f, 1f)
-                if (abs(clarity) < 0.001f && node.blendMode.shaderId == 0) {
+                val d = DetailStructureParams.fromNode(node)
+                if (d.isNeutral() && node.blendMode.shaderId == 0) {
                     return null
                 }
                 CompiledGpuNode(
@@ -345,9 +383,149 @@ object EditGraphGpuBridge {
                     shaderKindId = SHADER_KIND_DETAIL_CLARITY,
                     opacity = node.clampedOpacity,
                     blendModeId = node.blendMode.shaderId,
-                    p0 = clarity,
-                    p1 = 0f,
-                    p2 = 0f,
+                    p0 = d.clarity,
+                    p1 = d.structure,
+                    p2 = d.sharpenAmount,
+                    p3 = d.sharpenRadius,
+                    p4 = d.haloControl,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.FILM_GRAIN -> {
+                val g = FilmGrainParams.fromNode(node)
+                if (g.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_FILM_GRAIN,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = g.amount,
+                    p1 = g.size,
+                    p2 = g.roughness,
+                    p3 = g.shadowWeight,
+                    p4 = g.midtoneWeight,
+                    p5 = g.highlightWeight,
+                    p6 = g.seed.toFloat(),
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.CROP_TRANSFORM -> {
+                val g = GeometryTransformParams.fromNode(node)
+                if (g.isNeutral(ignoreCropWindow = !applyCropWindow)) {
+                    return null
+                }
+                val payload = GeometryTransformEngine.compileForGpu(
+                    params = g,
+                    inputWidth = inputWidth,
+                    inputHeight = inputHeight,
+                    applyCropWindow = applyCropWindow
+                )
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_GEOMETRY_TRANSFORM,
+                    opacity = 1f,
+                    blendModeId = 0,
+                    p0 = payload.cropLeft,
+                    p1 = payload.cropTop,
+                    p2 = payload.cropWidth,
+                    p3 = payload.cropHeight,
+                    p4 = payload.lensK1,
+                    p5 = payload.sourceAspect,
+                    p6 = payload.autoInscribeScale,
+                    geometry = payload,
+                    mask = MaskGpuPayload(),
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.NOISE_REDUCTION -> {
+                val n = NoiseReductionParams.fromNode(node)
+                if (n.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_NOISE_REDUCTION,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = n.luminanceAmount,
+                    p1 = n.detailPreservation,
+                    p2 = n.chromaAmount,
+                    p3 = n.chromaEdgeProtect,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.DEHAZE -> {
+                val d = DehazeParams.fromNode(node)
+                if (d.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_DEHAZE,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = d.strength,
+                    p1 = d.depthProtect,
+                    p2 = d.highlightRollOff,
+                    p3 = 0f,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.BLOOM_GLOW -> {
+                val b = BloomGlowParams.fromNode(node)
+                if (b.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_BLOOM_GLOW,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = b.intensity,
+                    p1 = b.threshold,
+                    p2 = b.radius,
+                    p3 = b.warmth,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.HALATION -> {
+                val h = HalationParams.fromNode(node)
+                if (h.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_HALATION,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = h.intensity,
+                    p1 = h.threshold,
+                    p2 = h.spread,
+                    p3 = h.warmth,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.CHROMATIC_ABERRATION -> {
+                val ca = ChromaticAberrationParams.fromNode(node)
+                if (ca.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_CHROMATIC_ABERRATION,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = ca.redCyanShift,
+                    p1 = ca.blueYellowShift,
+                    p2 = ca.defringeAmount,
                     p3 = 0f,
                     mask = mask,
                     cumulativeFingerprint = cumulativeFp

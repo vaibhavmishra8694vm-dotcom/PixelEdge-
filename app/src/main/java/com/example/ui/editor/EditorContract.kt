@@ -107,6 +107,7 @@ data class EditorUiState(
     val selectedColorWheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
     val selectedHslBand: HslBand = HslBand.RED,
     val showCurveMiniGraph: Boolean = true,
+    val showCropFrameOverlay: Boolean = true,
     val lumaHistogram: List<Float> = emptyList(),
     val interactionMode: EditorInteractionMode = EditorInteractionMode.TUNE,
     val viewport: CanvasViewportState = CanvasViewportState(),

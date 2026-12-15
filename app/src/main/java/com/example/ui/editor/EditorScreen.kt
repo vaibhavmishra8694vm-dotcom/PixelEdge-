@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
+import com.example.core.imaging.GeometryTransformParams
 import com.example.ui.gallery.ExifInspectorBottomSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
@@ -131,6 +132,11 @@ fun EditorScreen(
     val selectedNode = currentGraph.findNode(uiState.selectedNodeId ?: EditNodeId(""))
         ?: currentGraph.nodes.firstOrNull()
     val isCurveNodeSelected = selectedNode?.kind == EditNodeKind.CURVE
+    val isCropNodeSelected = selectedNode?.kind == EditNodeKind.CROP_TRANSFORM
+    val showInteractiveCropOverlay = isCropNodeSelected &&
+        selectedNode?.isEnabled == true &&
+        uiState.showCropFrameOverlay &&
+        !uiState.historyState.showBeforeOriginal
     val activeParams = remember(
         selectedNode,
         uiState.selectedCurveChannel,
@@ -247,6 +253,7 @@ fun EditorScreen(
                         colorTransform = state.colorTransform,
                         editGraph = uiState.historyState.currentGraph,
                         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
+                        applyCropWindow = !showInteractiveCropOverlay,
                         budget = state.budget,
                         supportsGlEs3 = supportsGlEs3,
                         scale = uiState.viewport.scale,
@@ -256,7 +263,19 @@ fun EditorScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (uiState.showGridOverlay) {
+                    if (showInteractiveCropOverlay && selectedNode != null) {
+                        val geomParams = GeometryTransformParams.fromNode(selectedNode)
+                        EditorCropOverlay(
+                            params = geomParams,
+                            sourceFullWidth = state.descriptor.width.takeIf { it > 0 } ?: state.bitmap.width,
+                            sourceFullHeight = state.descriptor.height.takeIf { it > 0 } ?: state.bitmap.height,
+                            viewport = uiState.viewport,
+                            onCropRectChanged = viewModel::updateCropRect,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (uiState.showGridOverlay && !showInteractiveCropOverlay) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val lineColor = Color.White.copy(alpha = 0.24f)
                             val thirdW = size.width / 3f
@@ -425,6 +444,28 @@ fun EditorScreen(
                                 selectedHslBand = uiState.selectedHslBand,
                                 onSelectZone = viewModel::selectColorWheelZone,
                                 onSelectHslBand = viewModel::selectHslBand
+                            )
+                        }
+                    }
+
+                    if (selectedNode != null && selectedNode.kind == EditNodeKind.CROP_TRANSFORM) {
+                        val geomParams = GeometryTransformParams.fromNode(selectedNode)
+                        AnimatedVisibility(
+                            visible = !uiState.gestureOverlay.isDragging,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            EditorGeometryQuickBar(
+                                params = geomParams,
+                                showCropFrameOverlay = uiState.showCropFrameOverlay,
+                                onRotate90 = viewModel::rotateGeometry90,
+                                onToggleFlipH = viewModel::toggleFlipHorizontal,
+                                onToggleFlipV = viewModel::toggleFlipVertical,
+                                onSelectAspectRatio = viewModel::selectCropAspectRatio,
+                                onSwapAspectOrientation = viewModel::swapCropAspectOrientation,
+                                onToggleAutoCropFraming = viewModel::toggleAutoCropFraming,
+                                onToggleCropFrameOverlay = viewModel::toggleCropFrameOverlay
                             )
                         }
                     }
