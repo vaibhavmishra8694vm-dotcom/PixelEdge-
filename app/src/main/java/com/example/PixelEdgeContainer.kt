@@ -8,8 +8,10 @@ import com.example.core.common.AppConstants
 import com.example.core.common.DefaultDispatcherProvider
 import com.example.core.common.DispatcherProvider
 import com.example.core.gpu.GpuCapabilityDetector
+import com.example.core.gpu.OffscreenTileRenderer
 import com.example.core.imaging.FullResImageDecoder
 import com.example.core.imaging.ImageDecoderContract
+import com.example.core.imaging.PyramidProxyGenerator
 import com.example.core.ml.AndroidMlDelegateDetector
 import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.CacheDirectoryManager
@@ -23,6 +25,10 @@ import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 
 class PixelEdgeContainer(appContext: Context) {
     val dispatchers: DispatcherProvider = DefaultDispatcherProvider()
@@ -63,9 +69,16 @@ class PixelEdgeContainer(appContext: Context) {
     )
 
     val settingsRepository = SettingsRepository(settingsDataStore)
-    val projectDraftRepository = ProjectDraftRepository(database.projectDraftDao())
+    val projectDraftRepository = ProjectDraftRepository(
+        appContext = appContext,
+        draftDao = database.projectDraftDao(),
+        snapshotDao = database.projectSnapshotDao(),
+        dispatchers = dispatchers
+    )
 
     val fullResImageDecoder: ImageDecoderContract = FullResImageDecoder(appContext, dispatchers)
+    val pyramidProxyGenerator = PyramidProxyGenerator(appContext, fullResImageDecoder, dispatchers)
+    val offscreenTileRenderer = OffscreenTileRenderer(dispatchers)
 
     private val gpuCapabilityDetector = GpuCapabilityDetector(appContext, dispatchers)
     private val mlDelegateDetector = AndroidMlDelegateDetector(appContext)
@@ -76,4 +89,15 @@ class PixelEdgeContainer(appContext: Context) {
         mlDetector = mlDelegateDetector,
         dispatchers = dispatchers
     )
+
+    private val _memoryPressureEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val memoryPressureEvents: SharedFlow<Int> = _memoryPressureEvents.asSharedFlow()
+
+    fun onTrimMemory(level: Int) {
+        thumbnailImageLoader.memoryCache?.trimMemory(level)
+        _memoryPressureEvents.tryEmit(level)
+        appScope.launch {
+            hardwareProfileInspector.refreshMemoryAndProbe()
+        }
+    }
 }

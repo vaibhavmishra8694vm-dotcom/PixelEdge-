@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import kotlinx.coroutines.launch
@@ -19,4 +20,18 @@ class PixelEdgeApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = container.thumbnailImageLoader
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::container.isInitialized) {
+            container.onTrimMemory(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::container.isInitialized) {
+            container.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        }
+    }
 }

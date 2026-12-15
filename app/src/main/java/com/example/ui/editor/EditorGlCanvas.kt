@@ -1,0 +1,233 @@
+package com.example.ui.editor
+
+import android.content.ComponentCallbacks2
+import android.graphics.Bitmap
+import android.opengl.GLSurfaceView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.gpu.GpuRenderTelemetry
+import com.example.core.gpu.PixelEdgeGlRenderer
+import com.example.core.gpu.TileMemoryBudget
+import com.example.core.graph.EditGraph
+import com.example.core.imaging.ColorPipelineTransform
+import com.example.core.imaging.DisplayColorTarget
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+import javax.microedition.khronos.egl.EGLSurface
+
+/**
+ * Hardware-accelerated OpenGL ES 3.x Studio Canvas backed by GL_RGBA16F linear FBOs.
+ * Executes the ordered non-destructive EditGraph with per-node FBO caching, negotiates Display P3
+ * EGL surface colorspace when supported, trims/releases GPU handles on pause/memory-pressure/dispose,
+ * and falls back seamlessly to Compose Image if the device lacks ES 3.x or shader compilation fails.
+ */
+@Composable
+fun EditorGlCanvas(
+    bitmap: Bitmap,
+    displayName: String,
+    colorTransform: ColorPipelineTransform,
+    editGraph: EditGraph,
+    showBeforeOriginal: Boolean,
+    budget: TileMemoryBudget,
+    supportsGlEs3: Boolean,
+    scale: Float,
+    offset: Offset,
+    memoryPressureEvents: SharedFlow<Int>,
+    onTelemetryChanged: (GpuRenderTelemetry) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val renderer = remember(budget.useHalfFloat16Bit, budget.maxCachedFbos) {
+        PixelEdgeGlRenderer(
+            preferHalfFloat16Bit = budget.useHalfFloat16Bit,
+            maxCachedFbos = budget.maxCachedFbos
+        )
+    }
+
+    val telemetry by renderer.telemetry.collectAsStateWithLifecycle()
+    var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+    var glSetupFailed by remember { mutableStateOf(!supportsGlEs3) }
+
+    LaunchedEffect(telemetry) {
+        onTelemetryChanged(telemetry)
+        if (telemetry.lastError != null) {
+            glSetupFailed = true
+        }
+    }
+
+    if (glSetupFailed || bitmap.isRecycled) {
+        if (!bitmap.isRecycled) {
+            val fallbackBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+            Image(
+                bitmap = fallbackBitmap,
+                contentDescription = displayName,
+                contentScale = ContentScale.Fit,
+                modifier = modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+            )
+        }
+        return
+    }
+
+    LaunchedEffect(bitmap, colorTransform) {
+        if (!bitmap.isRecycled) {
+            renderer.setSourceImage(bitmap, colorTransform)
+            glSurfaceViewRef?.requestRender()
+        }
+    }
+
+    LaunchedEffect(editGraph, showBeforeOriginal) {
+        renderer.setEditGraph(editGraph, showBeforeOriginal)
+        glSurfaceViewRef?.requestRender()
+    }
+
+    LaunchedEffect(scale, offset) {
+        renderer.updateViewportTransform(
+            scale = scale,
+            panPixelsX = offset.x,
+            panPixelsY = offset.y
+        )
+        glSurfaceViewRef?.requestRender()
+    }
+
+    LaunchedEffect(memoryPressureEvents) {
+        memoryPressureEvents.collectLatest { level ->
+            val critical = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+            glSurfaceViewRef?.queueEvent {
+                renderer.trimGpuCaches(critical = critical)
+            }
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        glSurfaceViewRef?.let { view ->
+            view.onResume()
+            view.requestRender()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        glSurfaceViewRef?.let { view ->
+            view.queueEvent { renderer.trimGpuCaches(critical = false) }
+            view.onPause()
+        }
+    }
+
+    DisposableEffect(renderer) {
+        onDispose {
+            glSurfaceViewRef?.let { view ->
+                view.queueEvent { renderer.releaseGlResources() }
+                view.onPause()
+            }
+            glSurfaceViewRef = null
+        }
+    }
+
+    AndroidView(
+        modifier = modifier.fillMaxSize(),
+        factory = { context ->
+            GLSurfaceView(context).apply {
+                try {
+                    setEGLContextClientVersion(3)
+                    setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+                    setEGLWindowSurfaceFactory(
+                        WideGamutWindowSurfaceFactory(
+                            preferDisplayP3 = colorTransform.outputTarget == DisplayColorTarget.DISPLAY_P3_WIDE,
+                            onWideGamutNegotiated = { wide ->
+                                renderer.setSurfaceWideColorGamut(wide)
+                            }
+                        )
+                    )
+                    preserveEGLContextOnPause = false
+                    setRenderer(renderer)
+                    renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                    if (!bitmap.isRecycled) {
+                        renderer.setSourceImage(bitmap, colorTransform)
+                    }
+                    renderer.setEditGraph(editGraph, showBeforeOriginal)
+                    renderer.updateViewportTransform(scale, offset.x, offset.y)
+                    requestRender()
+                    glSurfaceViewRef = this
+                } catch (_: Throwable) {
+                    glSetupFailed = true
+                }
+            }
+        },
+        update = { view ->
+            glSurfaceViewRef = view
+            view.requestRender()
+        }
+    )
+}
+
+/**
+ * Requests a Display P3 EGL window surface when supported by the GPU driver and display,
+ * otherwise falls back cleanly to standard sRGB and notifies the renderer so working-to-display
+ * matrix conversion matches SurfaceFlinger's expected buffer colorspace exactly.
+ */
+private class WideGamutWindowSurfaceFactory(
+    private val preferDisplayP3: Boolean,
+    private val onWideGamutNegotiated: (Boolean) -> Unit
+) : GLSurfaceView.EGLWindowSurfaceFactory {
+
+    override fun createWindowSurface(
+        egl: EGL10,
+        display: EGLDisplay,
+        config: EGLConfig,
+        nativeWindow: Any
+    ): EGLSurface? {
+        if (preferDisplayP3) {
+            val extensions = egl.eglQueryString(display, EGL_EXTENSIONS).orEmpty()
+            val supportsP3Passthrough = extensions.contains("EGL_EXT_gl_colorspace_display_p3_passthrough")
+            if (supportsP3Passthrough) {
+                val p3Attribs = intArrayOf(
+                    EGL_GL_COLORSPACE_KHR,
+                    EGL_GL_COLORSPACE_DISPLAY_P3_PASSTHROUGH_EXT,
+                    EGL10.EGL_NONE
+                )
+                val p3Surface = egl.eglCreateWindowSurface(display, config, nativeWindow, p3Attribs)
+                if (p3Surface != null && p3Surface != EGL10.EGL_NO_SURFACE) {
+                    onWideGamutNegotiated(true)
+                    return p3Surface
+                }
+            }
+        }
+        onWideGamutNegotiated(false)
+        return egl.eglCreateWindowSurface(display, config, nativeWindow, null)
+    }
+
+    override fun destroySurface(egl: EGL10, display: EGLDisplay, surface: EGLSurface) {
+        egl.eglDestroySurface(display, surface)
+    }
+
+    private companion object {
+        const val EGL_EXTENSIONS = 0x3055
+        const val EGL_GL_COLORSPACE_KHR = 0x309D
+        const val EGL_GL_COLORSPACE_DISPLAY_P3_PASSTHROUGH_EXT = 0x3490
+    }
+}

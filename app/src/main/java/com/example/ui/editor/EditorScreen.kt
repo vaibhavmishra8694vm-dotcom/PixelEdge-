@@ -1,11 +1,14 @@
 package com.example.ui.editor
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -27,12 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,10 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -72,12 +74,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.gpu.RenderTargetPrecision
 import com.example.ui.gallery.ExifInspectorBottomSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
-import com.example.ui.theme.MonoSpecStyle
 import kotlinx.coroutines.flow.collectLatest
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,6 +94,18 @@ fun EditorScreen(
     var offset by remember(uiState.uriString) { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
+    val exportPxeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportPxeRecipe(uri)
+    }
+
+    val importPxeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importPxeRecipe(uri)
+    }
+
     fun resetTransform() {
         scale = 1f
         offset = Offset.Zero
@@ -106,8 +119,8 @@ fun EditorScreen(
         }
     }
 
-    val titleText = (uiState.canvasState as? EditorCanvasState.Ready)?.displayName
-        ?: stringResource(R.string.editor_title)
+    val readyState = uiState.canvasState as? EditorCanvasState.Ready
+    val titleText = readyState?.displayName ?: stringResource(R.string.editor_title)
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -141,12 +154,15 @@ fun EditorScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         val hw = uiState.hardwareProfile
-                        val pipelineLabel = if (hw?.gpu?.supports16BitPipeline == true) {
-                            stringResource(R.string.editor_pipeline_badge)
-                        } else if (hw?.gpu?.supportsGlEs32 == true) {
-                            "GLES 3.2 READY"
-                        } else {
-                            "FULL-RES CANVAS"
+                        val gpu = uiState.gpuTelemetry
+                        val pipelineLabel = when {
+                            gpu.isInitialized && gpu.activePrecision == RenderTargetPrecision.RGBA16F_LINEAR ->
+                                stringResource(R.string.editor_pipeline_badge)
+                            gpu.isInitialized && gpu.activePrecision == RenderTargetPrecision.RGBA8_FALLBACK ->
+                                stringResource(R.string.editor_pipeline_fallback_badge)
+                            readyState?.budget?.useHalfFloat16Bit == true || hw?.gpu?.supports16BitPipeline == true ->
+                                stringResource(R.string.editor_pipeline_badge)
+                            else -> stringResource(R.string.editor_pipeline_fallback_badge)
                         }
                         Text(
                             text = pipelineLabel,
@@ -156,7 +172,7 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    if (uiState.canvasState is EditorCanvasState.Ready) {
+                    if (readyState != null) {
                         IconButton(
                             onClick = viewModel::togglePinDraft,
                             modifier = Modifier.testTag("editor_pin_draft_button")
@@ -251,7 +267,7 @@ fun EditorScreen(
                     }
                 }
                 is EditorCanvasState.Ready -> {
-                    val imageBitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() }
+                    val supportsGlEs3 = (uiState.hardwareProfile?.gpu?.glEsMajorVersion ?: 3) >= 3
 
                     Box(
                         modifier = Modifier
@@ -288,18 +304,19 @@ fun EditorScreen(
                             .testTag("editor_preview_canvas"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Image(
-                            bitmap = imageBitmap,
-                            contentDescription = state.displayName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationX = offset.x
-                                    translationY = offset.y
-                                }
+                        EditorGlCanvas(
+                            bitmap = state.bitmap,
+                            displayName = state.displayName,
+                            colorTransform = state.colorTransform,
+                            editGraph = uiState.historyState.currentGraph,
+                            showBeforeOriginal = uiState.historyState.showBeforeOriginal,
+                            budget = state.budget,
+                            supportsGlEs3 = supportsGlEs3,
+                            scale = scale,
+                            offset = offset,
+                            memoryPressureEvents = viewModel.memoryPressureEvents,
+                            onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
+                            modifier = Modifier.fillMaxSize()
                         )
 
                         if (uiState.showGridOverlay) {
@@ -313,62 +330,77 @@ fun EditorScreen(
                                 drawLine(lineColor, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), strokeWidth = 1f)
                             }
                         }
+
+                        if (uiState.historyState.showBeforeOriginal) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = spacing.sm)
+                                    .testTag("editor_original_badge")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.editor_original_badge),
+                                    style = MonoBadgeStyle,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                     }
 
-                    // Bottom studio telemetry HUD & real canvas inspection controls
+                    // Bottom telemetry HUD, non-destructive EditGraph dock & canvas controls
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = spacing.screenEdge, vertical = spacing.md),
+                            .padding(horizontal = spacing.screenEdge, vertical = spacing.sm),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.sm)
+                        verticalArrangement = Arrangement.spacedBy(spacing.xs)
                     ) {
                         AnimatedVisibility(
-                            visible = uiState.showTelemetryHud,
+                            visible = uiState.showTelemetryHud && !uiState.showGraphDock,
                             enter = fadeIn(),
                             exit = fadeOut()
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xCC121418),
-                                border = BorderStroke(1.dp, Color(0xFF2B313F)),
-                                modifier = Modifier.testTag("editor_telemetry_hud")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${state.descriptor.width}×${state.descriptor.height}",
-                                        style = MonoSpecStyle,
-                                        color = Color(0xFFF3F4F6)
-                                    )
-                                    Text(
-                                        text = state.descriptor.bitDepth.label,
-                                        style = MonoSpecStyle,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = state.descriptor.colorSpace.name,
-                                        style = MonoSpecStyle,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            R.string.editor_zoom_percent,
-                                            (scale * 100f).roundToInt()
-                                        ),
-                                        style = MonoSpecStyle,
-                                        color = Color(0xFF9AA2B1)
-                                    )
+                            EditorTelemetryHud(
+                                state = state,
+                                gpu = uiState.gpuTelemetry,
+                                scale = scale
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = uiState.showGraphDock,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            EditorGraphDock(
+                                historyState = uiState.historyState,
+                                selectedNodeId = uiState.selectedNodeId,
+                                onSelectNode = viewModel::selectNode,
+                                onUpdateFloatParam = viewModel::updateNodeFloatParam,
+                                onToggleNodeEnabled = viewModel::toggleNodeEnabled,
+                                onSetOpacity = viewModel::setNodeOpacity,
+                                onSetBlendMode = viewModel::setNodeBlendMode,
+                                onMoveNode = viewModel::moveNode,
+                                onResetNode = viewModel::resetNode,
+                                onResetAll = viewModel::resetAllNodes,
+                                onUndo = viewModel::undo,
+                                onRedo = viewModel::redo,
+                                onToggleBeforeAfter = viewModel::toggleBeforeAfter,
+                                onOpenSnapshots = viewModel::openSnapshotsSheet,
+                                onExportRecipe = {
+                                    val baseName = state.displayName.substringBeforeLast('.').ifBlank { "pixeledge_edit" }
+                                    exportPxeLauncher.launch("$baseName.pxe")
+                                },
+                                onImportRecipe = {
+                                    importPxeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
                                 }
-                            }
+                            )
                         }
 
                         Surface(
@@ -381,6 +413,30 @@ fun EditorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                IconButton(
+                                    onClick = viewModel::toggleGraphDock,
+                                    modifier = Modifier.testTag("editor_graph_toggle_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = stringResource(R.string.editor_toggle_graph),
+                                        tint = if (uiState.showGraphDock) MaterialTheme.colorScheme.primary else Color(0xFFF3F4F6)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = viewModel::toggleBeforeAfter,
+                                    modifier = Modifier.testTag("editor_quick_before_after_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Compare,
+                                        contentDescription = stringResource(R.string.editor_before_after),
+                                        tint = if (uiState.historyState.showBeforeOriginal) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color(0xFFF3F4F6)
+                                        }
+                                    )
+                                }
                                 IconButton(
                                     onClick = { resetTransform() },
                                     modifier = Modifier.testTag("editor_reset_zoom_button")
@@ -419,6 +475,15 @@ fun EditorScreen(
             }
         }
     }
+
+    EditorSnapshotsBottomSheet(
+        visible = uiState.showSnapshotsSheet,
+        snapshots = uiState.historyState.snapshots,
+        onCreateSnapshot = viewModel::createSnapshot,
+        onRestoreSnapshot = viewModel::restoreSnapshot,
+        onDeleteSnapshot = viewModel::deleteSnapshot,
+        onDismiss = viewModel::dismissSnapshotsSheet
+    )
 
     ExifInspectorBottomSheet(
         state = uiState.exifInspector,

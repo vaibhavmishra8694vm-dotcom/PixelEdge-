@@ -1,0 +1,103 @@
+package com.example.ui.editor
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.gpu.GpuRenderTelemetry
+import com.example.core.gpu.RenderTargetPrecision
+import com.example.ui.theme.MonoSpecStyle
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun EditorTelemetryHud(
+    state: EditorCanvasState.Ready,
+    gpu: GpuRenderTelemetry,
+    scale: Float,
+    modifier: Modifier = Modifier
+) {
+    val precisionTag = if (gpu.isInitialized) {
+        gpu.activePrecision.label
+    } else if (state.budget.useHalfFloat16Bit) {
+        RenderTargetPrecision.RGBA16F_LINEAR.label
+    } else {
+        RenderTargetPrecision.RGBA8_FALLBACK.label
+    }
+    val colorRoute = "${state.colorTransform.inputProfile.displayName} → FP16 → ${state.colorTransform.outputTarget.displayName}"
+    val tileSummary = "${state.tileGridPlan.columns}×${state.tileGridPlan.rows} tiles • ${state.tileGridPlan.overlapHaloPx}px halo"
+    val cacheSummary = if (gpu.activeNodeCount > 0) {
+        " • ${gpu.cachedNodeHits}/${gpu.activeNodeCount} nodes cached"
+    } else {
+        ""
+    }
+    val proxySummary = "Proxy ${state.descriptor.decodedWidth}×${state.descriptor.decodedHeight} (L${state.pyramidPlan.interactivePreviewLevelIndex}/${state.pyramidPlan.levels.size})"
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xCC121418),
+        border = BorderStroke(1.dp, Color(0xFF2B313F)),
+        modifier = modifier.testTag("editor_telemetry_hud")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${state.descriptor.width}×${state.descriptor.height}",
+                    style = MonoSpecStyle,
+                    color = Color(0xFFF3F4F6)
+                )
+                Text(
+                    text = precisionTag,
+                    style = MonoSpecStyle,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.editor_zoom_percent, (scale * 100f).roundToInt()),
+                    style = MonoSpecStyle,
+                    color = Color(0xFF9AA2B1)
+                )
+                if (gpu.lastFrameDurationMs > 0f) {
+                    Text(
+                        text = String.format(Locale.US, "%.1fms", gpu.lastFrameDurationMs),
+                        style = MonoSpecStyle,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+            Text(
+                text = colorRoute,
+                style = MonoSpecStyle,
+                color = MaterialTheme.colorScheme.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$proxySummary • $tileSummary$cacheSummary",
+                style = MonoSpecStyle,
+                color = Color(0xFF9AA2B1),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

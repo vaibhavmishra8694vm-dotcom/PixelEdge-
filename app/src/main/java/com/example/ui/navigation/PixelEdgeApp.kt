@@ -71,10 +71,11 @@ fun PixelEdgeApp(
         ) {
             val editorViewModel: EditorViewModel = viewModel(
                 factory = EditorViewModel.provideFactory(
-                    imageDecoder = container.fullResImageDecoder,
+                    pyramidProxyGenerator = container.pyramidProxyGenerator,
                     mediaRepository = container.mediaRepository,
                     projectDraftRepository = container.projectDraftRepository,
-                    hardwareProfileInspector = container.hardwareProfileInspector
+                    hardwareProfileInspector = container.hardwareProfileInspector,
+                    memoryPressureEvents = container.memoryPressureEvents
                 )
             )
             EditorScreen(

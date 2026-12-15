@@ -52,12 +52,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.common.UriFileHelper
+import com.example.core.gpu.TilePyramidScheduler
+import com.example.core.imaging.ColorSpaceManager
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.ui.gallery.SortOrderBottomSheet
 import com.example.ui.gallery.labelResId
@@ -370,6 +373,10 @@ private fun HardwareInfoCard(
                 )
             }
         } else {
+            val context = LocalContext.current
+            val budget = remember(profile) { TilePyramidScheduler.computeBudget(profile) }
+            val displayTarget = remember(context) { ColorSpaceManager.detectDisplayTarget(context) }
+
             Column(modifier = Modifier.testTag("settings_hardware_info_card")) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -392,6 +399,18 @@ private fun HardwareInfoCard(
                 HardwareSpecRow(
                     label = stringResource(R.string.settings_hw_gles),
                     value = "${profile.gpu.glEsMajorVersion}.${profile.gpu.glEsMinorVersion} (${if (profile.gpu.supportsGlEs32) "ES 3.2 ✓" else "Legacy"})"
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_pipeline),
+                    value = if (budget.useHalfFloat16Bit) {
+                        "16-bit GL_RGBA16F Linear"
+                    } else {
+                        "8-bit GL_RGBA8 Fallback"
+                    }
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_color_target),
+                    value = displayTarget.displayName
                 )
                 HardwareSpecRow(
                     label = stringResource(R.string.settings_hw_max_tex),
@@ -417,7 +436,11 @@ private fun HardwareInfoCard(
                 )
                 HardwareSpecRow(
                     label = stringResource(R.string.settings_hw_tile),
-                    value = "${profile.memory.recommendedTileSizePx} px tile"
+                    value = "${budget.tileSizePx}px tile • ${budget.overlapHaloPx}px halo • ${budget.pyramidMaxPreviewDimPx}px proxy"
+                )
+                HardwareSpecRow(
+                    label = stringResource(R.string.settings_hw_cache_limits),
+                    value = "${budget.maxCachedTextures} textures • ${budget.maxCachedFbos} FBOs"
                 )
                 HardwareSpecRow(
                     label = stringResource(R.string.settings_hw_cpu),

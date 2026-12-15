@@ -66,18 +66,38 @@
     <string name="exif_label_path">Path</string>
     <string name="exif_unknown">Unavailable</string>
 
-    <!-- Editor Shell -->
+    <!-- Editor Shell & Edit Graph -->
     <string name="editor_title">Studio Preview</string>
-    <string name="editor_pipeline_badge">16-BIT GPU READY</string>
+    <string name="editor_pipeline_badge">16-BIT FP16 LINEAR</string>
+    <string name="editor_pipeline_fallback_badge">8-BIT RGBA8 FALLBACK</string>
     <string name="editor_loading">Decoding full-resolution image…</string>
     <string name="editor_error_title">Unable to open image</string>
     <string name="editor_error_back">Return to Gallery</string>
     <string name="editor_reset_zoom">Reset zoom</string>
     <string name="editor_toggle_grid">Toggle rule-of-thirds grid</string>
     <string name="editor_toggle_hud">Toggle telemetry HUD</string>
+    <string name="editor_toggle_graph">Toggle edit stack</string>
     <string name="editor_save_draft">Pin Draft</string>
     <string name="editor_draft_saved">Draft registered locally</string>
     <string name="editor_zoom_percent">%1$d%%</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_before_after">Compare original</string>
+    <string name="editor_original_badge">ORIGINAL (BEFORE)</string>
+    <string name="editor_snapshots">Snapshots</string>
+    <string name="editor_snapshots_title">Edit Snapshots</string>
+    <string name="editor_snapshot_name_hint">Snapshot name (e.g., Warm Film)</string>
+    <string name="editor_snapshot_save">Save</string>
+    <string name="editor_snapshot_delete">Delete snapshot</string>
+    <string name="editor_snapshots_empty">No snapshots saved yet. Save a named state to compare or restore edits anytime.</string>
+    <string name="editor_export_pxe">Export .pxe recipe</string>
+    <string name="editor_import_pxe">Import .pxe recipe</string>
+    <string name="editor_reset_all">Reset all edits</string>
+    <string name="editor_reset_node">Reset</string>
+    <string name="editor_node_opacity">Node Opacity</string>
+    <string name="editor_blend_mode">BLEND</string>
+    <string name="editor_node_move_earlier">Move node earlier</string>
+    <string name="editor_node_move_later">Move node later</string>
 
     <!-- Settings -->
     <string name="settings_title">Studio Settings</string>
@@ -92,11 +112,14 @@
     <string name="settings_section_hardware">Engine &amp; Hardware Info</string>
     <string name="settings_hw_probing">Probing GPU &amp; memory capabilities…</string>
     <string name="settings_hw_gles">OpenGL ES</string>
+    <string name="settings_hw_pipeline">Render Pipeline</string>
+    <string name="settings_hw_color_target">Display Color Target</string>
     <string name="settings_hw_max_tex">Max Texture Size</string>
     <string name="settings_hw_float_tex">Float / Half-Float</string>
     <string name="settings_hw_vulkan">Vulkan</string>
     <string name="settings_hw_ram">Device RAM</string>
-    <string name="settings_hw_tile">Recommended Tile</string>
+    <string name="settings_hw_tile">Tile &amp; Pyramid Budget</string>
+    <string name="settings_hw_cache_limits">GPU Cache Limits</string>
     <string name="settings_hw_cpu">CPU Cores</string>
     <string name="settings_hw_ml">ML Acceleration</string>
     <string name="settings_hw_supported">Supported</string>
