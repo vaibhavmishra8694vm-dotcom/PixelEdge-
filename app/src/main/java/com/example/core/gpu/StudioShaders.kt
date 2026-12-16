@@ -195,6 +195,7 @@ object StudioShaders {
         uniform vec4 uWheelMidtones;
         uniform vec4 uWheelHighlights;
         uniform mat3 uGeomMatrix;
+        uniform vec4 uGeomSourceWindow; // xy=srcLeft,srcTop; zw=srcWidth,srcHeight (0,0,1,1 full-frame)
         uniform vec2 uTexelSize;
         uniform vec4 uTileUvWindow;
         uniform float uFullImageAspect;
@@ -416,13 +417,13 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
         vec3 applyFilmGrain(vec3 rgb, vec4 p, vec4 p2) {
             // p: x=amount, y=size, z=roughness, w=shadowWeight; p2: x=midtoneWeight, y=highlightWeight, z=seed
             vec3 safeRgb = max(rgb, vec3(0.0));
-            vec2 imgSize = vec2(1.0) / max(uTexelSize, vec2(1e-6));
-            float aspect = imgSize.x / max(imgSize.y, 1.0);
+            float aspect = max(uFullImageAspect, 0.1);
             vec2 canonGrid = (aspect >= 1.0)
                 ? vec2(2048.0, 2048.0 / aspect)
                 : vec2(2048.0 * aspect, 2048.0);
             float grainScale = clamp(p.y, 0.5, 3.0) * 1.35;
-            vec2 gCoord = (vTexCoord * canonGrid) / grainScale;
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
+            vec2 gCoord = (fullUv * canonGrid) / grainScale;
 
             float seed = p2.z;
             float oct1 = grainValueNoise(gCoord, seed);
@@ -476,8 +477,10 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
                 return vec4(0.0, 0.0, 0.0, 1.0);
             }
             vec2 edgeDist = min(uvIn, vec2(1.0) - uvIn);
+            vec2 srcSpan = max(uGeomSourceWindow.zw, vec2(0.0001));
+            vec2 localSrcUv = clamp((uvIn - uGeomSourceWindow.xy) / srcSpan, vec2(0.0), vec2(1.0));
             float aaEdge = smoothstep(0.0, max(uTexelSize.x, uTexelSize.y) * 1.25, min(edgeDist.x, edgeDist.y));
-            vec4 sampled = texture(uInputTex, uvIn);
+            vec4 sampled = texture(uInputTex, localSrcUv);
             return vec4(max(sampled.rgb, vec3(0.0)) * aaEdge, sampled.a);
         }
 

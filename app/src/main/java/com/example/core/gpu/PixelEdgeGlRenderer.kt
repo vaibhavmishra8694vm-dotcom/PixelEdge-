@@ -579,6 +579,7 @@ class PixelEdgeGlRenderer(
             "uGeomMatrix",
             node.geometry?.inverseHomographyColMajor3x3 ?: GeometryTransformEngine.MATRIX_IDENTITY_3X3
         )
+        program.setVec4("uGeomSourceWindow", 0f, 0f, 1f, 1f)
         val heal = node.healPayload
         if (heal != null && heal.count > 0) {
             program.setInt("uHealCount", heal.count)

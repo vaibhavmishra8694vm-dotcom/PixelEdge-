@@ -278,7 +278,8 @@ object StudioOpticalShaders {
 
         vec3 applyChromaticAberration(vec3 rgb, vec4 p) {
             // p: x=redCyanShift (-1..1), y=blueYellowShift (-1..1), z=defringeAmount (0..1)
-            vec2 offset = vTexCoord - vec2(0.5);
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
+            vec2 offset = fullUv - vec2(0.5);
             float r2 = dot(offset, offset) * 4.0;
             vec2 radialDir = offset * (0.35 + 0.65 * r2);
 

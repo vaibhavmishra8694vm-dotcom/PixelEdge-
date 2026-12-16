@@ -8,9 +8,15 @@ import com.example.core.gpu.TileMemoryBudget
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNodeId
+import com.example.core.imaging.BatchExportItemInput
+import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.ExportHistoryRecord
+import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPresetProfile
+import com.example.core.imaging.ExportProgressState
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.ImageMetadataDescriptor
 import com.example.core.imaging.MaskBrushSettings
@@ -27,7 +33,9 @@ enum class EditorActiveSheet {
     TOOL_HUB,
     MASK,
     LAYERS,
-    SNAPSHOTS
+    SNAPSHOTS,
+    EXPORT,
+    BATCH_EXPORT
 }
 
 /**
@@ -131,7 +139,13 @@ data class EditorUiState(
     val showGridOverlay: Boolean = false,
     val showTelemetryHud: Boolean = false,
     val isDraftPinned: Boolean = false,
-    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden
+    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden,
+    val activeExportPreset: ExportPresetProfile? = ExportPresetProfile.ARCHIVAL_HIGH_QUALITY,
+    val exportOptions: ExportOptions = ExportPresetProfile.ARCHIVAL_HIGH_QUALITY.toExportOptions(),
+    val exportState: ExportProgressState = ExportProgressState(),
+    val batchQueuedItems: List<BatchExportItemInput> = emptyList(),
+    val batchExportState: BatchExportProgressState = BatchExportProgressState(),
+    val exportHistory: List<ExportHistoryRecord> = emptyList()
 )
 
 sealed interface EditorEffect {

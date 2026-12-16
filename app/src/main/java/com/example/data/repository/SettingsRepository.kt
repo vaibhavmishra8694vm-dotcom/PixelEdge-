@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPreferences
 import com.example.data.local.SettingsDataStore
 import com.example.domain.model.AppSettings
 import com.example.domain.model.GallerySortOrder
@@ -9,6 +11,7 @@ class SettingsRepository(
     private val settingsDataStore: SettingsDataStore
 ) {
     val settings: Flow<AppSettings> = settingsDataStore.settingsFlow
+    val exportPreferences: Flow<ExportPreferences> = settingsDataStore.exportPreferencesFlow
 
     suspend fun updateSortOrder(sortOrder: GallerySortOrder) {
         settingsDataStore.setSortOrder(sortOrder)
@@ -16,5 +19,9 @@ class SettingsRepository(
 
     suspend fun updateGridColumns(columns: Int) {
         settingsDataStore.setGridColumns(columns)
+    }
+
+    suspend fun saveExportPreferences(presetId: String?, options: ExportOptions) {
+        settingsDataStore.saveExportPreferences(presetId, options)
     }
 }

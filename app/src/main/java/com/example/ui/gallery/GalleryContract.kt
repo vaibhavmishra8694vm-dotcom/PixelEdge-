@@ -1,6 +1,11 @@
 package com.example.ui.gallery
 
 import com.example.core.common.AppConstants
+import com.example.core.imaging.BatchExportProgressState
+import com.example.core.imaging.BatchExportRecipeMode
+import com.example.core.imaging.ExportHistoryRecord
+import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPresetProfile
 import com.example.domain.model.AlbumFolder
 import com.example.domain.model.ExifSummary
 import com.example.domain.model.GallerySortOrder
@@ -35,7 +40,17 @@ data class GalleryUiState(
     val viewMode: GalleryViewMode = GalleryViewMode.GRID,
     val savedScrollIndex: Int = 0,
     val savedScrollOffset: Int = 0,
-    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden
+    val exifInspector: ExifInspectorState = ExifInspectorState.Hidden,
+    val isSelectionMode: Boolean = false,
+    val selectedPhotoUris: Set<String> = emptySet(),
+    val isBatchSheetVisible: Boolean = false,
+    val hardwareSupports16Bit: Boolean = true,
+    val batchRecipeMode: BatchExportRecipeMode = BatchExportRecipeMode.PHOTO_SAVED_DRAFT_OR_DEFAULT,
+    val batchRecipeLabel: String? = null,
+    val activePreset: ExportPresetProfile? = ExportPresetProfile.ARCHIVAL_HIGH_QUALITY,
+    val exportOptions: ExportOptions = ExportPresetProfile.ARCHIVAL_HIGH_QUALITY.toExportOptions(),
+    val batchExportState: BatchExportProgressState = BatchExportProgressState(),
+    val exportHistory: List<ExportHistoryRecord> = emptyList()
 )
 
 sealed interface GalleryEffect {

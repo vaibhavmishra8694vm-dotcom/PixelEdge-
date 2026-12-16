@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.rounded.Apps
@@ -69,6 +70,7 @@ fun EditorCompactBottomBar(
     onApplyAuto: () -> Unit,
     onOpenMaskSheet: () -> Unit,
     onOpenLayersSheet: () -> Unit,
+    onOpenExport: () -> Unit = {},
     onToggleCurveMiniGraph: () -> Unit,
     onToggleInteractionMode: () -> Unit,
     onResetViewport: () -> Unit,
@@ -312,6 +314,17 @@ fun EditorCompactBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("editor_quick_layers_button")
+                )
+                QuickStripActionButton(
+                    icon = Icons.Outlined.Download,
+                    label = stringResource(R.string.editor_action_export),
+                    highlighted = false,
+                    badgeDotColor = null,
+                    badgeCount = null,
+                    onClick = onOpenExport,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("editor_quick_export_button")
                 )
             }
         }

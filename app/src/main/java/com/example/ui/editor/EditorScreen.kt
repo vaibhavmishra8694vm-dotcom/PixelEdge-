@@ -3,8 +3,12 @@ package com.example.ui.editor
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -113,6 +117,18 @@ fun EditorScreen(
     val importPxeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) viewModel.importPxeRecipe(uri) }
+
+    val exportImageSafLauncher = rememberLauncherForActivityResult(
+        contract = CreateExportDocumentContract
+    ) { uri -> if (uri != null) viewModel.startSafExport(uri) }
+
+    val batchPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.queueBatchPhotosForCurrentEdit(uris)
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collectLatest { effect ->
@@ -731,6 +747,7 @@ fun EditorScreen(
                             onApplyAuto = viewModel::applyAutoToActiveNode,
                             onOpenMaskSheet = { viewModel.enterMaskMode() },
                             onOpenLayersSheet = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
+                            onOpenExport = viewModel::openExportSheet,
                             onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
                             onToggleInteractionMode = viewModel::toggleInteractionMode,
                             onResetViewport = viewModel::resetViewport,
@@ -814,6 +831,49 @@ fun EditorScreen(
         onImportRecipe = {
             importPxeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
         },
+        onOpenExportSheet = viewModel::openExportSheet,
+        onDismiss = viewModel::dismissSheet
+    )
+
+    EditorExportSheet(
+        visible = uiState.activeSheet == EditorActiveSheet.EXPORT && readyState != null,
+        displayName = readyState?.displayName ?: "PixelEdge_Photo",
+        sourceFullWidth = readyState?.descriptor?.width?.takeIf { it > 0 } ?: readyState?.bitmap?.width ?: 1,
+        sourceFullHeight = readyState?.descriptor?.height?.takeIf { it > 0 } ?: readyState?.bitmap?.height ?: 1,
+        hardwareSupports16Bit = uiState.hardwareProfile?.gpu?.supports16BitPipeline ?: true,
+        graph = currentGraph,
+        activePreset = uiState.activeExportPreset,
+        options = uiState.exportOptions,
+        exportState = uiState.exportState,
+        exportHistory = uiState.exportHistory,
+        onSelectPreset = viewModel::selectExportPreset,
+        onUpdateOptions = viewModel::updateExportOptions,
+        onStartMediaStoreExport = viewModel::startMediaStoreExport,
+        onStartSafExport = { suggestedName, mimeType ->
+            exportImageSafLauncher.launch(suggestedName to mimeType)
+        },
+        onOpenBatchPicker = {
+            batchPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        onCancelExport = viewModel::cancelExport,
+        onClearHistory = viewModel::clearExportHistory,
+        onDismiss = viewModel::dismissSheet
+    )
+
+    BatchExportBottomSheet(
+        visible = uiState.activeSheet == EditorActiveSheet.BATCH_EXPORT && readyState != null,
+        queuedItems = uiState.batchQueuedItems,
+        hardwareSupports16Bit = uiState.hardwareProfile?.gpu?.supports16BitPipeline ?: true,
+        activePreset = uiState.activeExportPreset,
+        options = uiState.exportOptions,
+        batchState = uiState.batchExportState,
+        exportHistory = uiState.exportHistory,
+        showRecipeSourceControls = false,
+        onSelectPreset = viewModel::selectExportPreset,
+        onUpdateOptions = viewModel::updateExportOptions,
+        onStartBatch = viewModel::startBatchApplyExport,
+        onCancelBatch = viewModel::cancelBatchExport,
+        onClearHistory = viewModel::clearExportHistory,
         onDismiss = viewModel::dismissSheet
     )
 
@@ -831,6 +891,17 @@ fun EditorScreen(
         onOpenInEditor = { viewModel.dismissExifInspector() },
         onDismiss = viewModel::dismissExifInspector
     )
+}
+
+private object CreateExportDocumentContract : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(input.second)
+            .putExtra(Intent.EXTRA_TITLE, input.first)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == Activity.RESULT_OK) intent?.data else null
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

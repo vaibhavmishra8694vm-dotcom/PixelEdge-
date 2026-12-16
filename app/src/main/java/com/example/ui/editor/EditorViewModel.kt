@@ -21,10 +21,18 @@ import com.example.core.graph.EditNodeKind
 import com.example.core.graph.PxeRecipeCodec
 import com.example.core.imaging.AutoToneAnalyzer
 import com.example.core.imaging.AutoWhiteBalanceSuggestion
+import com.example.core.imaging.BatchExportEngine
+import com.example.core.imaging.BatchExportItemInput
+import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CropAspectRatio
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPhase
+import com.example.core.imaging.ExportPresetProfile
+import com.example.core.imaging.ExportProgressState
+import com.example.core.imaging.FullResExportEngine
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HealMode
@@ -51,16 +59,20 @@ import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SubjectSegmentationEngine
 import com.example.core.imaging.SubjectSegmentationResult
 import com.example.core.ml.HardwareProfileInspector
+import com.example.data.repository.ExportHistoryRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
+import com.example.data.repository.SettingsRepository
 import com.example.domain.model.ExifSummary
 import com.example.domain.model.ImageFormat
 import com.example.domain.model.PhotoAsset
 import com.example.domain.model.ProjectDraft
 import com.example.ui.gallery.ExifInspectorState
 import com.example.ui.navigation.PixelEdgeRoutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,8 +87,12 @@ import kotlinx.coroutines.withContext
 
 class EditorViewModel(
     private val pyramidProxyGenerator: PyramidProxyGenerator,
+    private val fullResExportEngine: FullResExportEngine,
+    private val batchExportEngine: BatchExportEngine,
     private val mediaRepository: MediaRepository,
     private val projectDraftRepository: ProjectDraftRepository,
+    private val settingsRepository: SettingsRepository,
+    private val exportHistoryRepository: ExportHistoryRepository,
     private val hardwareProfileInspector: HardwareProfileInspector,
     val memoryPressureEvents: SharedFlow<Int>,
     savedStateHandle: SavedStateHandle
@@ -131,7 +147,10 @@ class EditorViewModel(
             activeMaskRefinementParamIndex = stateStore.restoreMaskRefinementParamIndex(),
             showMaskOverlay = stateStore.restoreShowMaskOverlay(),
             activeSmartMaskTarget = stateStore.restoreActiveSmartMaskTarget(),
-            maskBrushSettings = stateStore.restoreMaskBrushSettings()
+            maskBrushSettings = stateStore.restoreMaskBrushSettings(),
+            activeExportPreset = ExportPresetProfile.matchBuiltIn(stateStore.restoreExportOptions()),
+            exportOptions = stateStore.restoreExportOptions(),
+            batchQueuedItems = stateStore.restoreBatchQueuedItems()
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -156,6 +175,8 @@ class EditorViewModel(
     private val autoAnalyzeGen = MonotonicGeneration()
     private val healGen = MonotonicGeneration()
     private val draftSaveGen = MonotonicGeneration()
+    private val exportGen = MonotonicGeneration()
+    private val batchExportGen = MonotonicGeneration()
 
     private var loadPreviewJob: Job? = null
     private var autoSaveJob: Job? = null
@@ -164,11 +185,38 @@ class EditorViewModel(
     private var autoAnalyzeJob: Job? = null
     private var healJob: Job? = null
     private var importRecipeJob: Job? = null
+    private var exportJob: Job? = null
+    private var batchExportJob: Job? = null
 
     init {
         observeHardwareProfile()
         observeDraftStatus()
+        observeExportPreferencesAndHistory()
         loadFullResolutionPreview()
+    }
+
+    private fun observeExportPreferencesAndHistory() {
+        viewModelScope.launch {
+            settingsRepository.exportPreferences.collectLatest { prefs ->
+                _uiState.update { state ->
+                    if (state.exportState.isRunning || state.batchExportState.isRunning) {
+                        state
+                    } else {
+                        stateStore.saveExportOptions(prefs.options)
+                        state.copy(
+                            activeExportPreset = ExportPresetProfile.fromStoredId(prefs.presetId)
+                                ?: ExportPresetProfile.matchBuiltIn(prefs.options),
+                            exportOptions = prefs.options
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            exportHistoryRepository.observeRecentHistory(limit = 20).collectLatest { history ->
+                _uiState.update { it.copy(exportHistory = history) }
+            }
+        }
     }
 
     private fun observeHardwareProfile() {
@@ -200,10 +248,12 @@ class EditorViewModel(
         hydrateMaskJob?.cancel()
         autoAnalyzeJob?.cancel()
         healJob?.cancel()
+        exportJob?.cancel()
         smartMaskGen.advance()
         hydrateMaskGen.advance()
         autoAnalyzeGen.advance()
         healGen.advance()
+        exportGen.advance()
 
         loadPreviewJob = viewModelScope.launch {
             activeProxyBitmap = null
@@ -2025,6 +2075,271 @@ class EditorViewModel(
         }
     }
 
+    fun openExportSheet() {
+        val currentExport = _uiState.value.exportState
+        if (!currentExport.isRunning) {
+            _uiState.update { it.copy(exportState = ExportProgressState()) }
+        }
+        openSheet(EditorActiveSheet.EXPORT)
+    }
+
+    fun selectExportPreset(preset: ExportPresetProfile) {
+        if (_uiState.value.exportState.isRunning || _uiState.value.batchExportState.isRunning) return
+        val next = preset.toExportOptions()
+        stateStore.saveExportOptions(next)
+        viewModelScope.launch {
+            settingsRepository.saveExportPreferences(preset.id, next)
+        }
+        _uiState.update { state ->
+            val resetStatus = if (state.exportState.phase == ExportPhase.COMPLETE ||
+                state.exportState.phase == ExportPhase.ERROR ||
+                state.exportState.phase == ExportPhase.CANCELLED
+            ) {
+                ExportProgressState()
+            } else {
+                state.exportState
+            }
+            state.copy(
+                activeExportPreset = preset,
+                exportOptions = next,
+                exportState = resetStatus
+            )
+        }
+    }
+
+    fun updateExportOptions(transform: (ExportOptions) -> ExportOptions) {
+        if (_uiState.value.exportState.isRunning || _uiState.value.batchExportState.isRunning) return
+        val next = _uiState.value.exportOptions.withManualMutation(transform)
+        val matched = ExportPresetProfile.matchBuiltIn(next)
+        stateStore.saveExportOptions(next)
+        viewModelScope.launch {
+            settingsRepository.saveExportPreferences(matched?.id, next)
+        }
+        _uiState.update { state ->
+            val resetStatus = if (state.exportState.phase == ExportPhase.COMPLETE ||
+                state.exportState.phase == ExportPhase.ERROR ||
+                state.exportState.phase == ExportPhase.CANCELLED
+            ) {
+                ExportProgressState()
+            } else {
+                state.exportState
+            }
+            state.copy(
+                activeExportPreset = matched,
+                exportOptions = next,
+                exportState = resetStatus
+            )
+        }
+    }
+
+    fun startMediaStoreExport() {
+        runFullResExport(safDestinationUri = null)
+    }
+
+    fun startSafExport(destinationUri: Uri) {
+        runFullResExport(safDestinationUri = destinationUri)
+    }
+
+    fun cancelExport() {
+        exportGen.advance()
+        exportJob?.cancel()
+        exportJob = null
+        _uiState.update {
+            it.copy(
+                exportState = ExportProgressState(
+                    phase = ExportPhase.CANCELLED,
+                    statusMessage = "Export cancelled."
+                )
+            )
+        }
+    }
+
+    fun queueBatchPhotosForCurrentEdit(uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.batchExportState.isRunning) return
+        viewModelScope.launch {
+            val resolvedItems = uris.distinct().mapIndexed { idx, uri ->
+                val resolvedName = when (val assetRes = mediaRepository.resolveExternalUri(uri)) {
+                    is AppResult.Success -> assetRes.data.displayName
+                    else -> uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Photo_${idx + 1}.jpg" }
+                        ?: "Photo_${idx + 1}.jpg"
+                }
+                BatchExportItemInput(
+                    itemId = "ed_batch_$idx",
+                    sourceUriString = uri.toString(),
+                    displayName = resolvedName
+                )
+            }
+            stateStore.saveBatchQueuedItems(resolvedItems)
+            _uiState.update {
+                it.copy(
+                    batchQueuedItems = resolvedItems,
+                    batchExportState = BatchExportProgressState()
+                )
+            }
+            openSheet(EditorActiveSheet.BATCH_EXPORT)
+        }
+    }
+
+    fun startBatchApplyExport() {
+        val state = _uiState.value
+        if (state.batchExportState.isRunning || state.batchQueuedItems.isEmpty()) return
+        val currentGraph = historyManager.state().currentGraph
+        val itemsWithRecipe = state.batchQueuedItems.map { item ->
+            item.copy(overrideGraph = currentGraph.copy(sourceUri = item.sourceUriString))
+        }
+        val options = state.exportOptions.sanitized()
+        val token = batchExportGen.advance()
+        batchExportJob?.cancel()
+        batchExportJob = viewModelScope.launch {
+            try {
+                val hw = _uiState.value.hardwareProfile ?: hardwareProfileInspector.ensureProbed()
+                if (!batchExportGen.isCurrent(token)) return@launch
+
+                val summary = batchExportEngine.runBatch(
+                    items = itemsWithRecipe,
+                    options = options,
+                    hardwareProfile = hw,
+                    onProgress = { progress ->
+                        if (batchExportGen.isCurrent(token)) {
+                            _uiState.update { it.copy(batchExportState = progress) }
+                        }
+                    },
+                    onItemCompleted = { itemResult ->
+                        withContext(NonCancellable) {
+                            exportHistoryRepository.recordBatchItem(
+                                batchId = "editor_batch",
+                                options = options,
+                                item = itemResult
+                            )
+                        }
+                    }
+                )
+                if (batchExportGen.isCurrent(token)) {
+                    _effects.emit(
+                        EditorEffect.ShowMessage(
+                            "Batch complete: ${summary.succeededCount} saved" +
+                                if (summary.failedCount > 0) ", ${summary.failedCount} failed" else ""
+                        )
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            }
+        }
+    }
+
+    fun cancelBatchExport() {
+        if (!_uiState.value.batchExportState.isRunning) return
+        batchExportJob?.cancel()
+        batchExportJob = null
+        _effects.tryEmit(EditorEffect.ShowMessage("Batch export cancelled"))
+    }
+
+    fun clearExportHistory() {
+        viewModelScope.launch {
+            exportHistoryRepository.clearHistory()
+        }
+    }
+
+    private fun runFullResExport(safDestinationUri: Uri?) {
+        val ready = _uiState.value.canvasState as? EditorCanvasState.Ready ?: return
+        val options = _uiState.value.exportOptions.sanitized()
+        val graph = historyManager.state().currentGraph
+        val token = exportGen.advance()
+        exportJob?.cancel()
+        exportJob = viewModelScope.launch {
+            try {
+                val hw = _uiState.value.hardwareProfile ?: hardwareProfileInspector.ensureProbed()
+                if (!exportGen.isCurrent(token)) return@launch
+                val uri = Uri.parse(photoUriString)
+                val progressCallback: (ExportProgressState) -> Unit = { progress ->
+                    if (exportGen.isCurrent(token)) {
+                        _uiState.update { it.copy(exportState = progress) }
+                    }
+                }
+                val result = if (safDestinationUri != null) {
+                    fullResExportEngine.exportToSafUri(
+                        sourceUri = uri,
+                        sourceDisplayName = ready.displayName,
+                        destinationUri = safDestinationUri,
+                        graph = graph,
+                        options = options,
+                        hardwareProfile = hw,
+                        onProgress = progressCallback
+                    )
+                } else {
+                    fullResExportEngine.exportToMediaStore(
+                        sourceUri = uri,
+                        sourceDisplayName = ready.displayName,
+                        graph = graph,
+                        options = options,
+                        hardwareProfile = hw,
+                        onProgress = progressCallback
+                    )
+                }
+                if (!exportGen.isCurrent(token)) return@launch
+                when (result) {
+                    is AppResult.Success -> {
+                        val exported = result.data
+                        exportHistoryRepository.recordSingleSuccess(
+                            sourceUri = photoUriString,
+                            sourceDisplayName = ready.displayName,
+                            options = options,
+                            result = exported
+                        )
+                        _uiState.update {
+                            it.copy(
+                                exportState = ExportProgressState(
+                                    phase = ExportPhase.COMPLETE,
+                                    completedTiles = it.exportState.totalTiles,
+                                    totalTiles = it.exportState.totalTiles,
+                                    statusMessage = "Saved ${exported.displayName}",
+                                    lastResult = exported
+                                )
+                            )
+                        }
+                        _effects.emit(
+                            EditorEffect.ShowMessage(
+                                "Exported ${exported.displayName} (${exported.outputWidth}×${exported.outputHeight})"
+                            )
+                        )
+                    }
+                    is AppResult.Error -> {
+                        exportHistoryRepository.recordSingleFailure(
+                            sourceUri = photoUriString,
+                            sourceDisplayName = ready.displayName,
+                            options = options,
+                            errorMessage = result.message
+                        )
+                        _uiState.update {
+                            it.copy(
+                                exportState = ExportProgressState(
+                                    phase = ExportPhase.ERROR,
+                                    statusMessage = result.message,
+                                    errorMessage = result.message
+                                )
+                            )
+                        }
+                        _effects.emit(EditorEffect.ShowMessage(result.message))
+                    }
+                    AppResult.Loading -> Unit
+                }
+            } catch (ce: CancellationException) {
+                if (exportGen.isCurrent(token)) {
+                    _uiState.update {
+                        it.copy(
+                            exportState = ExportProgressState(
+                                phase = ExportPhase.CANCELLED,
+                                statusMessage = "Export cancelled."
+                            )
+                        )
+                    }
+                }
+                throw ce
+            }
+        }
+    }
+
     fun importPxeRecipe(sourceUri: Uri) {
         importRecipeJob?.cancel()
         importRecipeJob = viewModelScope.launch {
@@ -2198,6 +2513,8 @@ class EditorViewModel(
         autoAnalyzeGen.advance()
         healGen.advance()
         draftSaveGen.advance()
+        exportGen.advance()
+        batchExportGen.advance()
         loadPreviewJob?.cancel()
         autoSaveJob?.cancel()
         smartMaskJob?.cancel()
@@ -2205,6 +2522,8 @@ class EditorViewModel(
         autoAnalyzeJob?.cancel()
         healJob?.cancel()
         importRecipeJob?.cancel()
+        exportJob?.cancel()
+        batchExportJob?.cancel()
         cachedHistogram = null
         cachedAutoWb = null
         cachedAutoStraightenDeg = null
@@ -2225,8 +2544,12 @@ class EditorViewModel(
 
         fun provideFactory(
             pyramidProxyGenerator: PyramidProxyGenerator,
+            fullResExportEngine: FullResExportEngine,
+            batchExportEngine: BatchExportEngine,
             mediaRepository: MediaRepository,
             projectDraftRepository: ProjectDraftRepository,
+            settingsRepository: SettingsRepository,
+            exportHistoryRepository: ExportHistoryRepository,
             hardwareProfileInspector: HardwareProfileInspector,
             memoryPressureEvents: SharedFlow<Int>
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
@@ -2234,8 +2557,12 @@ class EditorViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
                 EditorViewModel(
                     pyramidProxyGenerator = pyramidProxyGenerator,
+                    fullResExportEngine = fullResExportEngine,
+                    batchExportEngine = batchExportEngine,
                     mediaRepository = mediaRepository,
                     projectDraftRepository = projectDraftRepository,
+                    settingsRepository = settingsRepository,
+                    exportHistoryRepository = exportHistoryRepository,
                     hardwareProfileInspector = hardwareProfileInspector,
                     memoryPressureEvents = memoryPressureEvents,
                     savedStateHandle = extras.createSavedStateHandle()

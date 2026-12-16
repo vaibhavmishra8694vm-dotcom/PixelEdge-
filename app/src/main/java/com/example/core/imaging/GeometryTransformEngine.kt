@@ -565,6 +565,83 @@ object GeometryTransformEngine {
     }
 
     /**
+     * Exact Kotlin mirror of shader UV mapping returning even slightly out-of-bounds projections
+     * so source ROI bounding boxes remain tight around clipped/straightened tile edges.
+     */
+    fun mapOutputUvToInputUvRaw(
+        uOut: Float,
+        vOut: Float,
+        payload: CompiledGeometryPayload
+    ): Pair<Float, Float>? {
+        val uFrame = payload.cropLeft + uOut * payload.cropWidth
+        val vFrame = payload.cropTop + vOut * payload.cropHeight
+        val x = uFrame * 2f - 1f
+        val y = vFrame * 2f - 1f
+
+        val m = payload.inverseHomographyColMajor3x3
+        val hx = m[0] * x + m[3] * y + m[6]
+        val hy = m[1] * x + m[4] * y + m[7]
+        val hw = m[2] * x + m[5] * y + m[8]
+        if (!hw.isFinite() || abs(hw) < 0.05f) return null
+
+        val nx = hx / hw
+        val ny = hy / hw
+        val (sx, sy) = applyRadialLensDistortion(nx, ny, payload.lensK1, payload.sourceAspect)
+        val uIn = sx * 0.5f + 0.5f
+        val vIn = sy * 0.5f + 0.5f
+        if (!uIn.isFinite() || !vIn.isFinite()) return null
+        return uIn to vIn
+    }
+
+    /**
+     * Computes the normalized `[0..1]²` bounding box in input sensor space required to render
+     * a single padded output tile covering `[outUvLeft..outUvLeft+outUvWidth] x [outUvTop..outUvTop+outUvHeight]`.
+     * Returns `null` only if the entire tile maps completely outside `[0..1]²`.
+     */
+    fun computeSourceBoundingUvForOutputTile(
+        payload: CompiledGeometryPayload,
+        outUvLeft: Float,
+        outUvTop: Float,
+        outUvWidth: Float,
+        outUvHeight: Float,
+        marginUvX: Float = 0.005f,
+        marginUvY: Float = 0.005f,
+        gridSamples: Int = 9
+    ): NormalizedCropRect? {
+        val steps = gridSamples.coerceAtLeast(3)
+        var minU = Float.POSITIVE_INFINITY
+        var maxU = Float.NEGATIVE_INFINITY
+        var minV = Float.POSITIVE_INFINITY
+        var maxV = Float.NEGATIVE_INFINITY
+        var anyValid = false
+
+        for (iy in 0..steps) {
+            val ty = iy.toFloat() / steps.toFloat()
+            val vOut = outUvTop + ty * outUvHeight
+            for (ix in 0..steps) {
+                val tx = ix.toFloat() / steps.toFloat()
+                val uOut = outUvLeft + tx * outUvWidth
+                val mapped = mapOutputUvToInputUvRaw(uOut, vOut, payload) ?: continue
+                anyValid = true
+                if (mapped.first < minU) minU = mapped.first
+                if (mapped.first > maxU) maxU = mapped.first
+                if (mapped.second < minV) minV = mapped.second
+                if (mapped.second > maxV) maxV = mapped.second
+            }
+        }
+        if (!anyValid || maxU < 0f || minU > 1f || maxV < 0f || minV > 1f) {
+            return null
+        }
+        val safeMarginX = marginUvX.coerceAtLeast(0f)
+        val safeMarginY = marginUvY.coerceAtLeast(0f)
+        val l = (minU - safeMarginX).coerceIn(0f, 0.999f)
+        val t = (minV - safeMarginY).coerceIn(0f, 0.999f)
+        val r = (maxU + safeMarginX).coerceIn((l + 0.001f).coerceAtMost(1f), 1f)
+        val b = (maxV + safeMarginY).coerceIn((t + 0.001f).coerceAtMost(1f), 1f)
+        return NormalizedCropRect(left = l, top = t, right = r, bottom = b)
+    }
+
+    /**
      * Deterministic binary search finding the minimal uniform scale factor `s ∈ [1..2.6]` so all
      * perimeter points of the oriented frame remain strictly inside input sensor bounds `[-1..+1]²`.
      */

@@ -11,14 +11,16 @@ import com.example.core.common.AppConstants
 @Database(
     entities = [
         ProjectDraftEntity::class,
-        ProjectSnapshotEntity::class
+        ProjectSnapshotEntity::class,
+        ExportHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class PixelEdgeDatabase : RoomDatabase() {
     abstract fun projectDraftDao(): ProjectDraftDao
     abstract fun projectSnapshotDao(): ProjectSnapshotDao
+    abstract fun exportHistoryDao(): ExportHistoryDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -44,13 +46,46 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `export_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `batch_id` TEXT NOT NULL,
+                        `source_uri` TEXT NOT NULL,
+                        `source_display_name` TEXT NOT NULL,
+                        `output_uri` TEXT,
+                        `output_display_name` TEXT NOT NULL,
+                        `preset_id` TEXT NOT NULL,
+                        `format_name` TEXT NOT NULL,
+                        `metadata_mode` TEXT NOT NULL,
+                        `output_width` INTEGER NOT NULL,
+                        `output_height` INTEGER NOT NULL,
+                        `file_size_bytes` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `error_message` TEXT,
+                        `duration_ms` INTEGER NOT NULL,
+                        `created_at_millis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_export_history_created_at_millis` ON `export_history` (`created_at_millis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_export_history_batch_id` ON `export_history` (`batch_id`)"
+                )
+            }
+        }
+
         fun build(context: Context): PixelEdgeDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 PixelEdgeDatabase::class.java,
                 AppConstants.DATABASE_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

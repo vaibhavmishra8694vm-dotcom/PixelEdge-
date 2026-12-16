@@ -3,6 +3,7 @@ package com.example.ui.gallery
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -36,10 +37,12 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -77,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.storage.MediaPermissionHelper
 import com.example.domain.model.MediaPermissionState
+import com.example.ui.editor.BatchExportBottomSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
 import kotlinx.coroutines.flow.collectLatest
@@ -122,6 +126,18 @@ fun GalleryScreen(
         viewModel.onSafDocumentPicked(uri)
     }
 
+    val pxeRecipeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importPxeRecipeForBatch(uri)
+        }
+    }
+
+    BackHandler(enabled = uiState.isSelectionMode && !uiState.batchExportState.isRunning) {
+        viewModel.exitSelectionMode()
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         evaluatePermissions()
     }
@@ -141,105 +157,159 @@ fun GalleryScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                ),
-                title = {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Text(
-                            text = stringResource(R.string.gallery_subtitle_offline),
-                            style = MonoBadgeStyle,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                actions = {
-                    val hasMediaAccess = uiState.permissionState == MediaPermissionState.GRANTED_FULL ||
-                        uiState.permissionState == MediaPermissionState.GRANTED_PARTIAL
+                topBar = {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            titleContentColor = MaterialTheme.colorScheme.onBackground
+                        ),
+                        navigationIcon = {
+                            if (uiState.isSelectionMode) {
+                                IconButton(
+                                    onClick = viewModel::exitSelectionMode,
+                                    enabled = !uiState.batchExportState.isRunning,
+                                    modifier = Modifier.testTag("gallery_exit_select_mode_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_close)
+                                    )
+                                }
+                            }
+                        },
+                        title = {
+                            Column {
+                                Text(
+                                    text = if (uiState.isSelectionMode) {
+                                        stringResource(R.string.gallery_selected_count, uiState.selectedPhotoUris.size)
+                                    } else {
+                                        stringResource(R.string.app_name)
+                                    },
+                                    style = MaterialTheme.typography.headlineSmall
+                                )
+                                Text(
+                                    text = stringResource(R.string.gallery_subtitle_offline),
+                                    style = MonoBadgeStyle,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        actions = {
+                            val hasMediaAccess = uiState.permissionState == MediaPermissionState.GRANTED_FULL ||
+                                uiState.permissionState == MediaPermissionState.GRANTED_PARTIAL
 
-                    if (hasMediaAccess) {
-                        IconButton(
-                            onClick = { viewModel.setSearchActive(!uiState.isSearchActive) },
-                            modifier = Modifier.testTag("gallery_search_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = stringResource(R.string.action_search)
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.toggleViewMode() },
-                            modifier = Modifier.testTag("gallery_view_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.viewMode == GalleryViewMode.GRID) {
-                                    Icons.AutoMirrored.Rounded.ViewList
-                                } else {
-                                    Icons.Rounded.GridView
-                                },
-                                contentDescription = "Switch layout"
-                            )
-                        }
-                        IconButton(
-                            onClick = { showSortSheet = true },
-                            modifier = Modifier.testTag("gallery_sort_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Sort,
-                                contentDescription = stringResource(R.string.action_sort)
-                            )
-                        }
-                    }
+                            if (uiState.isSelectionMode) {
+                                IconButton(
+                                    onClick = viewModel::selectAllDisplayed,
+                                    enabled = !uiState.batchExportState.isRunning,
+                                    modifier = Modifier.testTag("gallery_select_all_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SelectAll,
+                                        contentDescription = stringResource(R.string.gallery_select_all)
+                                    )
+                                }
+                                if (uiState.selectedPhotoUris.isNotEmpty()) {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = viewModel::clearSelection,
+                                        enabled = !uiState.batchExportState.isRunning,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("gallery_clear_selection_button")
+                                    ) {
+                                        Text(stringResource(R.string.editor_export_history_clear))
+                                    }
+                                }
+                            } else {
+                                if (hasMediaAccess) {
+                                    IconButton(
+                                        onClick = viewModel::toggleSelectionMode,
+                                        modifier = Modifier.testTag("gallery_select_mode_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Checklist,
+                                            contentDescription = stringResource(R.string.gallery_select_mode)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.setSearchActive(!uiState.isSearchActive) },
+                                        modifier = Modifier.testTag("gallery_search_toggle_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                                            contentDescription = stringResource(R.string.action_search)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.toggleViewMode() },
+                                        modifier = Modifier.testTag("gallery_view_mode_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.viewMode == GalleryViewMode.GRID) {
+                                                Icons.AutoMirrored.Rounded.ViewList
+                                            } else {
+                                                Icons.Rounded.GridView
+                                            },
+                                            contentDescription = "Switch layout"
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showSortSheet = true },
+                                        modifier = Modifier.testTag("gallery_sort_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = stringResource(R.string.action_sort)
+                                        )
+                                    }
+                                }
 
-                    IconButton(
-                        onClick = { safDocumentLauncher.launch(arrayOf("image/*")) },
-                        modifier = Modifier.testTag("gallery_open_file_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.FolderOpen,
-                            contentDescription = stringResource(R.string.action_open_file)
-                        )
-                    }
+                                IconButton(
+                                    onClick = { safDocumentLauncher.launch(arrayOf("image/*")) },
+                                    modifier = Modifier.testTag("gallery_open_file_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.FolderOpen,
+                                        contentDescription = stringResource(R.string.action_open_file)
+                                    )
+                                }
 
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("gallery_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.action_settings)
-                        )
-                    }
+                                IconButton(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier.testTag("gallery_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Settings,
+                                        contentDescription = stringResource(R.string.action_settings)
+                                    )
+                                }
+                            }
+                        }
+                    )
                 }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            val hasAccess = uiState.permissionState == MediaPermissionState.GRANTED_FULL ||
-                uiState.permissionState == MediaPermissionState.GRANTED_PARTIAL
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        val hasAccess = uiState.permissionState == MediaPermissionState.GRANTED_FULL ||
+                            uiState.permissionState == MediaPermissionState.GRANTED_PARTIAL
 
-            if (!hasAccess) {
-                PermissionEmptyState(
-                    permissionState = uiState.permissionState,
-                    onRequestPermission = { permissionLauncher.launch(requiredPermissions) },
-                    onOpenAppSettings = {
-                        context.startActivity(MediaPermissionHelper.buildAppSettingsIntent(context))
-                    },
-                    onOpenSingleFile = { safDocumentLauncher.launch(arrayOf("image/*")) }
-                )
-                return@Scaffold
-            }
+                        if (!hasAccess) {
+                            PermissionEmptyState(
+                                permissionState = uiState.permissionState,
+                                onRequestPermission = { permissionLauncher.launch(requiredPermissions) },
+                                onOpenAppSettings = {
+                                    context.startActivity(MediaPermissionHelper.buildAppSettingsIntent(context))
+                                },
+                                onOpenSingleFile = { safDocumentLauncher.launch(arrayOf("image/*")) }
+                            )
+                            return@Box
+                        }
 
             if (uiState.permissionState == MediaPermissionState.GRANTED_PARTIAL) {
                 PartialAccessBanner(
@@ -338,6 +408,22 @@ fun GalleryScreen(
                 }
             }
         }
+
+        if (uiState.isSelectionMode) {
+            GalleryBatchSelectionBar(
+                selectedCount = uiState.selectedPhotoUris.size,
+                recipeLabel = uiState.batchRecipeLabel,
+                onImportPxe = {
+                    pxeRecipeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                },
+                onClearRecipe = viewModel::clearBatchRecipeOverride,
+                onBatchExport = viewModel::openBatchExportSheet,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+            )
+        }
+    }
     }
 
     if (showSortSheet) {
@@ -352,6 +438,32 @@ fun GalleryScreen(
         state = uiState.exifInspector,
         onOpenInEditor = viewModel::onPhotoClicked,
         onDismiss = viewModel::dismissExifInspector
+    )
+
+    val queuedBatchItems = remember(uiState.isBatchSheetVisible, uiState.selectedPhotoUris, uiState.batchRecipeMode, uiState.batchRecipeLabel) {
+        if (uiState.isBatchSheetVisible) viewModel.resolvedQueuedBatchItems() else emptyList()
+    }
+    BatchExportBottomSheet(
+        visible = uiState.isBatchSheetVisible,
+        queuedItems = queuedBatchItems,
+        hardwareSupports16Bit = uiState.hardwareSupports16Bit,
+        activePreset = uiState.activePreset,
+        options = uiState.exportOptions,
+        batchState = uiState.batchExportState,
+        exportHistory = uiState.exportHistory,
+        showRecipeSourceControls = true,
+        batchRecipeMode = uiState.batchRecipeMode,
+        batchRecipeLabel = uiState.batchRecipeLabel,
+        onSelectPreset = viewModel::selectExportPreset,
+        onUpdateOptions = viewModel::updateExportOptions,
+        onSelectRecipeMode = viewModel::setBatchRecipeMode,
+        onPickPxeRecipe = {
+            pxeRecipeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+        },
+        onStartBatch = viewModel::startBatchExport,
+        onCancelBatch = viewModel::cancelBatchExport,
+        onClearHistory = viewModel::clearExportHistory,
+        onDismiss = viewModel::dismissBatchExportSheet
     )
 }
 
@@ -394,7 +506,7 @@ private fun GalleryPhotoContent(
                     start = spacing.gridGap,
                     end = spacing.gridGap,
                     top = spacing.xs,
-                    bottom = spacing.lg
+                    bottom = if (uiState.isSelectionMode) 96.dp else spacing.lg
                 ),
                 horizontalArrangement = Arrangement.spacedBy(spacing.gridGap),
                 verticalArrangement = Arrangement.spacedBy(spacing.gridGap)
@@ -407,7 +519,9 @@ private fun GalleryPhotoContent(
                     PhotoGridTile(
                         photo = photo,
                         onClick = { onPhotoClick(photo) },
-                        onLongClick = { onPhotoLongClick(photo) }
+                        onLongClick = { onPhotoLongClick(photo) },
+                        isSelectionMode = uiState.isSelectionMode,
+                        isSelected = photo.uriString in uiState.selectedPhotoUris
                     )
                 }
             }
@@ -430,7 +544,10 @@ private fun GalleryPhotoContent(
                 .fillMaxSize()
                 .navigationBarsPadding()
                 .testTag("gallery_photo_list"),
-            contentPadding = PaddingValues(top = spacing.xs, bottom = spacing.lg)
+            contentPadding = PaddingValues(
+                top = spacing.xs,
+                bottom = if (uiState.isSelectionMode) 96.dp else spacing.lg
+            )
         ) {
             items(
                 items = uiState.displayedPhotos,
@@ -440,7 +557,9 @@ private fun GalleryPhotoContent(
                 PhotoListRow(
                     photo = photo,
                     onClick = { onPhotoClick(photo) },
-                    onLongClick = { onPhotoLongClick(photo) }
+                    onLongClick = { onPhotoLongClick(photo) },
+                    isSelectionMode = uiState.isSelectionMode,
+                    isSelected = photo.uriString in uiState.selectedPhotoUris
                 )
             }
         }

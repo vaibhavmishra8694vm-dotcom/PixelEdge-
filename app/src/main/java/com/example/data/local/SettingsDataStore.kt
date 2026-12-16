@@ -3,12 +3,20 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.common.AppConstants
+import com.example.core.imaging.ExportColorProfileOption
+import com.example.core.imaging.ExportFormat
+import com.example.core.imaging.ExportMetadataMode
+import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPreferences
+import com.example.core.imaging.ExportPresetProfile
+import com.example.core.imaging.ExportScaleMode
 import com.example.domain.model.AppSettings
 import com.example.domain.model.GallerySortOrder
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +34,13 @@ class SettingsDataStore(
     private object Keys {
         val DEFAULT_SORT_ORDER = stringPreferencesKey("default_sort_order")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val EXPORT_PRESET_ID = stringPreferencesKey("export_preset_id")
+        val EXPORT_FORMAT = stringPreferencesKey("export_format")
+        val EXPORT_QUALITY = intPreferencesKey("export_quality")
+        val EXPORT_SCALE = stringPreferencesKey("export_scale")
+        val EXPORT_COLOR_PROFILE = stringPreferencesKey("export_color_profile")
+        val EXPORT_METADATA_MODE = stringPreferencesKey("export_metadata_mode")
+        val EXPORT_USE_16_BIT = booleanPreferencesKey("export_use_16_bit")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -46,6 +61,43 @@ class SettingsDataStore(
             )
         }
 
+    val exportPreferencesFlow: Flow<ExportPreferences> = context.pixelEdgeDataStore.data
+        .catch { ex ->
+            if (ex is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw ex
+            }
+        }
+        .map { prefs ->
+            val storedPreset = ExportPresetProfile.fromStoredId(prefs[Keys.EXPORT_PRESET_ID])
+            val hasExplicitOptions = prefs[Keys.EXPORT_FORMAT] != null
+            if (!hasExplicitOptions) {
+                val basePreset = storedPreset ?: ExportPresetProfile.ARCHIVAL_HIGH_QUALITY
+                ExportPreferences(
+                    presetId = basePreset.id,
+                    options = basePreset.toExportOptions()
+                )
+            } else {
+                val metaMode = ExportMetadataMode.fromStoredName(prefs[Keys.EXPORT_METADATA_MODE])
+                    ?: ExportMetadataMode.PRESERVE_ESSENTIAL
+                val options = ExportOptions(
+                    format = ExportFormat.fromStoredName(prefs[Keys.EXPORT_FORMAT]),
+                    quality = prefs[Keys.EXPORT_QUALITY] ?: ExportOptions.DEFAULT_QUALITY,
+                    scaleMode = ExportScaleMode.fromStoredName(prefs[Keys.EXPORT_SCALE]),
+                    colorProfile = ExportColorProfileOption.fromStoredName(prefs[Keys.EXPORT_COLOR_PROFILE]),
+                    preserveExif = metaMode != ExportMetadataMode.STRIP_ALL,
+                    metadataMode = metaMode,
+                    use16BitPipeline = prefs[Keys.EXPORT_USE_16_BIT] ?: true,
+                    activePresetId = storedPreset?.id
+                ).withAutoMatchedPreset()
+                ExportPreferences(
+                    presetId = options.activePresetId,
+                    options = options
+                )
+            }
+        }
+
     suspend fun setSortOrder(sortOrder: GallerySortOrder) {
         context.pixelEdgeDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_SORT_ORDER] = sortOrder.key
@@ -56,6 +108,20 @@ class SettingsDataStore(
         val clamped = columns.coerceIn(AppConstants.MIN_GRID_COLUMNS, AppConstants.MAX_GRID_COLUMNS)
         context.pixelEdgeDataStore.edit { prefs ->
             prefs[Keys.GRID_COLUMNS] = clamped
+        }
+    }
+
+    suspend fun saveExportPreferences(presetId: String?, options: ExportOptions) {
+        val clean = options.sanitized().withAutoMatchedPreset()
+        val resolvedPresetId = presetId ?: clean.activePresetId ?: "custom"
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.EXPORT_PRESET_ID] = resolvedPresetId
+            prefs[Keys.EXPORT_FORMAT] = clean.format.name
+            prefs[Keys.EXPORT_QUALITY] = clean.quality
+            prefs[Keys.EXPORT_SCALE] = clean.scaleMode.name
+            prefs[Keys.EXPORT_COLOR_PROFILE] = clean.colorProfile.name
+            prefs[Keys.EXPORT_METADATA_MODE] = clean.effectiveMetadataMode.name
+            prefs[Keys.EXPORT_USE_16_BIT] = clean.use16BitPipeline
         }
     }
 }

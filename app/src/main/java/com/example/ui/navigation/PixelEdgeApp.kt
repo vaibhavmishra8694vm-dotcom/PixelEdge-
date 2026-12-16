@@ -46,6 +46,10 @@ fun PixelEdgeApp(
                 factory = GalleryViewModel.provideFactory(
                     mediaRepository = container.mediaRepository,
                     settingsRepository = container.settingsRepository,
+                    projectDraftRepository = container.projectDraftRepository,
+                    exportHistoryRepository = container.exportHistoryRepository,
+                    batchExportEngine = container.batchExportEngine,
+                    hardwareProfileInspector = container.hardwareProfileInspector,
                     dispatchers = container.dispatchers
                 )
             )
@@ -72,8 +76,12 @@ fun PixelEdgeApp(
             val editorViewModel: EditorViewModel = viewModel(
                 factory = EditorViewModel.provideFactory(
                     pyramidProxyGenerator = container.pyramidProxyGenerator,
+                    fullResExportEngine = container.fullResExportEngine,
+                    batchExportEngine = container.batchExportEngine,
                     mediaRepository = container.mediaRepository,
                     projectDraftRepository = container.projectDraftRepository,
+                    settingsRepository = container.settingsRepository,
+                    exportHistoryRepository = container.exportHistoryRepository,
                     hardwareProfileInspector = container.hardwareProfileInspector,
                     memoryPressureEvents = container.memoryPressureEvents
                 )

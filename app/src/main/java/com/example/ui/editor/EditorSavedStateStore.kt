@@ -5,8 +5,15 @@ import com.example.core.common.AppResult
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.PxeRecipeCodec
+import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.ExportColorProfileOption
+import com.example.core.imaging.ExportFormat
+import com.example.core.imaging.ExportMetadataMode
+import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPresetProfile
+import com.example.core.imaging.ExportScaleMode
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskBrushStroke
@@ -223,6 +230,58 @@ internal class EditorSavedStateStore(
         handle[KEY_VIEWPORT_PAN_Y] = viewport.panY
     }
 
+    fun restoreExportOptions(): ExportOptions {
+        val storedFormat = handle.get<String>(KEY_EXPORT_FORMAT)
+        if (storedFormat == null) {
+            return ExportPresetProfile.ARCHIVAL_HIGH_QUALITY.toExportOptions()
+        }
+        val legacyPreserve = handle.get<Boolean>(KEY_EXPORT_PRESERVE_EXIF) ?: true
+        val mode = ExportMetadataMode.fromStoredName(handle.get<String>(KEY_EXPORT_METADATA_MODE))
+            ?: if (legacyPreserve) ExportMetadataMode.PRESERVE_ESSENTIAL else ExportMetadataMode.STRIP_ALL
+        val preset = ExportPresetProfile.fromStoredId(handle.get<String>(KEY_EXPORT_PRESET_ID))
+        return ExportOptions(
+            format = ExportFormat.fromStoredName(storedFormat),
+            quality = handle.get<Int>(KEY_EXPORT_QUALITY) ?: ExportOptions.DEFAULT_QUALITY,
+            scaleMode = ExportScaleMode.fromStoredName(handle.get<String>(KEY_EXPORT_SCALE)),
+            colorProfile = ExportColorProfileOption.fromStoredName(handle.get<String>(KEY_EXPORT_COLOR_PROFILE)),
+            preserveExif = mode != ExportMetadataMode.STRIP_ALL,
+            metadataMode = mode,
+            use16BitPipeline = handle.get<Boolean>(KEY_EXPORT_USE_16_BIT) ?: true,
+            activePresetId = preset?.id
+        ).withAutoMatchedPreset()
+    }
+
+    fun saveExportOptions(options: ExportOptions) {
+        val clean = options.sanitized().withAutoMatchedPreset()
+        handle[KEY_EXPORT_PRESET_ID] = clean.activePresetId ?: "custom"
+        handle[KEY_EXPORT_FORMAT] = clean.format.name
+        handle[KEY_EXPORT_QUALITY] = clean.quality
+        handle[KEY_EXPORT_SCALE] = clean.scaleMode.name
+        handle[KEY_EXPORT_COLOR_PROFILE] = clean.colorProfile.name
+        handle[KEY_EXPORT_PRESERVE_EXIF] = clean.preserveExif
+        handle[KEY_EXPORT_METADATA_MODE] = clean.effectiveMetadataMode.name
+        handle[KEY_EXPORT_USE_16_BIT] = clean.use16BitPipeline
+    }
+
+    fun restoreBatchQueuedItems(): List<BatchExportItemInput> {
+        val encoded = handle.get<ArrayList<String>>(KEY_BATCH_QUEUED_ITEMS) ?: return emptyList()
+        return encoded.mapIndexedNotNull { idx, entry ->
+            val uri = entry.substringBefore('|')
+            val name = entry.substringAfter('|', "Photo_${idx + 1}").ifBlank { "Photo_${idx + 1}" }
+            if (uri.isBlank()) null
+            else BatchExportItemInput(
+                itemId = "editor_batch_$idx",
+                sourceUriString = uri,
+                displayName = name
+            )
+        }
+    }
+
+    fun saveBatchQueuedItems(items: List<BatchExportItemInput>) {
+        val encoded = ArrayList(items.map { "${it.sourceUriString}|${it.displayName.replace('|', '_')}" })
+        handle[KEY_BATCH_QUEUED_ITEMS] = encoded
+    }
+
     fun clampParamIndex(
         graph: EditGraph,
         nodeId: EditNodeId?,
@@ -271,5 +330,14 @@ internal class EditorSavedStateStore(
         private const val KEY_MASK_BRUSH_FEATHER = "editor_mask_brush_feather"
         private const val KEY_MASK_BRUSH_FLOW = "editor_mask_brush_flow"
         private const val KEY_MASK_BRUSH_OPACITY = "editor_mask_brush_opacity"
+        private const val KEY_EXPORT_PRESET_ID = "editor_export_preset_id"
+        private const val KEY_EXPORT_FORMAT = "editor_export_format"
+        private const val KEY_EXPORT_QUALITY = "editor_export_quality"
+        private const val KEY_EXPORT_SCALE = "editor_export_scale"
+        private const val KEY_EXPORT_COLOR_PROFILE = "editor_export_color_profile"
+        private const val KEY_EXPORT_PRESERVE_EXIF = "editor_export_preserve_exif"
+        private const val KEY_EXPORT_METADATA_MODE = "editor_export_metadata_mode"
+        private const val KEY_EXPORT_USE_16_BIT = "editor_export_use_16_bit"
+        private const val KEY_BATCH_QUEUED_ITEMS = "editor_batch_queued_items"
     }
 }
