@@ -2,7 +2,9 @@ package com.example.core.gpu
 
 import android.opengl.GLES30
 import com.example.core.imaging.MaskBrushStroke
+import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.SubjectSegmentationEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -12,7 +14,7 @@ import java.nio.ByteOrder
  * Also owns a persistent 1x1 white fallback texture so mask samplers are always safely bound.
  */
 internal class GlMaskTextureCache(
-    private val maxEntries: Int = 4
+    private val maxEntries: Int = 6
 ) {
     private data class BrushTexEntry(
         val textureId: Int,
@@ -78,6 +80,56 @@ internal class GlMaskTextureCache(
             width = w,
             height = h,
             fullImageAspect = fullImageAspect,
+            uvLeft = uvLeft,
+            uvTop = uvTop,
+            uvWidth = uvWidth,
+            uvHeight = uvHeight
+        )
+
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        val uploadedHalfFloat = preferHalfFloat && tryUploadR16F(alphaFloats, w, h)
+        if (!uploadedHalfFloat) {
+            uploadAsRgba8(alphaFloats, w, h)
+        }
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+
+        lru[key] = BrushTexEntry(texId, w, h)
+        return texId
+    }
+
+    fun acquireSubjectMaskTexture(
+        component: MaskComponent.SubjectSegmentation,
+        width: Int,
+        height: Int,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): Int {
+        val clean = component.sanitized()
+        val w = width.coerceIn(32, 512)
+        val h = height.coerceIn(32, 512)
+        val key = computeSubjectKey(clean, w, h, uvLeft, uvTop, uvWidth, uvHeight)
+        lru[key]?.let { return it.textureId }
+
+        val sourceGrid = clean.decodedAlphaOrFallback()
+        val alphaFloats = SubjectSegmentationEngine.sampleTileAlphaGrid(
+            alphaGrid = sourceGrid,
+            gridWidth = clean.maskWidth,
+            gridHeight = clean.maskHeight,
+            targetWidth = w,
+            targetHeight = h,
             uvLeft = uvLeft,
             uvTop = uvTop,
             uvWidth = uvWidth,
@@ -185,6 +237,28 @@ internal class GlMaskTextureCache(
         h = h * 31L + width.toLong()
         h = h * 31L + height.toLong()
         h = h * 31L + aspect.toBits().toLong()
+        h = h * 31L + uvLeft.toBits().toLong()
+        h = h * 31L + uvTop.toBits().toLong()
+        h = h * 31L + uvWidth.toBits().toLong()
+        h = h * 31L + uvHeight.toBits().toLong()
+        return h
+    }
+
+    private fun computeSubjectKey(
+        comp: MaskComponent.SubjectSegmentation,
+        width: Int,
+        height: Int,
+        uvLeft: Float,
+        uvTop: Float,
+        uvWidth: Float,
+        uvHeight: Float
+    ): Long {
+        var h = 0x5355424A4D41534BL
+        h = h * 31L + comp.alphaB64.hashCode().toLong()
+        h = h * 31L + comp.maskWidth.toLong()
+        h = h * 31L + comp.maskHeight.toLong()
+        h = h * 31L + width.toLong()
+        h = h * 31L + height.toLong()
         h = h * 31L + uvLeft.toBits().toLong()
         h = h * 31L + uvTop.toBits().toLong()
         h = h * 31L + uvWidth.toBits().toLong()

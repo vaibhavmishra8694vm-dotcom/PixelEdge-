@@ -134,9 +134,18 @@ object StudioShaders {
             return mix(high, low, lessThanEqual(x, vec3(0.0031308)));
         }
 
+        vec3 sanitizeDisplayLinear(vec3 rawRgb) {
+            bvec3 bad = bvec3(
+                isnan(rawRgb.r) || isinf(rawRgb.r),
+                isnan(rawRgb.g) || isinf(rawRgb.g),
+                isnan(rawRgb.b) || isinf(rawRgb.b)
+            );
+            return mix(max(rawRgb, vec3(0.0)), vec3(0.0), bad);
+        }
+
         void main() {
             vec4 scene = texture(uSceneTex, vTexCoord);
-            vec3 working = scene.rgb;
+            vec3 working = sanitizeDisplayLinear(scene.rgb);
 
             if (uToneMapEnabled == 1) {
                 working = vec3(
@@ -150,7 +159,8 @@ object StudioShaders {
             vec3 displayRgb = linearToSrgb(linearOut);
 
             if (uMaskOverlayAlpha > 0.001) {
-                float maskCov = clamp(texture(uMaskOverlayTex, vTexCoord).r, 0.0, 1.0);
+                float rawMask = texture(uMaskOverlayTex, vTexCoord).r;
+                float maskCov = (isnan(rawMask) || isinf(rawMask)) ? 0.0 : clamp(rawMask, 0.0, 1.0);
                 vec3 rubyTint = mix(vec3(0.92, 0.16, 0.26), vec3(0.98, 0.42, 0.20), maskCov * 0.35);
                 displayRgb = mix(displayRgb, rubyTint, maskCov * clamp(uMaskOverlayAlpha, 0.0, 0.85));
             }
@@ -536,6 +546,15 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
             return top;
         }
 
+        vec3 sanitizeLinearRgb(vec3 rawRgb, vec3 fallbackRgb) {
+            bvec3 bad = bvec3(
+                isnan(rawRgb.r) || isinf(rawRgb.r),
+                isnan(rawRgb.g) || isinf(rawRgb.g),
+                isnan(rawRgb.b) || isinf(rawRgb.b)
+            );
+            return mix(clamp(rawRgb, vec3(0.0), vec3(64.0)), fallbackRgb, bad);
+        }
+
         void main() {
             if (uNodeKind == 9) {
                 fragColor = applyGeometryTransform(uParams, uParams2);
@@ -543,7 +562,7 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
             }
 
             vec4 src = texture(uInputTex, vTexCoord);
-            vec3 base = src.rgb;
+            vec3 base = sanitizeLinearRgb(src.rgb, vec3(0.0));
             vec3 processed = base;
 
             if (uNodeKind == 1) {
@@ -578,13 +597,15 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
                 processed = applySelectivePoints(base);
             }
 
-            vec3 blended = applyBlend(base, processed, uBlendMode);
+            vec3 safeProcessed = sanitizeLinearRgb(processed, base);
+            vec3 blended = sanitizeLinearRgb(applyBlend(base, safeProcessed, uBlendMode), base);
             vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
-            float maskWeight = (uHasNodeMaskTex == 1)
-                ? clamp(texture(uNodeMaskTex, vTexCoord).r, 0.0, 1.0)
+            float rawMask = (uHasNodeMaskTex == 1)
+                ? texture(uNodeMaskTex, vTexCoord).r
                 : computeMaskWeight(base, fullUv, uMaskParams);
+            float maskWeight = (isnan(rawMask) || isinf(rawMask)) ? 0.0 : clamp(rawMask, 0.0, 1.0);
             vec3 finalRgb = mix(base, blended, clamp(uOpacity * maskWeight, 0.0, 1.0));
-            fragColor = vec4(finalRgb, src.a);
+            fragColor = vec4(sanitizeLinearRgb(finalRgb, base), src.a);
         }
     """.trimIndent()
 }

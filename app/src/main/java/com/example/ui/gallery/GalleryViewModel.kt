@@ -11,6 +11,7 @@ import com.example.core.common.AppConstants
 import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
+import com.example.core.common.MonotonicGeneration
 import com.example.data.repository.GalleryQueryEngine
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.SettingsRepository
@@ -39,6 +40,10 @@ class GalleryViewModel(
     private var rawLibrary: List<PhotoAsset> = emptyList()
     private var mediaObserverJob: Job? = null
     private var loadLibraryJob: Job? = null
+    private var filterJob: Job? = null
+    private var exifJob: Job? = null
+    private val filterGen = MonotonicGeneration()
+    private val exifGen = MonotonicGeneration()
 
     private val _uiState = MutableStateFlow(
         GalleryUiState(
@@ -202,9 +207,15 @@ class GalleryViewModel(
     }
 
     fun inspectPhotoExif(photo: PhotoAsset) {
+        val token = exifGen.advance()
+        exifJob?.cancel()
         _uiState.update { it.copy(exifInspector = ExifInspectorState.Loading(photo)) }
-        viewModelScope.launch {
-            when (val result = mediaRepository.readExif(photo)) {
+        exifJob = viewModelScope.launch {
+            val result = withContext(dispatchers.io) {
+                mediaRepository.readExif(photo)
+            }
+            if (!exifGen.isCurrent(token)) return@launch
+            when (result) {
                 is AppResult.Success -> {
                     _uiState.update {
                         it.copy(exifInspector = ExifInspectorState.Loaded(photo, result.data))
@@ -221,6 +232,8 @@ class GalleryViewModel(
     }
 
     fun dismissExifInspector() {
+        exifGen.advance()
+        exifJob?.cancel()
         _uiState.update { it.copy(exifInspector = ExifInspectorState.Hidden) }
     }
 
@@ -241,9 +254,11 @@ class GalleryViewModel(
     }
 
     private fun recomputeDisplayedPhotos(loading: Boolean = _uiState.value.isLoading) {
+        val token = filterGen.advance()
+        filterJob?.cancel()
         val currentState = _uiState.value
         val snapshot = rawLibrary
-        viewModelScope.launch {
+        filterJob = viewModelScope.launch {
             val computed = withContext(dispatchers.default) {
                 val albums = GalleryQueryEngine.buildAlbumFolders(snapshot)
                 val validAlbumId = if (albums.any { it.id == currentState.selectedAlbumId }) {
@@ -260,6 +275,7 @@ class GalleryViewModel(
                 )
                 Triple(albums, validAlbumId, filtered)
             }
+            if (!filterGen.isCurrent(token)) return@launch
 
             _uiState.update {
                 it.copy(
@@ -285,6 +301,16 @@ class GalleryViewModel(
     private fun stopObservingMediaStore() {
         mediaObserverJob?.cancel()
         mediaObserverJob = null
+    }
+
+    override fun onCleared() {
+        filterGen.advance()
+        exifGen.advance()
+        stopObservingMediaStore()
+        loadLibraryJob?.cancel()
+        filterJob?.cancel()
+        exifJob?.cancel()
+        super.onCleared()
     }
 
     companion object {

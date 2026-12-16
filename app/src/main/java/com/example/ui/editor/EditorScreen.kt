@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +68,7 @@ import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.ui.gallery.ExifInspectorBottomSheet
 import com.example.ui.theme.LocalStudioSpacing
@@ -418,7 +420,35 @@ fun EditorScreen(
                         .padding(top = 56.dp, start = 16.dp, end = 16.dp),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    if (uiState.historyState.showBeforeOriginal) {
+                    if (uiState.isGeneratingSmartMask) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.testTag("editor_smart_mask_progress_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (uiState.activeSmartMaskTarget == SubjectMaskTarget.SKY) {
+                                        stringResource(R.string.editor_mask_sky_detecting)
+                                    } else {
+                                        stringResource(R.string.editor_mask_subject_detecting)
+                                    },
+                                    style = MonoBadgeStyle,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    } else if (uiState.historyState.showBeforeOriginal) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -545,6 +575,9 @@ fun EditorScreen(
                                     MaskToolMode.ERASER -> stringResource(R.string.editor_mask_hint_eraser)
                                     MaskToolMode.LUMA_RANGE -> stringResource(R.string.editor_mask_hint_luma)
                                     MaskToolMode.COLOR_RANGE -> stringResource(R.string.editor_mask_hint_color)
+                                    MaskToolMode.SUBJECT -> stringResource(R.string.editor_mask_hint_subject)
+                                    MaskToolMode.BACKGROUND -> stringResource(R.string.editor_mask_hint_background)
+                                    MaskToolMode.SKY -> stringResource(R.string.editor_mask_hint_sky)
                                     MaskToolMode.REFINE -> stringResource(R.string.editor_mask_hint_refine)
                                 }
                                 isHealNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
@@ -656,6 +689,8 @@ fun EditorScreen(
                             activeTool = uiState.activeMaskTool,
                             selectedComponentId = uiState.selectedMaskComponentId,
                             showMaskOverlay = uiState.showMaskOverlay,
+                            isGeneratingSmartMask = uiState.isGeneratingSmartMask,
+                            activeSmartMaskTarget = uiState.activeSmartMaskTarget,
                             brushSettings = uiState.maskBrushSettings,
                             onSelectTool = viewModel::selectMaskTool,
                             onAddComponent = { viewModel.addMaskComponentForActiveTool() },
@@ -673,6 +708,8 @@ fun EditorScreen(
                             onUpdateLuminanceRange = viewModel::updateActiveLuminanceRange,
                             onApplyLuminancePreset = viewModel::applyLuminanceRangePreset,
                             onUpdateColorRange = viewModel::updateActiveColorRange,
+                            onSelectSubjectTarget = viewModel::setActiveSubjectMaskTarget,
+                            onRegenerateSubjectMask = viewModel::regenerateActiveSmartMask,
                             activeRefinementParamIndex = uiState.activeMaskRefinementParamIndex,
                             onSelectRefinementParam = viewModel::selectMaskRefinementParam,
                             onUpdateRefinement = viewModel::updateActiveMaskRefinement,
@@ -759,6 +796,7 @@ fun EditorScreen(
         onResetAll = viewModel::resetAllNodes,
         onToggleBeforeAfter = viewModel::toggleBeforeAfter,
         onEditNodeMask = { nodeId, compId -> viewModel.enterMaskMode(nodeId, compId) },
+        onAddSubjectMask = { nodeId, target -> viewModel.generateOrSelectSmartMask(nodeId = nodeId, target = target) },
         onRefineNodeMask = { nodeId -> viewModel.enterMaskRefineMode(nodeId) },
         onToggleMaskComponentEnabled = viewModel::toggleMaskComponentEnabled,
         onToggleMaskComponentInverted = viewModel::toggleMaskComponentInverted,

@@ -16,10 +16,14 @@ import com.example.data.local.ProjectSnapshotEntity
 import com.example.domain.model.ProjectDraft
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
  * Off-main-thread repository managing Room drafts, named snapshots, and SAF `.pxe` recipe I/O.
+ * Uses serialized mutexes, monotonic write tokens, and payload deduplication to prevent stale or
+ * duplicate Room writes under rapid slider/mask edits.
  */
 class ProjectDraftRepository(
     private val appContext: Context,
@@ -27,6 +31,10 @@ class ProjectDraftRepository(
     private val snapshotDao: ProjectSnapshotDao,
     private val dispatchers: DispatcherProvider
 ) {
+    private val draftWriteMutex = Mutex()
+    private val snapshotWriteMutex = Mutex()
+    private val latestDraftGenByUri = HashMap<String, Long>()
+    private val lastPersistedGraphJsonByUri = HashMap<String, String>()
     fun observeAllDrafts(): Flow<List<ProjectDraft>> =
         draftDao.observeAllDrafts().map { list -> list.map { it.toDomain() } }
 
@@ -40,11 +48,37 @@ class ProjectDraftRepository(
     }
 
     suspend fun saveDraft(draft: ProjectDraft): Long = withContext(dispatchers.io) {
-        draftDao.upsertDraft(draft.toEntity())
+        draftWriteMutex.withLock {
+            lastPersistedGraphJsonByUri[draft.photoUri] = draft.graphJson
+            draftDao.upsertDraft(draft.toEntity())
+        }
+    }
+
+    suspend fun saveDraftIfLatest(
+        draft: ProjectDraft,
+        generation: Long,
+        isCurrentGeneration: (Long) -> Boolean = { true }
+    ): Boolean = withContext(dispatchers.io) {
+        draftWriteMutex.withLock {
+            if (!isCurrentGeneration(generation)) return@withLock false
+            val highestSeen = latestDraftGenByUri[draft.photoUri] ?: 0L
+            if (generation < highestSeen) return@withLock false
+            latestDraftGenByUri[draft.photoUri] = generation
+            if (lastPersistedGraphJsonByUri[draft.photoUri] == draft.graphJson) {
+                return@withLock false
+            }
+            draftDao.upsertDraft(draft.toEntity())
+            lastPersistedGraphJsonByUri[draft.photoUri] = draft.graphJson
+            true
+        }
     }
 
     suspend fun deleteDraftByUri(photoUri: String) = withContext(dispatchers.io) {
-        draftDao.deleteDraftByUri(photoUri)
+        draftWriteMutex.withLock {
+            latestDraftGenByUri.remove(photoUri)
+            lastPersistedGraphJsonByUri.remove(photoUri)
+            draftDao.deleteDraftByUri(photoUri)
+        }
     }
 
     suspend fun getSnapshotsForPhoto(photoUri: String): List<EditSnapshot> = withContext(dispatchers.io) {
@@ -62,24 +96,28 @@ class ProjectDraftRepository(
     }
 
     suspend fun saveSnapshot(photoUri: String, snapshot: EditSnapshot) = withContext(dispatchers.io) {
-        val recipeJson = PxeRecipeCodec.encode(
-            graph = snapshot.graph,
-            snapshots = emptyList(),
-            pretty = false
-        )
-        snapshotDao.upsertSnapshot(
-            ProjectSnapshotEntity(
-                snapshotId = snapshot.id,
-                photoUri = photoUri,
-                name = snapshot.name,
-                recipeJson = recipeJson,
-                createdAtMillis = snapshot.createdAtMillis
+        snapshotWriteMutex.withLock {
+            val recipeJson = PxeRecipeCodec.encode(
+                graph = snapshot.graph,
+                snapshots = emptyList(),
+                pretty = false
             )
-        )
+            snapshotDao.upsertSnapshot(
+                ProjectSnapshotEntity(
+                    snapshotId = snapshot.id,
+                    photoUri = photoUri,
+                    name = snapshot.name,
+                    recipeJson = recipeJson,
+                    createdAtMillis = snapshot.createdAtMillis
+                )
+            )
+        }
     }
 
     suspend fun deleteSnapshot(snapshotId: String) = withContext(dispatchers.io) {
-        snapshotDao.deleteSnapshotById(snapshotId)
+        snapshotWriteMutex.withLock {
+            snapshotDao.deleteSnapshotById(snapshotId)
+        }
     }
 
     suspend fun exportPxeRecipeToUri(

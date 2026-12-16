@@ -42,6 +42,9 @@ enum class MaskToolMode(val displayName: String) {
     ERASER("Eraser"),
     LUMA_RANGE("Luminance"),
     COLOR_RANGE("Color"),
+    SUBJECT("Subject"),
+    BACKGROUND("Background"),
+    SKY("Sky"),
     REFINE("Refine");
 
     companion object {
@@ -399,6 +402,87 @@ sealed interface MaskComponent {
         ).sanitized()
     }
 
+    data class SubjectSegmentation(
+        override val id: String = "mask_subj_${UUID.randomUUID().toString().take(6)}",
+        override val label: String = "Subject Mask",
+        override val isEnabled: Boolean = true,
+        override val combineMode: MaskCombineMode = MaskCombineMode.ADD,
+        override val inverted: Boolean = false,
+        override val opacity: Float = 1f,
+        val target: SubjectMaskTarget = SubjectMaskTarget.SUBJECT,
+        val maskWidth: Int = SubjectSegmentationEngine.FALLBACK_GRID_SIZE,
+        val maskHeight: Int = SubjectSegmentationEngine.FALLBACK_GRID_SIZE,
+        val alphaB64: String = "",
+        val confidence: Float = 0f,
+        val isFallback: Boolean = false
+    ) : MaskComponent {
+        @Transient
+        private var cachedDecodedGrid: FloatArray? = null
+
+        val needsGeneration: Boolean
+            get() = alphaB64.isBlank()
+
+        fun decodedAlphaOrFallback(): FloatArray {
+            cachedDecodedGrid?.let { return it }
+            val clean = sanitized()
+            val decoded = SubjectSegmentationEngine.decodeAlphaB64(
+                clean.alphaB64,
+                clean.maskWidth,
+                clean.maskHeight
+            ) ?: if (clean.target == SubjectMaskTarget.SKY) {
+                SkyZoneSegmentationEngine.buildSkyFallbackResult(
+                    width = clean.maskWidth,
+                    height = clean.maskHeight
+                ).alphaGrid
+            } else {
+                SubjectSegmentationEngine.buildFallbackResult(
+                    width = clean.maskWidth,
+                    height = clean.maskHeight
+                ).alphaGrid
+            }
+            cachedDecodedGrid = decoded
+            return decoded
+        }
+
+        fun withTarget(nextTarget: SubjectMaskTarget): SubjectSegmentation {
+            val defaultLabel = when (label) {
+                "Subject Mask", "Background Mask", "Sky Mask",
+                "Subject", "Background", "Sky" -> nextTarget.displayName
+                else -> label
+            }
+            val preservesMatte = target.usesForegroundSubjectMatte() == nextTarget.usesForegroundSubjectMatte()
+            return if (preservesMatte) {
+                copy(target = nextTarget, label = defaultLabel).sanitized()
+            } else {
+                copy(
+                    target = nextTarget,
+                    label = defaultLabel,
+                    alphaB64 = "",
+                    confidence = 0f,
+                    isFallback = false
+                ).sanitized()
+            }
+        }
+
+        override fun sanitized(): SubjectSegmentation = copy(
+            id = id.ifBlank { "mask_subj" },
+            label = label.ifBlank { target.displayName },
+            opacity = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f,
+            maskWidth = maskWidth.coerceIn(8, 256),
+            maskHeight = maskHeight.coerceIn(8, 256),
+            confidence = if (confidence.isFinite()) confidence.coerceIn(0f, 1f) else 0f
+        )
+
+        override fun withEnabled(enabled: Boolean): SubjectSegmentation = copy(isEnabled = enabled)
+        override fun withInverted(inv: Boolean): SubjectSegmentation = copy(inverted = inv)
+        override fun withCombineMode(mode: MaskCombineMode): SubjectSegmentation = copy(combineMode = mode)
+        override fun withOpacity(op: Float): SubjectSegmentation = copy(opacity = op.coerceIn(0f, 1f))
+        override fun duplicate(newId: String): SubjectSegmentation = copy(
+            id = newId,
+            label = "$label Copy"
+        ).sanitized()
+    }
+
     companion object {
         const val MIN_RADIAL_RADIUS = 0.03f
         const val MAX_RADIAL_RADIUS = 1.50f
@@ -716,6 +800,24 @@ object MaskEngine {
         return if (c.inverted) 1f - raw else raw
     }
 
+    fun evaluateSubjectWeight(
+        comp: MaskComponent.SubjectSegmentation,
+        u: Float,
+        v: Float
+    ): Float {
+        val clean = comp.sanitized()
+        val grid = clean.decodedAlphaOrFallback()
+        val raw = SubjectSegmentationEngine.sampleAtUv(
+            alphaGrid = grid,
+            gridWidth = clean.maskWidth,
+            gridHeight = clean.maskHeight,
+            u = u,
+            v = v
+        )
+        val effectiveInvert = (clean.target == SubjectMaskTarget.BACKGROUND) xor clean.inverted
+        return if (effectiveInvert) 1f - raw else raw
+    }
+
     /**
      * Combines an incoming component mask weight into the running accumulator according to
      * [MaskCombineMode], matching `StudioMaskShaders` 1:1.
@@ -765,6 +867,7 @@ object MaskEngine {
                 is MaskComponent.BrushLayer -> evaluateBrushLayerWeight(comp, u, v, imageAspect)
                 is MaskComponent.LuminanceRange -> evaluateLuminanceRangeWeight(comp, perceptualLuma)
                 is MaskComponent.ColorRange -> evaluateColorRangeWeight(comp, linearR, linearG, linearB)
+                is MaskComponent.SubjectSegmentation -> evaluateSubjectWeight(comp, u, v)
             }
             val scaled = (raw * comp.opacity).coerceIn(0f, 1f)
             accum = combineWeights(accum, scaled, comp.combineMode, isFirst)
@@ -1039,6 +1142,15 @@ object MaskEngine {
                     h = mixLong(h, comp.colorTolerance.toBits().toLong())
                     h = mixLong(h, comp.smoothness.toBits().toLong())
                     h = mixLong(h, comp.lumaWeight.toBits().toLong())
+                }
+                is MaskComponent.SubjectSegmentation -> {
+                    h = mixLong(h, 66L)
+                    h = mixLong(h, comp.target.ordinal.toLong())
+                    h = mixLong(h, comp.maskWidth.toLong())
+                    h = mixLong(h, comp.maskHeight.toLong())
+                    h = mixLong(h, comp.alphaB64.hashCode().toLong())
+                    h = mixLong(h, comp.confidence.toBits().toLong())
+                    h = mixLong(h, if (comp.isFallback) 1L else 0L)
                 }
             }
         }

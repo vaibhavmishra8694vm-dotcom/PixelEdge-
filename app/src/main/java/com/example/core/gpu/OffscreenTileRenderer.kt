@@ -156,7 +156,9 @@ class OffscreenTileRenderer(
             val compiledPlan = EditGraphGpuBridge.compile(
                 graph = editGraph,
                 showBeforeOriginal = false,
-                dirtyTracker = EditGraphDirtyTracker(maxCacheEntries = 8)
+                dirtyTracker = EditGraphDirtyTracker(maxCacheEntries = 8),
+                sourceWidth = fullImageWidth,
+                sourceHeight = fullImageHeight
             )
             if (compiledPlan.activeNodes.isNotEmpty()) {
                 val pingB = fboPool.acquireOrCreate(

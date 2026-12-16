@@ -6,6 +6,8 @@ import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.NodeMaskStack
+import com.example.core.imaging.SubjectMaskTarget
+import com.example.core.imaging.SubjectSegmentationEngine
 
 /**
  * Structured backward-compatible `.pxe` JSON encoder/decoder for [NodeMaskStack],
@@ -134,6 +136,17 @@ internal object PxeMaskCodec {
                 base["colorTolerance"] = comp.colorTolerance.toDouble()
                 base["smoothness"] = comp.smoothness.toDouble()
                 base["lumaWeight"] = comp.lumaWeight.toDouble()
+            }
+            is MaskComponent.SubjectSegmentation -> {
+                base["type"] = "subject"
+                base["target"] = comp.target.name
+                base["maskWidth"] = comp.maskWidth
+                base["maskHeight"] = comp.maskHeight
+                base["confidence"] = comp.confidence.toDouble()
+                base["isFallback"] = comp.isFallback
+                if (comp.alphaB64.isNotBlank()) {
+                    base["alphaB64"] = comp.alphaB64
+                }
             }
         }
         return base
@@ -298,6 +311,36 @@ internal object PxeMaskCodec {
                     colorTolerance = tol,
                     smoothness = smooth,
                     lumaWeight = lumaW
+                ).sanitized()
+            }
+            "subject" -> {
+                val targetStr = map["target"] as? String ?: SubjectMaskTarget.SUBJECT.name
+                val target = runCatching { SubjectMaskTarget.valueOf(targetStr) }.getOrNull() ?: return null
+                val maskW = (map["maskWidth"] as? Number)?.toInt() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE
+                val maskH = (map["maskHeight"] as? Number)?.toInt() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE
+                val confidence = readFiniteFloat(map, "confidence", 0f) ?: return null
+                val isFallback = map["isFallback"] as? Boolean ?: false
+                val rawB64 = (map["alphaB64"] as? String).orEmpty()
+                val validB64 = if (rawB64.isNotBlank() &&
+                    SubjectSegmentationEngine.decodeAlphaB64(rawB64, maskW, maskH) != null
+                ) {
+                    rawB64
+                } else {
+                    ""
+                }
+                MaskComponent.SubjectSegmentation(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    target = target,
+                    maskWidth = maskW,
+                    maskHeight = maskH,
+                    alphaB64 = validB64,
+                    confidence = confidence,
+                    isFallback = isFallback
                 ).sanitized()
             }
             else -> null

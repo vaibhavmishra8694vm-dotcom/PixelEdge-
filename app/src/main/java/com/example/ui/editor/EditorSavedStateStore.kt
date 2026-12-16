@@ -12,6 +12,7 @@ import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.SubjectMaskTarget
 
 /**
  * Encapsulates SavedStateHandle persistence for process-death and configuration-change
@@ -155,6 +156,15 @@ internal class EditorSavedStateStore(
         handle[KEY_SHOW_MASK_OVERLAY] = show
     }
 
+    fun restoreActiveSmartMaskTarget(): SubjectMaskTarget =
+        handle.get<String>(KEY_ACTIVE_SMART_MASK_TARGET)
+            ?.let { raw -> runCatching { SubjectMaskTarget.valueOf(raw) }.getOrNull() }
+            ?: SubjectMaskTarget.SUBJECT
+
+    fun saveActiveSmartMaskTarget(target: SubjectMaskTarget) {
+        handle[KEY_ACTIVE_SMART_MASK_TARGET] = target.name
+    }
+
     fun restoreMaskBrushSettings(): MaskBrushSettings = MaskBrushSettings(
         size = handle.get<Float>(KEY_MASK_BRUSH_SIZE) ?: MaskBrushStroke.DEFAULT_BRUSH_SIZE,
         feather = handle.get<Float>(KEY_MASK_BRUSH_FEATHER) ?: MaskBrushStroke.DEFAULT_BRUSH_FEATHER,
@@ -256,6 +266,7 @@ internal class EditorSavedStateStore(
         private const val KEY_SELECTED_MASK_COMPONENT_ID = "editor_selected_mask_component_id"
         private const val KEY_MASK_REFINEMENT_PARAM_INDEX = "editor_mask_refinement_param_index"
         private const val KEY_SHOW_MASK_OVERLAY = "editor_show_mask_overlay"
+        private const val KEY_ACTIVE_SMART_MASK_TARGET = "editor_active_smart_mask_target"
         private const val KEY_MASK_BRUSH_SIZE = "editor_mask_brush_size"
         private const val KEY_MASK_BRUSH_FEATHER = "editor_mask_brush_feather"
         private const val KEY_MASK_BRUSH_FLOW = "editor_mask_brush_flow"

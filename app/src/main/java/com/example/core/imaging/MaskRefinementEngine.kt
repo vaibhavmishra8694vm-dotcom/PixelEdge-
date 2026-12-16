@@ -186,11 +186,95 @@ object MaskRefinementEngine {
 
         val snapStrength = (p.edgeSnap * (1f - p.featherRadius * 0.65f)).coerceIn(0f, 1f)
         val snapPower = 1f + snapStrength * 2.2f
-        return contrastSnap(blended, snapPower).coerceIn(0f, 1f)
+        val result = contrastSnap(blended, snapPower)
+        return if (result.isFinite()) result.coerceIn(0f, 1f) else mC
+    }
+
+    /**
+     * Joint chromatic + luminance guided mask refinement matching `StudioMaskShaders.refineMaskPass`.
+     * Prevents edge bleed across isoluminant color boundaries (e.g., portrait hair/skin against cool sky)
+     * while sanitizing NaN/Inf and extreme HDR linear RGB inputs.
+     */
+    fun evaluateRefinementColorAt(
+        centerMask: Float,
+        centerLinearRgb: FloatArray,
+        neighborMasks: FloatArray,
+        neighborLinearRgbFlat: FloatArray,
+        params: MaskRefinementParams
+    ): Float {
+        val p = params.sanitized()
+        val mC = if (centerMask.isFinite()) centerMask.coerceIn(0f, 1f) else 0f
+        if (!p.needsSceneRefinePass() ||
+            centerLinearRgb.size < 3 ||
+            neighborMasks.isEmpty() ||
+            neighborLinearRgbFlat.size < 3
+        ) {
+            return mC
+        }
+
+        val fcR = sanitizeLinearToPerceptual(centerLinearRgb[0])
+        val fcG = sanitizeLinearToPerceptual(centerLinearRgb[1])
+        val fcB = sanitizeLinearToPerceptual(centerLinearRgb[2])
+        val lC = 0.299f * fcR + 0.587f * fcG + 0.114f * fcB
+        val caR = fcR - lC
+        val caG = fcG - lC
+        val caB = fcB - lC
+
+        val sigmaF = 0.46f + (0.034f - 0.46f) * p.edgeSnap
+        val inv2Sigma2 = 1f / max(2f * sigmaF * sigmaF, 1e-4f)
+
+        var sumW = 1f
+        var sumM = mC
+        var dilated = mC
+        var eroded = mC
+
+        val count = minOf(neighborMasks.size, neighborLinearRgbFlat.size / 3)
+        for (i in 0 until count) {
+            val base = i * 3
+            val fnR = sanitizeLinearToPerceptual(neighborLinearRgbFlat[base])
+            val fnG = sanitizeLinearToPerceptual(neighborLinearRgbFlat[base + 1])
+            val fnB = sanitizeLinearToPerceptual(neighborLinearRgbFlat[base + 2])
+            val lN = 0.299f * fnR + 0.587f * fnG + 0.114f * fnB
+            val dl = lN - lC
+            val dcaR = (fnR - lN) - caR
+            val dcaG = (fnG - lN) - caG
+            val dcaB = (fnB - lN) - caB
+            val distSq = dl * dl + 1.45f * (dcaR * dcaR + dcaG * dcaG + dcaB * dcaB)
+            val wGuide = exp(-distSq * inv2Sigma2).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+
+            val mN = if (neighborMasks[i].isFinite()) neighborMasks[i].coerceIn(0f, 1f) else mC
+            sumW += wGuide
+            sumM += mN * wGuide
+
+            val guidedVal = mC + (mN - mC) * wGuide
+            if (guidedVal > dilated) dilated = guidedVal
+            if (guidedVal < eroded) eroded = guidedVal
+        }
+
+        val guidedMean = (sumM / max(sumW, 1e-4f)).coerceIn(0f, 1f)
+        val shifted = if (p.shiftEdge >= 0f) {
+            mC + (dilated - mC) * p.shiftEdge
+        } else {
+            mC + (eroded - mC) * (-p.shiftEdge)
+        }
+
+        val featherMix = max(p.featherRadius * 0.90f, p.edgeSnap * 0.45f).coerceIn(0f, 0.95f)
+        val blended = shifted + (guidedMean - shifted) * featherMix
+
+        val snapStrength = (p.edgeSnap * (1f - p.featherRadius * 0.65f)).coerceIn(0f, 1f)
+        val snapPower = 1f + snapStrength * 2.2f
+        val result = contrastSnap(blended, snapPower)
+        return if (result.isFinite()) result.coerceIn(0f, 1f) else mC
+    }
+
+    private fun sanitizeLinearToPerceptual(channel: Float): Float {
+        if (!channel.isFinite()) return 0f
+        return channel.coerceIn(0f, 8f).pow(0.45f)
     }
 
     private fun contrastSnap(v: Float, power: Float): Float {
-        val c = v.coerceIn(0f, 1f)
+        val safe = if (v.isFinite()) v else 0f
+        val c = safe.coerceIn(0f, 1f)
         if (power <= 1.001f) return c
         return if (c < 0.5f) {
             0.5f * (2f * c).pow(power)

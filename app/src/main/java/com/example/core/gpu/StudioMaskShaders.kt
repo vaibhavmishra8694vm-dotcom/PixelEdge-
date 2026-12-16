@@ -131,13 +131,32 @@ object StudioMaskShaders {
             return (p1.w > 0.5) ? (1.0 - w) : w;
         }
 
-        float sampleScenePercLuma(vec2 uv) {
-            vec3 rgb = max(texture(uSceneInputTex, clamp(uv, vec2(0.0), vec2(1.0))).rgb, vec3(0.0));
-            return pow(clamp(luma(rgb), 0.0, 1.5), 0.45);
+        vec3 sanitizePerceptualFeature(vec3 rawRgb) {
+            bvec3 bad = bvec3(
+                isnan(rawRgb.r) || isinf(rawRgb.r),
+                isnan(rawRgb.g) || isinf(rawRgb.g),
+                isnan(rawRgb.b) || isinf(rawRgb.b)
+            );
+            vec3 safeLin = mix(clamp(rawRgb, vec3(0.0), vec3(8.0)), vec3(0.0), bad);
+            return pow(safeLin, vec3(0.45));
+        }
+
+        vec3 sampleScenePerceptualFeature(vec2 uv) {
+            vec3 rgb = texture(uSceneInputTex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+            return sanitizePerceptualFeature(rgb);
+        }
+
+        float perceptualFeatureDistSq(vec3 a, vec3 b) {
+            float lA = dot(a, vec3(0.299, 0.587, 0.114));
+            float lB = dot(b, vec3(0.299, 0.587, 0.114));
+            float dl = lA - lB;
+            vec3 da = (a - vec3(lA)) - (b - vec3(lB));
+            return dl * dl + 1.45 * dot(da, da);
         }
 
         float contrastSnap(float v, float pwr) {
-            float c = clamp(v, 0.0, 1.0);
+            float safeV = (isnan(v) || isinf(v)) ? 0.0 : v;
+            float c = clamp(safeV, 0.0, 1.0);
             if (pwr <= 1.001) return c;
             return (c < 0.5)
                 ? (0.5 * pow(max(2.0 * c, 0.0), pwr))
@@ -145,17 +164,18 @@ object StudioMaskShaders {
         }
 
         float refineMaskPass(vec2 uv, float centerMask, vec4 p0) {
+            float safeCenter = (isnan(centerMask) || isinf(centerMask)) ? 0.0 : clamp(centerMask, 0.0, 1.0);
             float edgeSnap = clamp(p0.x, 0.0, 1.0);
             float feather = clamp(p0.y, 0.0, 1.0);
             float shiftEdge = clamp(p0.z, -1.0, 1.0);
 
             if (edgeSnap <= 0.001 && feather <= 0.001 && abs(shiftEdge) <= 0.001) {
-                return centerMask;
+                return safeCenter;
             }
 
-            float lC = sampleScenePercLuma(uv);
-            float sigmaL = mix(0.45, 0.032, edgeSnap);
-            float inv2Sigma2 = 1.0 / max(2.0 * sigmaL * sigmaL, 0.0001);
+            vec3 featC = sampleScenePerceptualFeature(uv);
+            float sigmaF = mix(0.46, 0.034, edgeSnap);
+            float inv2Sigma2 = 1.0 / max(2.0 * sigmaF * sigmaF, 0.0001);
 
             // Strictly bounded within <= 13.5 texels (safe inside 16px tile halo padding)
             float baseRadiusPx = clamp(2.0 + feather * 8.5 + abs(shiftEdge) * 6.0 + edgeSnap * 2.0, 1.5, 13.5);
@@ -173,36 +193,38 @@ object StudioMaskShaders {
             dirs[7] = vec2(-0.7071, -0.7071);
 
             float sumW = 1.0;
-            float sumM = centerMask;
-            float dilated = centerMask;
-            float eroded = centerMask;
+            float sumM = safeCenter;
+            float dilated = safeCenter;
+            float eroded = safeCenter;
 
             for (int i = 0; i < 8; i++) {
                 vec2 uv1 = clamp(uv + dirs[i] * ring1, vec2(0.0), vec2(1.0));
-                float m1 = clamp(texture(uPrevMaskTex, uv1).r, 0.0, 1.0);
-                float dl1 = sampleScenePercLuma(uv1) - lC;
-                float w1 = clamp(exp(-(dl1 * dl1) * inv2Sigma2), 0.0, 1.0);
+                float rawM1 = texture(uPrevMaskTex, uv1).r;
+                float m1 = (isnan(rawM1) || isinf(rawM1)) ? safeCenter : clamp(rawM1, 0.0, 1.0);
+                float d2_1 = perceptualFeatureDistSq(sampleScenePerceptualFeature(uv1), featC);
+                float w1 = clamp(exp(-d2_1 * inv2Sigma2), 0.0, 1.0);
                 sumW += w1;
                 sumM += m1 * w1;
-                float gm1 = centerMask + (m1 - centerMask) * w1;
+                float gm1 = safeCenter + (m1 - safeCenter) * w1;
                 dilated = max(dilated, gm1);
                 eroded = min(eroded, gm1);
 
                 vec2 uv2 = clamp(uv + dirs[i] * ring2, vec2(0.0), vec2(1.0));
-                float m2 = clamp(texture(uPrevMaskTex, uv2).r, 0.0, 1.0);
-                float dl2 = sampleScenePercLuma(uv2) - lC;
-                float w2 = clamp(exp(-(dl2 * dl2) * inv2Sigma2), 0.0, 1.0) * 0.72;
+                float rawM2 = texture(uPrevMaskTex, uv2).r;
+                float m2 = (isnan(rawM2) || isinf(rawM2)) ? safeCenter : clamp(rawM2, 0.0, 1.0);
+                float d2_2 = perceptualFeatureDistSq(sampleScenePerceptualFeature(uv2), featC);
+                float w2 = clamp(exp(-d2_2 * inv2Sigma2), 0.0, 1.0) * 0.72;
                 sumW += w2;
                 sumM += m2 * w2;
-                float gm2 = centerMask + (m2 - centerMask) * w2;
+                float gm2 = safeCenter + (m2 - safeCenter) * w2;
                 dilated = max(dilated, gm2);
                 eroded = min(eroded, gm2);
             }
 
             float guidedMean = clamp(sumM / max(sumW, 0.0001), 0.0, 1.0);
             float shifted = (shiftEdge >= 0.0)
-                ? mix(centerMask, dilated, shiftEdge)
-                : mix(centerMask, eroded, -shiftEdge);
+                ? mix(safeCenter, dilated, shiftEdge)
+                : mix(safeCenter, eroded, -shiftEdge);
 
             float featherMix = clamp(max(feather * 0.90, edgeSnap * 0.45), 0.0, 0.95);
             float blended = mix(shifted, guidedMean, featherMix);

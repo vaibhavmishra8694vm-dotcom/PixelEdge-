@@ -59,6 +59,7 @@ import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.MaskCombineMode
+import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -85,6 +86,7 @@ fun EditorLayersSheet(
     onResetAll: () -> Unit,
     onToggleBeforeAfter: () -> Unit,
     onEditNodeMask: (EditNodeId, String?) -> Unit,
+    onAddSubjectMask: (EditNodeId, SubjectMaskTarget) -> Unit = { _, _ -> },
     onRefineNodeMask: (EditNodeId) -> Unit,
     onToggleMaskComponentEnabled: (EditNodeId, String) -> Unit,
     onToggleMaskComponentInverted: (EditNodeId, String) -> Unit,
@@ -263,6 +265,10 @@ fun EditorLayersSheet(
                         onEditMask = { compId ->
                             onDismiss()
                             onEditNodeMask(selectedNode.id, compId)
+                        },
+                        onQuickAddSubjectMask = { target ->
+                            onDismiss()
+                            onAddSubjectMask(selectedNode.id, target)
                         },
                         onRefineMask = {
                             onDismiss()

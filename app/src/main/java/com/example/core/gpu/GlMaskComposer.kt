@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.NodeMaskStack
+import com.example.core.imaging.SubjectMaskTarget
 import java.nio.FloatBuffer
 import kotlin.math.PI
 
@@ -16,7 +17,7 @@ internal class GlMaskComposer(
     maxCachedMaskFbos: Int = 6
 ) {
     private val maskFboPool = GlFramebufferPool(maxCapacity = maxCachedMaskFbos.coerceAtLeast(3))
-    private val brushTextureCache = GlMaskTextureCache(maxEntries = 4)
+    private val brushTextureCache = GlMaskTextureCache(maxEntries = 6)
 
     fun fallbackWhiteTextureId(): Int = brushTextureCache.getFallbackWhiteTextureId()
 
@@ -63,6 +64,10 @@ internal class GlMaskComposer(
                 append(uvLeft.toBits())
                 append('_')
                 append(uvTop.toBits())
+                append('_')
+                append(uvWidth.toBits())
+                append('_')
+                append(uvHeight.toBits())
             }
         }
 
@@ -97,26 +102,44 @@ internal class GlMaskComposer(
         var isFirst = true
 
         for (comp in activeComps) {
-            val brushTexId = if (comp is MaskComponent.BrushLayer) {
-                val isTile = uvWidth < 0.999f || uvHeight < 0.999f
-                val (bw, bh) = if (isTile) {
-                    w.coerceAtMost(512) to h.coerceAtMost(512)
-                } else {
-                    MaskEngine.computeBrushTextureSize(fullImageAspect, MaskEngine.DEFAULT_BRUSH_TEX_LONG_EDGE)
+            val isTile = uvWidth < 0.999f || uvHeight < 0.999f
+            val brushTexId = when (comp) {
+                is MaskComponent.BrushLayer -> {
+                    val (bw, bh) = if (isTile) {
+                        w.coerceAtMost(512) to h.coerceAtMost(512)
+                    } else {
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, MaskEngine.DEFAULT_BRUSH_TEX_LONG_EDGE)
+                    }
+                    brushTextureCache.acquireBrushTexture(
+                        strokes = comp.strokes,
+                        width = bw,
+                        height = bh,
+                        fullImageAspect = fullImageAspect,
+                        preferHalfFloat = preferHalfFloat,
+                        uvLeft = uvLeft,
+                        uvTop = uvTop,
+                        uvWidth = uvWidth,
+                        uvHeight = uvHeight
+                    )
                 }
-                brushTextureCache.acquireBrushTexture(
-                    strokes = comp.strokes,
-                    width = bw,
-                    height = bh,
-                    fullImageAspect = fullImageAspect,
-                    preferHalfFloat = preferHalfFloat,
-                    uvLeft = uvLeft,
-                    uvTop = uvTop,
-                    uvWidth = uvWidth,
-                    uvHeight = uvHeight
-                )
-            } else {
-                whiteTex
+                is MaskComponent.SubjectSegmentation -> {
+                    val (sw, sh) = if (isTile) {
+                        w.coerceIn(64, 512) to h.coerceIn(64, 512)
+                    } else {
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, 256)
+                    }
+                    brushTextureCache.acquireSubjectMaskTexture(
+                        component = comp,
+                        width = sw,
+                        height = sh,
+                        preferHalfFloat = preferHalfFloat,
+                        uvLeft = uvLeft,
+                        uvTop = uvTop,
+                        uvWidth = uvWidth,
+                        uvHeight = uvHeight
+                    )
+                }
+                else -> whiteTex
             }
 
             runMaskPass(
@@ -291,6 +314,12 @@ internal class GlMaskComposer(
                 program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_COLOR_RANGE)
                 program.setVec4("uCompParams0", c.targetR, c.targetG, c.targetB, c.colorTolerance)
                 program.setVec4("uCompParams1", c.smoothness, c.lumaWeight, fullImageAspect, invFloat)
+            }
+            is MaskComponent.SubjectSegmentation -> {
+                val effInvert = if ((component.target == SubjectMaskTarget.BACKGROUND) xor component.inverted) 1f else 0f
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_BRUSH)
+                program.setVec4("uCompParams0", 0f, 0f, 0f, 0f)
+                program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, effInvert)
             }
         }
 

@@ -19,11 +19,14 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.FilterTiltShift
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.InvertColors
+import androidx.compose.material.icons.rounded.Landscape
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ import com.example.core.graph.EditNode
 import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.NodeMaskStack
+import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -61,6 +65,7 @@ internal fun NodeMasksSection(
     node: EditNode,
     maskStack: NodeMaskStack?,
     onEditMask: (String?) -> Unit,
+    onQuickAddSubjectMask: (SubjectMaskTarget) -> Unit = {},
     onRefineMask: () -> Unit,
     onToggleComponentEnabled: (String) -> Unit,
     onToggleComponentInverted: (String) -> Unit,
@@ -119,6 +124,76 @@ internal fun NodeMasksSection(
                     )
                 }
             }
+        }
+
+        // Quick 1-tap offline Subject & Background smart mask actions
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = maskStack?.components?.any {
+                    it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SUBJECT && it.isEnabled
+                } == true,
+                onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SUBJECT) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.editor_layers_mask_subject),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier.testTag("layers_quick_mask_subject")
+            )
+            FilterChip(
+                selected = maskStack?.components?.any {
+                    it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.BACKGROUND && it.isEnabled
+                } == true,
+                onClick = { onQuickAddSubjectMask(SubjectMaskTarget.BACKGROUND) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Landscape,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.editor_layers_mask_background),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier.testTag("layers_quick_mask_background")
+            )
+            FilterChip(
+                selected = maskStack?.components?.any {
+                    it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SKY && it.isEnabled
+                } == true,
+                onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SKY) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Cloud,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.editor_layers_mask_sky),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier.testTag("layers_quick_mask_sky")
+            )
         }
 
         if (hasComponents && maskStack != null) {
@@ -246,6 +321,11 @@ private fun MaskComponentLayerRow(
         is MaskComponent.BrushLayer -> Icons.Rounded.Brush
         is MaskComponent.LuminanceRange -> Icons.Rounded.Contrast
         is MaskComponent.ColorRange -> Icons.Rounded.Colorize
+        is MaskComponent.SubjectSegmentation -> when (component.target) {
+            SubjectMaskTarget.SUBJECT -> Icons.Rounded.Person
+            SubjectMaskTarget.BACKGROUND -> Icons.Rounded.Landscape
+            SubjectMaskTarget.SKY -> Icons.Rounded.Cloud
+        }
     }
     val subtitle = when (component) {
         is MaskComponent.RadialGradient -> "Feather ${(component.feather * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
@@ -253,6 +333,10 @@ private fun MaskComponentLayerRow(
         is MaskComponent.BrushLayer -> "${component.strokes.size} strokes • Op ${(component.opacity * 100f).roundToInt()}%"
         is MaskComponent.LuminanceRange -> "${(component.minLuminance * 100f).roundToInt()}–${(component.maxLuminance * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
         is MaskComponent.ColorRange -> "Tol ${(component.colorTolerance * 100f).roundToInt()}% • Sm ${(component.smoothness * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
+        is MaskComponent.SubjectSegmentation -> {
+            val qual = if (component.isFallback) "Fallback" else "${(component.confidence * 100f).roundToInt()}% fit"
+            "${component.target.displayName} • $qual • Op ${(component.opacity * 100f).roundToInt()}%"
+        }
     }
 
     Surface(

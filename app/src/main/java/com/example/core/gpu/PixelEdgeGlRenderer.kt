@@ -275,14 +275,20 @@ class PixelEdgeGlRenderer(
         }
 
         if (bitmapToUpload != null && !bitmapToUpload.isRecycled) {
-            uploadSourceTexture(bitmapToUpload)
-            uploadedBitmapVersion = targetVersion
-            fboPool.releaseAll()
-            maskComposer.releaseAll()
-            activeMaskOverlayTarget = null
-            graphDirtyTracker.invalidateAll()
-            runPass1 = true
-            runGraphPass = true
+            if (uploadSourceTexture(bitmapToUpload)) {
+                uploadedBitmapVersion = targetVersion
+                synchronized(lock) {
+                    if (bitmapVersion == targetVersion && pendingBitmap === bitmapToUpload) {
+                        pendingBitmap = null
+                    }
+                }
+                fboPool.releaseAll()
+                maskComposer.releaseAll()
+                activeMaskOverlayTarget = null
+                graphDirtyTracker.invalidateAll()
+                runPass1 = true
+                runGraphPass = true
+            }
         }
 
         if (sourceTextureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) return
@@ -472,7 +478,8 @@ class PixelEdgeGlRenderer(
         }
     }
 
-    private fun uploadSourceTexture(bitmap: Bitmap) {
+    private fun uploadSourceTexture(bitmap: Bitmap): Boolean {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         if (sourceTextureId == 0) {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
@@ -488,6 +495,7 @@ class PixelEdgeGlRenderer(
 
         sourceWidth = bitmap.width
         sourceHeight = bitmap.height
+        return true
     }
 
     private fun executeSceneLinearPass(

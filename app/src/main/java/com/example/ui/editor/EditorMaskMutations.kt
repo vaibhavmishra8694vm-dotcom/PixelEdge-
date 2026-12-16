@@ -9,6 +9,8 @@ import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.NodeMaskStack
+import com.example.core.imaging.SubjectMaskTarget
+import com.example.core.imaging.SubjectSegmentationResult
 
 /**
  * Pure, immutable graph mutation helpers for PixelEdge's multi-component selective masking engine.
@@ -52,6 +54,21 @@ internal object EditorMaskMutations {
             MaskToolMode.COLOR_RANGE -> MaskComponent.ColorRange(
                 label = "Color$suffix",
                 combineMode = combineMode
+            )
+            MaskToolMode.SUBJECT -> MaskComponent.SubjectSegmentation(
+                label = "Subject$suffix",
+                combineMode = combineMode,
+                target = SubjectMaskTarget.SUBJECT
+            )
+            MaskToolMode.BACKGROUND -> MaskComponent.SubjectSegmentation(
+                label = "Background$suffix",
+                combineMode = combineMode,
+                target = SubjectMaskTarget.BACKGROUND
+            )
+            MaskToolMode.SKY -> MaskComponent.SubjectSegmentation(
+                label = "Sky$suffix",
+                combineMode = combineMode,
+                target = SubjectMaskTarget.SKY
             )
             MaskToolMode.REFINE -> MaskComponent.RadialGradient(
                 label = "Radial$suffix",
@@ -100,11 +117,81 @@ internal object EditorMaskMutations {
             }
             return nextGraph to existingMatch.id
         }
-        // For Eraser, do not create an empty brush layer if none exists unless user paints; for Radial/Linear/Brush add one cleanly
-        if (toolMode == MaskToolMode.ERASER) {
+        // For Eraser, do not create an empty brush layer if none exists unless user paints.
+        // For Subject/Background/Sky without an existing segmentation layer, ViewModel triggers async segmentation.
+        if (toolMode == MaskToolMode.ERASER ||
+            toolMode == MaskToolMode.SUBJECT ||
+            toolMode == MaskToolMode.BACKGROUND ||
+            toolMode == MaskToolMode.SKY
+        ) {
             return graph to stack.components.lastOrNull()?.id
         }
         return addMaskComponent(graph, nodeId, toolMode, MaskCombineMode.ADD)
+    }
+
+    fun upsertSubjectSegmentationMask(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        target: SubjectMaskTarget,
+        result: SubjectSegmentationResult,
+        preferredComponentId: String?,
+        combineMode: MaskCombineMode = MaskCombineMode.ADD,
+        forceNewLayer: Boolean = false
+    ): Pair<EditGraph, String?> {
+        val node = graph.findNode(nodeId) ?: return graph to null
+        val stack = currentStackForNode(node)
+        val existing = if (forceNewLayer) {
+            null
+        } else {
+            (stack.findComponent(preferredComponentId) as? MaskComponent.SubjectSegmentation)
+                ?: stack.components.filterIsInstance<MaskComponent.SubjectSegmentation>().lastOrNull()
+        }
+        return if (existing != null) {
+            val updatedStack = stack.updateComponent(existing.id) { comp ->
+                val subj = comp as MaskComponent.SubjectSegmentation
+                subj.withTarget(target).copy(
+                    isEnabled = true,
+                    maskWidth = result.width,
+                    maskHeight = result.height,
+                    alphaB64 = result.alphaB64,
+                    confidence = result.confidence,
+                    isFallback = result.isFallback
+                ).sanitized()
+            }
+            graph.setNodeMaskStack(nodeId, updatedStack) to existing.id
+        } else {
+            if (stack.components.size >= NodeMaskStack.MAX_COMPONENTS) {
+                return graph to stack.components.lastOrNull()?.id
+            }
+            val countOfType = stack.components.count { it is MaskComponent.SubjectSegmentation }
+            val suffix = if (countOfType == 0) "" else " ${countOfType + 1}"
+            val created = MaskComponent.SubjectSegmentation(
+                label = "${target.displayName}$suffix",
+                combineMode = combineMode,
+                target = target,
+                maskWidth = result.width,
+                maskHeight = result.height,
+                alphaB64 = result.alphaB64,
+                confidence = result.confidence,
+                isFallback = result.isFallback
+            ).sanitized()
+            graph.setNodeMaskStack(nodeId, stack.addComponent(created)) to created.id
+        }
+    }
+
+    fun setSubjectMaskTarget(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        componentId: String,
+        target: SubjectMaskTarget
+    ): EditGraph = mutateStack(graph, nodeId) { stack ->
+        stack.updateComponent(componentId) { comp ->
+            if (comp is MaskComponent.SubjectSegmentation) {
+                comp.withTarget(target)
+            } else {
+                comp
+            }
+        }
     }
 
     fun updateRadialComponent(
@@ -291,7 +378,7 @@ internal object EditorMaskMutations {
                 is MaskComponent.ColorRange -> comp.copy(
                     smoothness = (comp.smoothness + delta).coerceIn(MaskComponent.MIN_FEATHER, 1f)
                 )
-                is MaskComponent.BrushLayer -> comp
+                is MaskComponent.BrushLayer, is MaskComponent.SubjectSegmentation -> comp
             }
         }
     }
@@ -377,6 +464,11 @@ internal object EditorMaskMutations {
         is MaskComponent.BrushLayer -> MaskToolMode.BRUSH
         is MaskComponent.LuminanceRange -> MaskToolMode.LUMA_RANGE
         is MaskComponent.ColorRange -> MaskToolMode.COLOR_RANGE
+        is MaskComponent.SubjectSegmentation -> when (component.target) {
+            SubjectMaskTarget.SUBJECT -> MaskToolMode.SUBJECT
+            SubjectMaskTarget.BACKGROUND -> MaskToolMode.BACKGROUND
+            SubjectMaskTarget.SKY -> MaskToolMode.SKY
+        }
         else -> MaskToolMode.RADIAL
     }
 
@@ -386,6 +478,10 @@ internal object EditorMaskMutations {
         MaskToolMode.BRUSH, MaskToolMode.ERASER -> comp is MaskComponent.BrushLayer
         MaskToolMode.LUMA_RANGE -> comp is MaskComponent.LuminanceRange
         MaskToolMode.COLOR_RANGE -> comp is MaskComponent.ColorRange
+        MaskToolMode.SUBJECT, MaskToolMode.BACKGROUND ->
+            comp is MaskComponent.SubjectSegmentation && comp.target.usesForegroundSubjectMatte()
+        MaskToolMode.SKY ->
+            comp is MaskComponent.SubjectSegmentation && comp.target == SubjectMaskTarget.SKY
         MaskToolMode.REFINE -> false
     }
 

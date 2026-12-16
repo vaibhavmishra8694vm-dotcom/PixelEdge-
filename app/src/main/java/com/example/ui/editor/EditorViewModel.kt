@@ -9,6 +9,8 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.core.common.AppResult
+import com.example.core.common.MonotonicGeneration
+import com.example.core.common.ResourceLeaseManager
 import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.BlendMode
@@ -43,7 +45,11 @@ import com.example.core.imaging.NormalizedCropRect
 import com.example.core.imaging.PyramidProxyGenerator
 import com.example.core.imaging.SelectiveControlPoint
 import com.example.core.imaging.SelectivePointsNodeParams
+import com.example.core.imaging.SkyZoneSegmentationEngine
 import com.example.core.imaging.StudioMaskPreset
+import com.example.core.imaging.SubjectMaskTarget
+import com.example.core.imaging.SubjectSegmentationEngine
+import com.example.core.imaging.SubjectSegmentationResult
 import com.example.core.ml.HardwareProfileInspector
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
@@ -124,6 +130,7 @@ class EditorViewModel(
             selectedMaskComponentId = stateStore.restoreSelectedMaskComponentId(),
             activeMaskRefinementParamIndex = stateStore.restoreMaskRefinementParamIndex(),
             showMaskOverlay = stateStore.restoreShowMaskOverlay(),
+            activeSmartMaskTarget = stateStore.restoreActiveSmartMaskTarget(),
             maskBrushSettings = stateStore.restoreMaskBrushSettings()
         )
     )
@@ -136,8 +143,27 @@ class EditorViewModel(
     private var cachedHistogram: LuminanceHistogram? = null
     private var cachedAutoWb: AutoWhiteBalanceSuggestion? = null
     private var cachedAutoStraightenDeg: Float? = null
+    private var cachedSubjectSegmentation: SubjectSegmentationResult? = null
+    private var cachedSkySegmentation: SubjectSegmentationResult? = null
     private var activeProxyBitmap: Bitmap? = null
+    private val proxyBitmapLeases = ResourceLeaseManager<Bitmap>(
+        isStillValid = { !it.isRecycled && it.width > 0 && it.height > 0 },
+        onRetire = { recycleBitmapSafely(it) }
+    )
+    private val previewLoadGen = MonotonicGeneration()
+    private val smartMaskGen = MonotonicGeneration()
+    private val hydrateMaskGen = MonotonicGeneration()
+    private val autoAnalyzeGen = MonotonicGeneration()
+    private val healGen = MonotonicGeneration()
+    private val draftSaveGen = MonotonicGeneration()
+
+    private var loadPreviewJob: Job? = null
     private var autoSaveJob: Job? = null
+    private var smartMaskJob: Job? = null
+    private var hydrateMaskJob: Job? = null
+    private var autoAnalyzeJob: Job? = null
+    private var healJob: Job? = null
+    private var importRecipeJob: Job? = null
 
     init {
         observeHardwareProfile()
@@ -168,20 +194,40 @@ class EditorViewModel(
             return
         }
 
-        viewModelScope.launch {
-            val previousBitmap = activeProxyBitmap
+        val loadToken = previewLoadGen.advance()
+        loadPreviewJob?.cancel()
+        smartMaskJob?.cancel()
+        hydrateMaskJob?.cancel()
+        autoAnalyzeJob?.cancel()
+        healJob?.cancel()
+        smartMaskGen.advance()
+        hydrateMaskGen.advance()
+        autoAnalyzeGen.advance()
+        healGen.advance()
+
+        loadPreviewJob = viewModelScope.launch {
             activeProxyBitmap = null
+            proxyBitmapLeases.retireAll()
             cachedHistogram = null
             cachedAutoWb = null
             cachedAutoStraightenDeg = null
-            _uiState.update { it.copy(canvasState = EditorCanvasState.Loading, lumaHistogram = emptyList()) }
-            recycleBitmapSafely(previousBitmap)
+            cachedSubjectSegmentation = null
+            cachedSkySegmentation = null
+            _uiState.update {
+                it.copy(
+                    canvasState = EditorCanvasState.Loading,
+                    lumaHistogram = emptyList(),
+                    isGeneratingSmartMask = false
+                )
+            }
 
             val hw = hardwareProfileInspector.ensureProbed()
+            if (!previewLoadGen.isCurrent(loadToken)) return@launch
             val uri = Uri.parse(photoUriString)
 
             if (!stateStore.hasSavedGraph()) {
                 val persistedDraft = projectDraftRepository.getDraftByUri(photoUriString)
+                if (!previewLoadGen.isCurrent(loadToken)) return@launch
                 val restored = persistedDraft?.graphJson?.let { json ->
                     (PxeRecipeCodec.decode(json) as? AppResult.Success)?.data?.graph
                 }
@@ -190,12 +236,14 @@ class EditorViewModel(
                 }
             }
             val savedSnapshots = projectDraftRepository.getSnapshotsForPhoto(photoUriString)
+            if (!previewLoadGen.isCurrent(loadToken)) return@launch
             if (savedSnapshots.isNotEmpty()) {
                 historyManager.replaceSnapshots(savedSnapshots)
             }
             syncHistoryToUiState(scheduleAutoSave = false)
 
             val resolvedMeta = mediaRepository.resolveExternalUri(uri)
+            if (!previewLoadGen.isCurrent(loadToken)) return@launch
             val displayName = when (resolvedMeta) {
                 is AppResult.Success -> resolvedMeta.data.displayName
                 is AppResult.Error -> {
@@ -209,11 +257,24 @@ class EditorViewModel(
             when (val sessionResult = pyramidProxyGenerator.prepareStudioSession(uri, budget)) {
                 is AppResult.Success -> {
                     val session = sessionResult.data
-                    activeProxyBitmap = session.proxyBitmap
-                    val (histogram, wbSuggestion) = withContext(Dispatchers.Default) {
-                        AutoToneAnalyzer.computeHistogramFromBitmap(session.proxyBitmap) to
-                            ColorGradingEngine.analyzeAutoWhiteBalance(session.proxyBitmap)
+                    if (!previewLoadGen.isCurrent(loadToken)) {
+                        recycleBitmapSafely(session.proxyBitmap)
+                        return@launch
                     }
+                    activeProxyBitmap = session.proxyBitmap
+                    val bmpGen = proxyBitmapLeases.replace(session.proxyBitmap)
+                    val analysis = withContext(Dispatchers.Default) {
+                        proxyBitmapLeases.withLease { bmp, leaseGen ->
+                            if (leaseGen != bmpGen || !previewLoadGen.isCurrent(loadToken)) {
+                                null
+                            } else {
+                                AutoToneAnalyzer.computeHistogramFromBitmap(bmp) to
+                                    ColorGradingEngine.analyzeAutoWhiteBalance(bmp)
+                            }
+                        }
+                    } ?: return@launch
+                    if (!previewLoadGen.isCurrent(loadToken)) return@launch
+                    val (histogram, wbSuggestion) = analysis
                     cachedHistogram = histogram
                     cachedAutoWb = wbSuggestion
                     val normalizedBins = histogram.normalizedBins(64).toList()
@@ -234,9 +295,12 @@ class EditorViewModel(
                             )
                         )
                     }
+                    hydratePendingSubjectMasksIfNeeded()
                 }
-                is AppResult.Error -> _uiState.update {
-                    it.copy(canvasState = EditorCanvasState.Error(sessionResult.message))
+                is AppResult.Error -> {
+                    if (previewLoadGen.isCurrent(loadToken)) {
+                        _uiState.update { it.copy(canvasState = EditorCanvasState.Error(sessionResult.message)) }
+                    }
                 }
                 AppResult.Loading -> Unit
             }
@@ -592,18 +656,29 @@ class EditorViewModel(
         val currentGraph = historyManager.state().currentGraph
         val healNode = activeHealNode(currentGraph) ?: return
         val brush = HealingNodeParams.fromNode(healNode).brush
-        val bitmap = activeProxyBitmap
-        viewModelScope.launch {
+        val healToken = healGen.advance()
+        healJob?.cancel()
+        healJob = viewModelScope.launch {
             val (ox, oy) = withContext(Dispatchers.Default) {
-                HealingEngine.findBestSourceOffset(
+                proxyBitmapLeases.withLease { bmp, _ ->
+                    HealingEngine.findBestSourceOffset(
+                        targetX = startU,
+                        targetY = startV,
+                        endX = endU,
+                        endY = endV,
+                        radius = brush.radius,
+                        bitmap = bmp
+                    )
+                } ?: HealingEngine.findBestSourceOffset(
                     targetX = startU,
                     targetY = startV,
                     endX = endU,
                     endY = endV,
                     radius = brush.radius,
-                    bitmap = bitmap
+                    bitmap = null
                 )
             }
+            if (!healGen.isCurrent(healToken)) return@launch
             val latestGraph = historyManager.state().currentGraph
             val latestHealNode = activeHealNode(latestGraph) ?: return@launch
             val stroke = HealStroke(
@@ -716,40 +791,39 @@ class EditorViewModel(
      * lens distortion) so eyedropper and U-Point color affinity match the GPU scene shader 1:1.
      */
     fun sampleLinearColorAtCanvasUv(u: Float, v: Float): Triple<Float, Float, Float> {
-        val bitmap = activeProxyBitmap ?: return Triple(0.18f, 0.18f, 0.18f)
-        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
-            return Triple(0.18f, 0.18f, 0.18f)
-        }
-        val graph = historyManager.state().currentGraph
-        val cropNode = graph.nodes.firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled }
-        val (srcU, srcV) = if (cropNode != null) {
-            val g = GeometryTransformParams.fromNode(cropNode)
-            if (g.isNeutral(ignoreCropWindow = false)) {
-                u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
+        return proxyBitmapLeases.withLease { bitmap, _ ->
+            val graph = historyManager.state().currentGraph
+            val cropNode = graph.nodes.firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled }
+            val (srcU, srcV) = if (cropNode != null) {
+                val g = GeometryTransformParams.fromNode(cropNode)
+                if (g.isNeutral(ignoreCropWindow = false)) {
+                    u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
+                } else {
+                    val payload = GeometryTransformEngine.compileForGpu(
+                        params = g,
+                        inputWidth = bitmap.width,
+                        inputHeight = bitmap.height,
+                        applyCropWindow = true
+                    )
+                    GeometryTransformEngine.mapOutputUvToInputUv(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), payload)
+                        ?: (u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f))
+                }
             } else {
-                val payload = GeometryTransformEngine.compileForGpu(
-                    params = g,
-                    inputWidth = bitmap.width,
-                    inputHeight = bitmap.height,
-                    applyCropWindow = true
-                )
-                GeometryTransformEngine.mapOutputUvToInputUv(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), payload)
-                    ?: (u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f))
+                u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
             }
-        } else {
-            u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
-        }
-        val (lr, lg, lb) = MaskEngine.sampleAverageLinearRgbFromBitmap(bitmap, srcU, srcV)
-        val mat = (_uiState.value.canvasState as? EditorCanvasState.Ready)
-            ?.colorTransform
-            ?.inputToWorkingMatrix3x3
-        if (mat != null && mat.size == 9) {
-            val wr = (mat[0] * lr + mat[3] * lg + mat[6] * lb).coerceAtLeast(0f)
-            val wg = (mat[1] * lr + mat[4] * lg + mat[7] * lb).coerceAtLeast(0f)
-            val wb = (mat[2] * lr + mat[5] * lg + mat[8] * lb).coerceAtLeast(0f)
-            return Triple(wr, wg, wb)
-        }
-        return Triple(lr, lg, lb)
+            val (lr, lg, lb) = MaskEngine.sampleAverageLinearRgbFromBitmap(bitmap, srcU, srcV)
+            val mat = (_uiState.value.canvasState as? EditorCanvasState.Ready)
+                ?.colorTransform
+                ?.inputToWorkingMatrix3x3
+            if (mat != null && mat.size == 9) {
+                val wr = (mat[0] * lr + mat[3] * lg + mat[6] * lb).coerceAtLeast(0f)
+                val wg = (mat[1] * lr + mat[4] * lg + mat[7] * lb).coerceAtLeast(0f)
+                val wb = (mat[2] * lr + mat[5] * lg + mat[8] * lb).coerceAtLeast(0f)
+                Triple(wr, wg, wb)
+            } else {
+                Triple(lr, lg, lb)
+            }
+        } ?: Triple(0.18f, 0.18f, 0.18f)
     }
 
     fun addSelectivePointAt(u: Float, v: Float) {
@@ -873,40 +947,58 @@ class EditorViewModel(
     }
 
     fun applyAutoToActiveNode() {
-        val bitmap = activeProxyBitmap
-        viewModelScope.launch {
-            val hist = cachedHistogram ?: if (bitmap != null && !bitmap.isRecycled) {
-                withContext(Dispatchers.Default) { AutoToneAnalyzer.computeHistogramFromBitmap(bitmap) }
-                    .also { cachedHistogram = it }
-            } else {
-                null
+        val autoToken = autoAnalyzeGen.advance()
+        autoAnalyzeJob?.cancel()
+        autoAnalyzeJob = viewModelScope.launch {
+            val analysisResult = withContext(Dispatchers.Default) {
+                proxyBitmapLeases.withLease { bitmap, leaseGen ->
+                    val hist = cachedHistogram ?: AutoToneAnalyzer.computeHistogramFromBitmap(bitmap)
+                    val wb = cachedAutoWb ?: ColorGradingEngine.analyzeAutoWhiteBalance(bitmap)
+                    val nodeKind = historyManager.state().currentGraph
+                        .findNode(_uiState.value.selectedNodeId ?: EditNodeId(""))
+                        ?.kind
+                    val straightenDeg = if (nodeKind == EditNodeKind.CROP_TRANSFORM) {
+                        cachedAutoStraightenDeg ?: GeometryTransformEngine.estimateAutoStraightenDegrees(bitmap)
+                    } else {
+                        null
+                    }
+                    val autoHealSpots = if (nodeKind == EditNodeKind.HEAL_RETOUCH) {
+                        HealingEngine.detectAutoDustSpots(bitmap)
+                    } else {
+                        emptyList()
+                    }
+                    Triple(leaseGen, Triple(hist, wb, straightenDeg), autoHealSpots)
+                }
             }
-            val wb = cachedAutoWb ?: if (bitmap != null && !bitmap.isRecycled) {
-                withContext(Dispatchers.Default) { ColorGradingEngine.analyzeAutoWhiteBalance(bitmap) }
-                    .also { cachedAutoWb = it }
+            if (!autoAnalyzeGen.isCurrent(autoToken)) return@launch
+
+            val currentBmpGen = proxyBitmapLeases.currentGeneration()
+            val hist = if (analysisResult != null && analysisResult.first == currentBmpGen) {
+                analysisResult.second.first.also { cachedHistogram = it }
             } else {
-                null
+                cachedHistogram
             }
+            val wb = if (analysisResult != null && analysisResult.first == currentBmpGen) {
+                analysisResult.second.second.also { cachedAutoWb = it }
+            } else {
+                cachedAutoWb
+            }
+            val straightenDeg = if (analysisResult != null && analysisResult.first == currentBmpGen) {
+                analysisResult.second.third?.also { cachedAutoStraightenDeg = it } ?: 0f
+            } else {
+                0f
+            }
+            val autoHealSpots = if (analysisResult != null && analysisResult.first == currentBmpGen) {
+                analysisResult.third
+            } else {
+                emptyList()
+            }
+
             val state = _uiState.value
             val currentGraph = historyManager.state().currentGraph
             val activeNode = currentGraph.findNode(state.selectedNodeId ?: EditNodeId(""))
                 ?: currentGraph.nodes.firstOrNull()
                 ?: return@launch
-            val straightenDeg = if (activeNode.kind == EditNodeKind.CROP_TRANSFORM) {
-                cachedAutoStraightenDeg ?: if (bitmap != null && !bitmap.isRecycled) {
-                    withContext(Dispatchers.Default) { GeometryTransformEngine.estimateAutoStraightenDegrees(bitmap) }
-                        .also { cachedAutoStraightenDeg = it }
-                } else {
-                    0f
-                }
-            } else {
-                0f
-            }
-            val autoHealSpots = if (activeNode.kind == EditNodeKind.HEAL_RETOUCH && bitmap != null && !bitmap.isRecycled) {
-                withContext(Dispatchers.Default) { HealingEngine.detectAutoDustSpots(bitmap) }
-            } else {
-                emptyList()
-            }
             val selectiveRgb = if (activeNode.kind == EditNodeKind.SELECTIVE_POINTS) {
                 sampleLinearColorAtCanvasUv(0.5f, 0.5f)
             } else {
@@ -972,7 +1064,15 @@ class EditorViewModel(
             chosenTool = EditorMaskMutations.toolModeForComponent(targetComp)
         } else {
             val defaultTool = _uiState.value.activeMaskTool.let {
-                if (it == MaskToolMode.ERASER || it == MaskToolMode.REFINE) MaskToolMode.BRUSH else it
+                when (it) {
+                    MaskToolMode.ERASER, MaskToolMode.REFINE -> MaskToolMode.BRUSH
+                    else -> it
+                }
+            }
+            val smartDefaultTarget = smartTargetForTool(defaultTool)
+            if (smartDefaultTarget != null) {
+                generateOrSelectSmartMask(nodeId = targetNode.id, target = smartDefaultTarget)
+                return
             }
             val (addedGraph, newId) = EditorMaskMutations.addMaskComponent(currentGraph, targetNode.id, defaultTool)
             nextGraph = addedGraph
@@ -991,12 +1091,17 @@ class EditorViewModel(
         stateStore.saveSelectedMaskComponentId(chosenCompId)
         stateStore.saveActiveSheet(EditorActiveSheet.NONE)
         stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        val smartTarget = (targetComp as? MaskComponent.SubjectSegmentation)?.target
+        if (smartTarget != null) {
+            stateStore.saveActiveSmartMaskTarget(smartTarget)
+        }
         _uiState.update { state ->
             state.copy(
                 selectedNodeId = targetNode.id,
                 isMaskEditingMode = true,
                 activeMaskTool = chosenTool,
                 selectedMaskComponentId = chosenCompId,
+                activeSmartMaskTarget = smartTarget ?: state.activeSmartMaskTarget,
                 activeSheet = EditorActiveSheet.NONE,
                 interactionMode = EditorInteractionMode.TUNE
             )
@@ -1017,6 +1122,11 @@ class EditorViewModel(
     fun selectMaskTool(tool: MaskToolMode) {
         val currentGraph = historyManager.state().currentGraph
         val node = currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
+        val smartTarget = smartTargetForTool(tool)
+        if (smartTarget != null) {
+            generateOrSelectSmartMask(nodeId = node.id, target = smartTarget)
+            return
+        }
         val (nextGraph, compId) = EditorMaskMutations.ensureOrSelectToolComponent(
             graph = currentGraph,
             nodeId = node.id,
@@ -1045,6 +1155,16 @@ class EditorViewModel(
         val tool = _uiState.value.activeMaskTool.let {
             if (it == MaskToolMode.ERASER || it == MaskToolMode.REFINE) MaskToolMode.BRUSH else it
         }
+        val smartTarget = smartTargetForTool(tool)
+        if (smartTarget != null) {
+            generateOrSelectSmartMask(
+                nodeId = node.id,
+                target = smartTarget,
+                combineMode = combineMode,
+                forceNewLayer = true
+            )
+            return
+        }
         val (nextGraph, newId) = EditorMaskMutations.addMaskComponent(currentGraph, node.id, tool, combineMode)
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "${node.label}: Add ${tool.displayName} Mask")
@@ -1054,14 +1174,320 @@ class EditorViewModel(
         }
     }
 
+    fun generateOrSelectSmartMask(
+        nodeId: EditNodeId? = null,
+        target: SubjectMaskTarget,
+        combineMode: MaskCombineMode = MaskCombineMode.ADD,
+        forceNewLayer: Boolean = false,
+        forceRecompute: Boolean = false
+    ) {
+        val currentGraph = historyManager.state().currentGraph
+        val targetNode = (nodeId?.let { currentGraph.findNode(it) })
+            ?: currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId(""))
+            ?: currentGraph.nodes.firstOrNull()
+            ?: return
+        if (targetNode.kind == EditNodeKind.CROP_TRANSFORM) {
+            viewModelScope.launch {
+                _effects.emit(EditorEffect.ShowMessage("Select a tone, color, detail, or effect layer to mask"))
+            }
+            return
+        }
+
+        val toolForTarget = maskToolForSmartTarget(target)
+        stateStore.saveActiveSmartMaskTarget(target)
+
+        if (!forceNewLayer && !forceRecompute) {
+            val stack = targetNode.effectiveMaskStack()
+            val preferredSameFamily = (stack?.findComponent(_uiState.value.selectedMaskComponentId) as? MaskComponent.SubjectSegmentation)
+                ?.takeIf { it.target.usesForegroundSubjectMatte() == target.usesForegroundSubjectMatte() }
+            val sameFamilyMatch = stack?.components?.filterIsInstance<MaskComponent.SubjectSegmentation>()
+                ?.lastOrNull { it.target.usesForegroundSubjectMatte() == target.usesForegroundSubjectMatte() }
+            val existing = preferredSameFamily ?: sameFamilyMatch
+            if (existing != null &&
+                !existing.needsGeneration &&
+                existing.target.usesForegroundSubjectMatte() == target.usesForegroundSubjectMatte()
+            ) {
+                val updatedGraph = if (existing.target != target) {
+                    EditorMaskMutations.setSubjectMaskTarget(currentGraph, targetNode.id, existing.id, target)
+                } else {
+                    currentGraph
+                }
+                if (updatedGraph != currentGraph) {
+                    historyManager.commit(updatedGraph, actionLabel = "${targetNode.label}: ${target.displayName} Mask")
+                    syncHistoryToUiState(scheduleAutoSave = true)
+                }
+                activateSmartMaskUiState(targetNode.id, existing.id, toolForTarget, target)
+                return
+            }
+        }
+
+        val cached = if (!forceRecompute) {
+            if (target.usesForegroundSubjectMatte()) cachedSubjectSegmentation else cachedSkySegmentation
+        } else {
+            null
+        }
+        if (cached != null) {
+            commitSmartSegmentationResult(
+                nodeId = targetNode.id,
+                target = target,
+                result = cached,
+                combineMode = combineMode,
+                forceNewLayer = forceNewLayer
+            )
+            return
+        }
+
+        val maskToken = smartMaskGen.advance()
+        smartMaskJob?.cancel()
+        if (proxyBitmapLeases.currentGeneration() <= 0L || activeProxyBitmap?.isRecycled != false) {
+            val fallback = if (target == SubjectMaskTarget.SKY) {
+                SkyZoneSegmentationEngine.buildSkyFallbackResult()
+            } else {
+                SubjectSegmentationEngine.buildFallbackResult()
+            }
+            commitSmartSegmentationResult(
+                nodeId = targetNode.id,
+                target = target,
+                result = fallback,
+                combineMode = combineMode,
+                forceNewLayer = forceNewLayer
+            )
+            viewModelScope.launch {
+                val msg = if (target == SubjectMaskTarget.SKY) {
+                    "Using upper-horizon fallback mask"
+                } else {
+                    "Using soft center fallback mask"
+                }
+                _effects.emit(EditorEffect.ShowMessage(msg))
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                selectedNodeId = targetNode.id,
+                isMaskEditingMode = true,
+                activeMaskTool = toolForTarget,
+                activeSmartMaskTarget = target,
+                showMaskOverlay = true,
+                activeSheet = EditorActiveSheet.NONE,
+                isGeneratingSmartMask = true
+            )
+        }
+
+        smartMaskJob = viewModelScope.launch {
+            val segmented = withContext(Dispatchers.Default) {
+                proxyBitmapLeases.withLease { bmp, leaseGen ->
+                    val segResult = if (target == SubjectMaskTarget.SKY) {
+                        SkyZoneSegmentationEngine.segmentSkyBitmap(bmp)
+                    } else {
+                        SubjectSegmentationEngine.segmentBitmap(bmp)
+                    }
+                    leaseGen to segResult
+                }
+            }
+            if (!smartMaskGen.isCurrent(maskToken)) return@launch
+            val (leaseGen, result) = segmented ?: run {
+                _uiState.update { it.copy(isGeneratingSmartMask = false) }
+                return@launch
+            }
+            if (leaseGen != proxyBitmapLeases.currentGeneration()) {
+                _uiState.update { it.copy(isGeneratingSmartMask = false) }
+                return@launch
+            }
+            if (!forceRecompute) {
+                if (target.usesForegroundSubjectMatte()) {
+                    cachedSubjectSegmentation = result
+                } else {
+                    cachedSkySegmentation = result
+                }
+            }
+            _uiState.update { it.copy(isGeneratingSmartMask = false) }
+            commitSmartSegmentationResult(
+                nodeId = targetNode.id,
+                target = target,
+                result = result,
+                combineMode = combineMode,
+                forceNewLayer = forceNewLayer
+            )
+            if (result.isFallback) {
+                val msg = if (target == SubjectMaskTarget.SKY) {
+                    "No clear sky detected: applied upper-horizon fallback mask"
+                } else {
+                    "Low contrast scene: applied soft center fallback mask"
+                }
+                _effects.emit(EditorEffect.ShowMessage(msg))
+            }
+        }
+    }
+
+    fun setActiveSubjectMaskTarget(target: SubjectMaskTarget) {
+        val state = _uiState.value
+        val nodeId = state.selectedNodeId ?: return
+        generateOrSelectSmartMask(nodeId = nodeId, target = target, forceNewLayer = false, forceRecompute = false)
+    }
+
+    fun regenerateActiveSmartMask() {
+        val state = _uiState.value
+        val nodeId = state.selectedNodeId ?: return
+        generateOrSelectSmartMask(
+            nodeId = nodeId,
+            target = state.activeSmartMaskTarget,
+            forceNewLayer = false,
+            forceRecompute = true
+        )
+    }
+
+    private fun commitSmartSegmentationResult(
+        nodeId: EditNodeId,
+        target: SubjectMaskTarget,
+        result: SubjectSegmentationResult,
+        combineMode: MaskCombineMode,
+        forceNewLayer: Boolean
+    ) {
+        val currentGraph = historyManager.state().currentGraph
+        val node = currentGraph.findNode(nodeId) ?: return
+        val (nextGraph, compId) = EditorMaskMutations.upsertSubjectSegmentationMask(
+            graph = currentGraph,
+            nodeId = nodeId,
+            target = target,
+            result = result,
+            preferredComponentId = if (forceNewLayer) null else _uiState.value.selectedMaskComponentId,
+            combineMode = combineMode,
+            forceNewLayer = forceNewLayer
+        )
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "${node.label}: ${target.displayName} Mask")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+        activateSmartMaskUiState(nodeId, compId, maskToolForSmartTarget(target), target)
+    }
+
+    private fun activateSmartMaskUiState(
+        nodeId: EditNodeId,
+        compId: String?,
+        tool: MaskToolMode,
+        target: SubjectMaskTarget
+    ) {
+        stateStore.saveSelectedNode(nodeId, _uiState.value.selectedParamIndex)
+        stateStore.saveIsMaskEditingMode(true)
+        stateStore.saveActiveMaskTool(tool)
+        stateStore.saveSelectedMaskComponentId(compId)
+        stateStore.saveShowMaskOverlay(true)
+        stateStore.saveActiveSmartMaskTarget(target)
+        stateStore.saveActiveSheet(EditorActiveSheet.NONE)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        _uiState.update { state ->
+            state.copy(
+                selectedNodeId = nodeId,
+                isMaskEditingMode = true,
+                activeMaskTool = tool,
+                selectedMaskComponentId = compId,
+                showMaskOverlay = true,
+                activeSmartMaskTarget = target,
+                activeSheet = EditorActiveSheet.NONE,
+                interactionMode = EditorInteractionMode.TUNE,
+                isGeneratingSmartMask = false
+            )
+        }
+    }
+
+    private fun hydratePendingSubjectMasksIfNeeded() {
+        val graph = historyManager.state().currentGraph
+        var needSubject = false
+        var needSky = false
+        for (node in graph.nodes) {
+            node.effectiveMaskStack()?.components?.forEach { comp ->
+                if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
+                    if (comp.target.usesForegroundSubjectMatte()) needSubject = true else needSky = true
+                }
+            }
+        }
+        if (!needSubject && !needSky) return
+
+        val hydrateToken = hydrateMaskGen.advance()
+        hydrateMaskJob?.cancel()
+        hydrateMaskJob = viewModelScope.launch {
+            val computed = withContext(Dispatchers.Default) {
+                proxyBitmapLeases.withLease { bmp, leaseGen ->
+                    val subjRes = if (needSubject) {
+                        cachedSubjectSegmentation ?: SubjectSegmentationEngine.segmentBitmap(bmp)
+                    } else null
+                    val skyRes = if (needSky) {
+                        cachedSkySegmentation ?: SkyZoneSegmentationEngine.segmentSkyBitmap(bmp)
+                    } else null
+                    Triple(leaseGen, subjRes, skyRes)
+                }
+            } ?: return@launch
+            if (!hydrateMaskGen.isCurrent(hydrateToken)) return@launch
+            val (leaseGen, subjRes, skyRes) = computed
+            if (leaseGen != proxyBitmapLeases.currentGeneration()) return@launch
+            if (subjRes != null) cachedSubjectSegmentation = subjRes
+            if (skyRes != null) cachedSkySegmentation = skyRes
+
+            val latest = historyManager.state().currentGraph
+            var updated = latest
+            for (node in latest.nodes) {
+                val stack = node.effectiveMaskStack() ?: continue
+                if (stack.components.none { it is MaskComponent.SubjectSegmentation && it.needsGeneration }) continue
+                val nextStack = stack.copy(
+                    components = stack.components.map { comp ->
+                        if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
+                            val res = if (comp.target.usesForegroundSubjectMatte()) subjRes else skyRes
+                            if (res != null) {
+                                comp.copy(
+                                    maskWidth = res.width,
+                                    maskHeight = res.height,
+                                    alphaB64 = res.alphaB64,
+                                    confidence = res.confidence,
+                                    isFallback = res.isFallback
+                                ).sanitized()
+                            } else comp
+                        } else {
+                            comp
+                        }
+                    }
+                )
+                updated = updated.setNodeMaskStack(node.id, nextStack)
+            }
+            if (updated != latest) {
+                historyManager.commit(updated, actionLabel = "Re-evaluate Smart Mask")
+                syncHistoryToUiState(scheduleAutoSave = true)
+            }
+        }
+    }
+
     fun selectMaskComponent(componentId: String) {
         val currentGraph = historyManager.state().currentGraph
         val node = currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
         val comp = node.effectiveMaskStack()?.findComponent(componentId) ?: return
         val tool = EditorMaskMutations.toolModeForComponent(comp)
+        val target = (comp as? MaskComponent.SubjectSegmentation)?.target
         stateStore.saveSelectedMaskComponentId(componentId)
         stateStore.saveActiveMaskTool(tool)
-        _uiState.update { it.copy(selectedMaskComponentId = componentId, activeMaskTool = tool) }
+        if (target != null) {
+            stateStore.saveActiveSmartMaskTarget(target)
+        }
+        _uiState.update {
+            it.copy(
+                selectedMaskComponentId = componentId,
+                activeMaskTool = tool,
+                activeSmartMaskTarget = target ?: it.activeSmartMaskTarget
+            )
+        }
+    }
+
+    private fun smartTargetForTool(tool: MaskToolMode): SubjectMaskTarget? = when (tool) {
+        MaskToolMode.SUBJECT -> SubjectMaskTarget.SUBJECT
+        MaskToolMode.BACKGROUND -> SubjectMaskTarget.BACKGROUND
+        MaskToolMode.SKY -> SubjectMaskTarget.SKY
+        else -> null
+    }
+
+    private fun maskToolForSmartTarget(target: SubjectMaskTarget): MaskToolMode = when (target) {
+        SubjectMaskTarget.SUBJECT -> MaskToolMode.SUBJECT
+        SubjectMaskTarget.BACKGROUND -> MaskToolMode.BACKGROUND
+        SubjectMaskTarget.SKY -> MaskToolMode.SKY
     }
 
     fun selectMaskRefinementParam(index: Int) {
@@ -1600,13 +2026,15 @@ class EditorViewModel(
     }
 
     fun importPxeRecipe(sourceUri: Uri) {
-        viewModelScope.launch {
+        importRecipeJob?.cancel()
+        importRecipeJob = viewModelScope.launch {
             when (val res = projectDraftRepository.importPxeRecipeFromUri(sourceUri)) {
                 is AppResult.Success -> {
                     val doc = res.data
                     historyManager.replaceFromImportedRecipe(doc.graph, doc.snapshots)
                     doc.snapshots.forEach { snap -> projectDraftRepository.saveSnapshot(photoUriString, snap) }
                     syncHistoryToUiState(scheduleAutoSave = true)
+                    hydratePendingSubjectMasksIfNeeded()
                     _effects.emit(EditorEffect.ShowMessage("Imported .pxe recipe (${doc.graph.nodes.size} nodes)"))
                 }
                 is AppResult.Error -> _effects.emit(EditorEffect.ShowMessage(res.message))
@@ -1735,15 +2163,21 @@ class EditorViewModel(
     private fun scheduleDebouncedDraftSave(graph: EditGraph) {
         autoSaveJob?.cancel()
         val ready = _uiState.value.canvasState as? EditorCanvasState.Ready ?: return
+        val saveToken = draftSaveGen.advance()
         autoSaveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DEBOUNCE_MS)
-            persistDraftToRoom(ready, graph)
+            if (!draftSaveGen.isCurrent(saveToken)) return@launch
+            persistDraftToRoom(ready, graph, saveToken)
         }
     }
 
-    private suspend fun persistDraftToRoom(ready: EditorCanvasState.Ready, graph: EditGraph) {
-        projectDraftRepository.saveDraft(
-            ProjectDraft(
+    private suspend fun persistDraftToRoom(
+        ready: EditorCanvasState.Ready,
+        graph: EditGraph,
+        saveToken: Long = draftSaveGen.advance()
+    ) {
+        projectDraftRepository.saveDraftIfLatest(
+            draft = ProjectDraft(
                 photoUri = photoUriString,
                 displayName = ready.displayName,
                 formatName = ready.descriptor.format.name,
@@ -1751,19 +2185,34 @@ class EditorViewModel(
                 height = ready.descriptor.height,
                 graphJson = graph.toCompactJson(),
                 updatedAtMillis = System.currentTimeMillis()
-            )
+            ),
+            generation = saveToken,
+            isCurrentGeneration = { draftSaveGen.isCurrent(it) }
         )
     }
 
     override fun onCleared() {
+        previewLoadGen.advance()
+        smartMaskGen.advance()
+        hydrateMaskGen.advance()
+        autoAnalyzeGen.advance()
+        healGen.advance()
+        draftSaveGen.advance()
+        loadPreviewJob?.cancel()
         autoSaveJob?.cancel()
+        smartMaskJob?.cancel()
+        hydrateMaskJob?.cancel()
+        autoAnalyzeJob?.cancel()
+        healJob?.cancel()
+        importRecipeJob?.cancel()
         cachedHistogram = null
         cachedAutoWb = null
         cachedAutoStraightenDeg = null
-        val bitmapToRelease = activeProxyBitmap
+        cachedSubjectSegmentation = null
+        cachedSkySegmentation = null
         activeProxyBitmap = null
         _uiState.update { it.copy(canvasState = EditorCanvasState.Loading, lumaHistogram = emptyList()) }
-        recycleBitmapSafely(bitmapToRelease)
+        proxyBitmapLeases.retireAll()
         super.onCleared()
     }
 

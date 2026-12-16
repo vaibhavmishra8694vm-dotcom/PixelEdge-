@@ -15,6 +15,7 @@ import com.example.core.imaging.HslBand
 import com.example.core.imaging.ImageMetadataDescriptor
 import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.ui.gallery.ExifInspectorState
 
@@ -119,6 +120,8 @@ data class EditorUiState(
     val selectedMaskComponentId: String? = null,
     val activeMaskRefinementParamIndex: Int = 0,
     val showMaskOverlay: Boolean = true,
+    val isGeneratingSmartMask: Boolean = false,
+    val activeSmartMaskTarget: SubjectMaskTarget = SubjectMaskTarget.SUBJECT,
     val maskBrushSettings: MaskBrushSettings = MaskBrushSettings(),
     val lumaHistogram: List<Float> = emptyList(),
     val interactionMode: EditorInteractionMode = EditorInteractionMode.TUNE,
