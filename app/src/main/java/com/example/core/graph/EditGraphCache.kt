@@ -116,6 +116,12 @@ class EditGraphDirtyTracker<T>(
             } else {
                 h = mixLong(h, 0L)
             }
+            val stack = node.maskStack
+            if (stack != null && !stack.isEmpty) {
+                h = mixLong(h, com.example.core.imaging.MaskEngine.computeMaskStackFingerprint(stack))
+            } else {
+                h = mixLong(h, 0L)
+            }
             // Sort parameter keys for deterministic fingerprint regardless of insertion order
             val sortedKeys = node.parameters.keys.sorted()
             for (key in sortedKeys) {

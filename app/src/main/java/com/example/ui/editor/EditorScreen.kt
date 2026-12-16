@@ -3,6 +3,7 @@ package com.example.ui.editor
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -62,7 +63,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
+import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
+import com.example.core.imaging.HealingNodeParams
+import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.ui.gallery.ExifInspectorBottomSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
@@ -119,12 +124,18 @@ fun EditorScreen(
         uiState.gestureOverlay.isDragging,
         uiState.gestureOverlay.showParamHud,
         uiState.selectedNodeId,
-        uiState.selectedParamIndex
+        uiState.selectedParamIndex,
+        uiState.activeMaskTool,
+        uiState.activeMaskRefinementParamIndex
     ) {
         if (uiState.gestureOverlay.showParamHud && !uiState.gestureOverlay.isDragging) {
             delay(2000L)
             viewModel.hideParamHud()
         }
+    }
+
+    BackHandler(enabled = uiState.isMaskEditingMode) {
+        viewModel.exitMaskMode()
     }
 
     val readyState = uiState.canvasState as? EditorCanvasState.Ready
@@ -133,26 +144,49 @@ fun EditorScreen(
         ?: currentGraph.nodes.firstOrNull()
     val isCurveNodeSelected = selectedNode?.kind == EditNodeKind.CURVE
     val isCropNodeSelected = selectedNode?.kind == EditNodeKind.CROP_TRANSFORM
-    val showInteractiveCropOverlay = isCropNodeSelected &&
+    val isHealNodeSelected = selectedNode?.kind == EditNodeKind.HEAL_RETOUCH
+    val isSelectiveNodeSelected = selectedNode?.kind == EditNodeKind.SELECTIVE_POINTS
+    val showInteractiveMaskOverlay = uiState.isMaskEditingMode &&
+        selectedNode != null &&
+        !uiState.historyState.showBeforeOriginal
+    val showInteractiveCropOverlay = !uiState.isMaskEditingMode &&
+        isCropNodeSelected &&
         selectedNode?.isEnabled == true &&
         uiState.showCropFrameOverlay &&
         !uiState.historyState.showBeforeOriginal
+    val showInteractiveHealOverlay = !uiState.isMaskEditingMode &&
+        isHealNodeSelected &&
+        selectedNode?.isEnabled == true &&
+        !uiState.historyState.showBeforeOriginal
+    val showInteractiveSelectiveOverlay = !uiState.isMaskEditingMode &&
+        isSelectiveNodeSelected &&
+        selectedNode?.isEnabled == true &&
+        !uiState.historyState.showBeforeOriginal
+    val isMaskRefineSwipeMode = uiState.isMaskEditingMode && uiState.activeMaskTool == MaskToolMode.REFINE
     val activeParams = remember(
         selectedNode,
         uiState.selectedCurveChannel,
         uiState.selectedColorWheelZone,
-        uiState.selectedHslBand
+        uiState.selectedHslBand,
+        uiState.selectedSelectivePointIndex,
+        isMaskRefineSwipeMode
     ) {
-        selectedNode?.let {
-            EditorGestureEngine.paramsForNode(
-                node = it,
-                curveChannel = uiState.selectedCurveChannel,
-                wheelZone = uiState.selectedColorWheelZone,
-                hslBand = uiState.selectedHslBand
-            )
-        }.orEmpty()
+        if (isMaskRefineSwipeMode) {
+            EditorGestureEngine.maskRefinementParams()
+        } else {
+            selectedNode?.let {
+                EditorGestureEngine.paramsForNode(
+                    node = it,
+                    curveChannel = uiState.selectedCurveChannel,
+                    wheelZone = uiState.selectedColorWheelZone,
+                    hslBand = uiState.selectedHslBand,
+                    selectivePointIndex = uiState.selectedSelectivePointIndex
+                )
+            }.orEmpty()
+        }
     }
-    val safeParamIndex = uiState.selectedParamIndex.coerceIn(0, (activeParams.size - 1).coerceAtLeast(0))
+    val safeParamIndex = (if (isMaskRefineSwipeMode) uiState.activeMaskRefinementParamIndex else uiState.selectedParamIndex)
+        .coerceIn(0, (activeParams.size - 1).coerceAtLeast(0))
     val activeSpec = activeParams.getOrNull(safeParamIndex)
 
     val latestState = rememberUpdatedState(uiState)
@@ -242,7 +276,9 @@ fun EditorScreen(
                             onGestureStarted = viewModel::onGestureStarted,
                             onGestureEnded = viewModel::onGestureEnded,
                             onSelectParamIndex = viewModel::selectParameterIndex,
-                            onApplyParamValue = viewModel::applyActiveParameterValue
+                            onApplyParamValue = viewModel::applyActiveParameterValue,
+                            onSelectMaskRefinementParam = viewModel::selectMaskRefinementParam,
+                            onApplyMaskRefinementValue = viewModel::applyActiveMaskRefinementValue
                         )
                         .testTag("editor_preview_canvas"),
                     contentAlignment = Alignment.Center
@@ -254,6 +290,10 @@ fun EditorScreen(
                         editGraph = uiState.historyState.currentGraph,
                         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
                         applyCropWindow = !showInteractiveCropOverlay,
+                        maskOverlayNodeId = selectedNode?.id,
+                        showMaskOverlay = uiState.isMaskEditingMode &&
+                            uiState.showMaskOverlay &&
+                            !uiState.historyState.showBeforeOriginal,
                         budget = state.budget,
                         supportsGlEs3 = supportsGlEs3,
                         scale = uiState.viewport.scale,
@@ -263,6 +303,28 @@ fun EditorScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
+                    val cropNode = currentGraph.nodes.firstOrNull {
+                        it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled
+                    }
+                    val displayedAspect = remember(cropNode, state.bitmap.width, state.bitmap.height) {
+                        if (cropNode != null) {
+                            val g = GeometryTransformParams.fromNode(cropNode)
+                            if (g.isNeutral(ignoreCropWindow = false)) {
+                                state.bitmap.width.toFloat() / state.bitmap.height.coerceAtLeast(1).toFloat()
+                            } else {
+                                val compiled = GeometryTransformEngine.compileForGpu(
+                                    params = g,
+                                    inputWidth = state.bitmap.width,
+                                    inputHeight = state.bitmap.height,
+                                    applyCropWindow = true
+                                )
+                                compiled.outputWidth.toFloat() / compiled.outputHeight.coerceAtLeast(1).toFloat()
+                            }
+                        } else {
+                            state.bitmap.width.toFloat() / state.bitmap.height.coerceAtLeast(1).toFloat()
+                        }
+                    }
+
                     if (showInteractiveCropOverlay && selectedNode != null) {
                         val geomParams = GeometryTransformParams.fromNode(selectedNode)
                         EditorCropOverlay(
@@ -271,6 +333,65 @@ fun EditorScreen(
                             sourceFullHeight = state.descriptor.height.takeIf { it > 0 } ?: state.bitmap.height,
                             viewport = uiState.viewport,
                             onCropRectChanged = viewModel::updateCropRect,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (showInteractiveHealOverlay && selectedNode != null) {
+                        val healParams = HealingNodeParams.fromNode(selectedNode)
+                        EditorHealingOverlay(
+                            params = healParams,
+                            displayedImageAspect = displayedAspect,
+                            viewport = uiState.viewport,
+                            interactionMode = uiState.interactionMode,
+                            selectedStrokeIndex = uiState.selectedHealStrokeIndex,
+                            showPins = uiState.showHealPinsOverlay,
+                            onViewportChanged = viewModel::updateViewport,
+                            onAddStroke = viewModel::addHealStroke,
+                            onSelectStroke = viewModel::selectHealStroke,
+                            onUpdateStrokeSource = viewModel::updateHealStrokeSource,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (showInteractiveSelectiveOverlay && selectedNode != null) {
+                        val selectiveParams = SelectivePointsNodeParams.fromNode(selectedNode)
+                        EditorSelectiveOverlay(
+                            node = selectedNode,
+                            params = selectiveParams,
+                            uiState = uiState,
+                            displayedImageAspect = displayedAspect,
+                            axisSlopPx = axisSlopPx,
+                            verticalStepPx = verticalStepPx,
+                            onViewportChanged = viewModel::updateViewport,
+                            onAddPoint = viewModel::addSelectivePointAt,
+                            onSelectPoint = viewModel::selectSelectivePoint,
+                            onMovePoint = { idx, u, v -> viewModel.moveSelectivePoint(idx, u, v, resampleColor = true) },
+                            onResizePoint = viewModel::resizeSelectivePoint,
+                            onGestureStarted = viewModel::onGestureStarted,
+                            onGestureEnded = viewModel::onGestureEnded,
+                            onSelectParamIndex = viewModel::selectParameterIndex,
+                            onApplyParamValue = viewModel::applyActiveParameterValue,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (showInteractiveMaskOverlay && selectedNode != null) {
+                        val activeMaskStack = selectedNode.effectiveMaskStack()
+                        val activeMaskComponent = activeMaskStack?.findComponent(uiState.selectedMaskComponentId)
+                            ?: activeMaskStack?.components?.lastOrNull()
+                        EditorMaskOverlay(
+                            activeTool = uiState.activeMaskTool,
+                            activeComponent = activeMaskComponent,
+                            brushSettings = uiState.maskBrushSettings,
+                            displayedImageAspect = displayedAspect,
+                            viewport = uiState.viewport,
+                            interactionMode = uiState.interactionMode,
+                            onViewportChanged = viewModel::updateViewport,
+                            onUpdateRadial = viewModel::updateActiveRadialMask,
+                            onUpdateLinear = viewModel::updateActiveLinearMask,
+                            onAddBrushStroke = viewModel::addMaskBrushStroke,
+                            onPickColorRange = viewModel::pickColorRangeSample,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -311,11 +432,12 @@ fun EditorScreen(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
-                    } else if (selectedNode != null && activeSpec != null) {
+                    } else if ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) && selectedNode != null && activeSpec != null) {
                         val activeVal = EditorGestureEngine.readParamValue(
-                            selectedNode,
-                            activeSpec,
-                            uiState.selectedCurveChannel
+                            node = selectedNode,
+                            spec = activeSpec,
+                            curveChannel = uiState.selectedCurveChannel,
+                            selectivePointIndex = uiState.selectedSelectivePointIndex
                         )
                         AnimatedVisibility(
                             visible = uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging,
@@ -327,7 +449,11 @@ fun EditorScreen(
                                 spec = activeSpec,
                                 value = activeVal,
                                 isDragging = uiState.gestureOverlay.isDragging,
-                                onResetParam = viewModel::resetActiveParameter
+                                onResetParam = if (isMaskRefineSwipeMode) {
+                                    viewModel::resetActiveMaskRefinement
+                                } else {
+                                    viewModel::resetActiveParameter
+                                }
                             )
                         }
                     }
@@ -346,7 +472,8 @@ fun EditorScreen(
                             node = selectedNode,
                             params = activeParams,
                             selectedParamIndex = safeParamIndex,
-                            selectedCurveChannel = uiState.selectedCurveChannel
+                            selectedCurveChannel = uiState.selectedCurveChannel,
+                            selectedSelectivePointIndex = uiState.selectedSelectivePointIndex
                         )
                     }
                 }
@@ -359,7 +486,7 @@ fun EditorScreen(
                     verticalArrangement = Arrangement.Bottom,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (selectedNode != null && selectedNode.kind == EditNodeKind.CURVE) {
+                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.CURVE) {
                         AnimatedVisibility(
                             visible = uiState.showCurveMiniGraph && !uiState.gestureOverlay.isDragging,
                             enter = fadeIn(),
@@ -383,7 +510,7 @@ fun EditorScreen(
                     }
 
                     AnimatedVisibility(
-                        visible = uiState.showTelemetryHud && !uiState.gestureOverlay.isDragging,
+                        visible = !uiState.isMaskEditingMode && uiState.showTelemetryHud && !uiState.gestureOverlay.isDragging,
                         enter = fadeIn(),
                         exit = fadeOut()
                     ) {
@@ -397,7 +524,7 @@ fun EditorScreen(
 
                     AnimatedVisibility(
                         visible = !uiState.gestureOverlay.isDragging &&
-                            !uiState.gestureOverlay.hasInteractedWithGesture &&
+                            (uiState.isMaskEditingMode || !uiState.gestureOverlay.hasInteractedWithGesture) &&
                             !uiState.showTelemetryHud,
                         enter = fadeIn(),
                         exit = fadeOut()
@@ -410,14 +537,25 @@ fun EditorScreen(
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .testTag("editor_gesture_hint")
                         ) {
-                            val hintText = if (EditorGestureEngine.shouldSingleFingerPan(
+                            val hintText = when {
+                                uiState.isMaskEditingMode -> when (uiState.activeMaskTool) {
+                                    MaskToolMode.RADIAL -> stringResource(R.string.editor_mask_hint_radial)
+                                    MaskToolMode.LINEAR -> stringResource(R.string.editor_mask_hint_linear)
+                                    MaskToolMode.BRUSH -> stringResource(R.string.editor_mask_hint_brush)
+                                    MaskToolMode.ERASER -> stringResource(R.string.editor_mask_hint_eraser)
+                                    MaskToolMode.LUMA_RANGE -> stringResource(R.string.editor_mask_hint_luma)
+                                    MaskToolMode.COLOR_RANGE -> stringResource(R.string.editor_mask_hint_color)
+                                    MaskToolMode.REFINE -> stringResource(R.string.editor_mask_hint_refine)
+                                }
+                                isHealNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
+                                    stringResource(R.string.editor_heal_hint)
+                                isSelectiveNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
+                                    stringResource(R.string.editor_selective_hint)
+                                EditorGestureEngine.shouldSingleFingerPan(
                                     uiState.interactionMode,
                                     uiState.viewport
-                                )
-                            ) {
-                                stringResource(R.string.editor_inspect_hint)
-                            } else {
-                                stringResource(R.string.editor_gesture_hint)
+                                ) -> stringResource(R.string.editor_inspect_hint)
+                                else -> stringResource(R.string.editor_gesture_hint)
                             }
                             Text(
                                 text = hintText,
@@ -428,7 +566,7 @@ fun EditorScreen(
                         }
                     }
 
-                    if (selectedNode != null &&
+                    if (!uiState.isMaskEditingMode && selectedNode != null &&
                         (selectedNode.kind == EditNodeKind.COLOR_GRADE_LUT ||
                             selectedNode.kind == EditNodeKind.HSL_MIXER)
                     ) {
@@ -448,7 +586,7 @@ fun EditorScreen(
                         }
                     }
 
-                    if (selectedNode != null && selectedNode.kind == EditNodeKind.CROP_TRANSFORM) {
+                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.CROP_TRANSFORM) {
                         val geomParams = GeometryTransformParams.fromNode(selectedNode)
                         AnimatedVisibility(
                             visible = !uiState.gestureOverlay.isDragging,
@@ -470,25 +608,99 @@ fun EditorScreen(
                         }
                     }
 
-                    EditorCompactBottomBar(
-                        graph = currentGraph,
-                        selectedNode = selectedNode,
-                        isCurveNodeSelected = isCurveNodeSelected,
-                        showCurveMiniGraph = uiState.showCurveMiniGraph,
-                        interactionMode = uiState.interactionMode,
-                        viewport = uiState.viewport,
-                        showGridOverlay = uiState.showGridOverlay,
-                        showTelemetryHud = uiState.showTelemetryHud,
-                        onOpenToolHub = { viewModel.openSheet(EditorActiveSheet.TOOL_HUB) },
-                        onApplyAuto = viewModel::applyAutoToActiveNode,
-                        onOpenMaskSheet = { viewModel.openSheet(EditorActiveSheet.MASK) },
-                        onOpenLayersSheet = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
-                        onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
-                        onToggleInteractionMode = viewModel::toggleInteractionMode,
-                        onResetViewport = viewModel::resetViewport,
-                        onToggleGrid = viewModel::toggleGridOverlay,
-                        onToggleHud = viewModel::toggleTelemetryHud
-                    )
+                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.HEAL_RETOUCH) {
+                        val healParams = HealingNodeParams.fromNode(selectedNode)
+                        AnimatedVisibility(
+                            visible = !uiState.gestureOverlay.isDragging,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            EditorHealingQuickBar(
+                                params = healParams,
+                                showPins = uiState.showHealPinsOverlay,
+                                onSelectMode = viewModel::setHealMode,
+                                onAdjustRadius = { delta -> viewModel.adjustHealBrush(radiusDelta = delta) },
+                                onAdjustFeather = { delta -> viewModel.adjustHealBrush(featherDelta = delta) },
+                                onAdjustOpacity = { delta -> viewModel.adjustHealBrush(opacityDelta = delta) },
+                                onDeleteSelectedSpot = viewModel::deleteSelectedHealStroke,
+                                onTogglePins = viewModel::toggleHealPinsOverlay
+                            )
+                        }
+                    }
+
+                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.SELECTIVE_POINTS) {
+                        val selectiveParams = SelectivePointsNodeParams.fromNode(selectedNode)
+                        AnimatedVisibility(
+                            visible = !uiState.gestureOverlay.isDragging,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            EditorSelectiveQuickBar(
+                                params = selectiveParams,
+                                selectedPointIndex = uiState.selectedSelectivePointIndex,
+                                showPins = uiState.showSelectivePinsOverlay,
+                                onSelectPoint = viewModel::selectSelectivePoint,
+                                onTogglePointEnabled = viewModel::toggleSelectivePointEnabled,
+                                onDuplicateSelected = viewModel::duplicateSelectedSelectivePoint,
+                                onDeleteSelected = viewModel::removeSelectedSelectivePoint,
+                                onTogglePins = viewModel::toggleSelectivePinsOverlay
+                            )
+                        }
+                    }
+
+                    if (uiState.isMaskEditingMode && selectedNode != null) {
+                        EditorMaskFloatingBar(
+                            selectedNode = selectedNode,
+                            activeTool = uiState.activeMaskTool,
+                            selectedComponentId = uiState.selectedMaskComponentId,
+                            showMaskOverlay = uiState.showMaskOverlay,
+                            brushSettings = uiState.maskBrushSettings,
+                            onSelectTool = viewModel::selectMaskTool,
+                            onAddComponent = { viewModel.addMaskComponentForActiveTool() },
+                            onSelectComponent = viewModel::selectMaskComponent,
+                            onToggleOverlay = viewModel::toggleMaskOverlay,
+                            onToggleInvert = viewModel::toggleActiveMaskInvert,
+                            onSetCombineMode = viewModel::setActiveMaskCombineMode,
+                            onAdjustFeather = viewModel::adjustActiveMaskFeather,
+                            onAdjustOpacity = viewModel::adjustActiveMaskOpacity,
+                            onAdjustBrushSize = { d -> viewModel.adjustMaskBrushSettings(sizeDelta = d) },
+                            onAdjustBrushFeather = { d -> viewModel.adjustMaskBrushSettings(featherDelta = d) },
+                            onAdjustBrushFlow = { d -> viewModel.adjustMaskBrushSettings(flowDelta = d) },
+                            onAdjustBrushOpacity = { d -> viewModel.adjustMaskBrushSettings(opacityDelta = d) },
+                            onUndoBrushStroke = viewModel::undoLastMaskBrushStroke,
+                            onUpdateLuminanceRange = viewModel::updateActiveLuminanceRange,
+                            onApplyLuminancePreset = viewModel::applyLuminanceRangePreset,
+                            onUpdateColorRange = viewModel::updateActiveColorRange,
+                            activeRefinementParamIndex = uiState.activeMaskRefinementParamIndex,
+                            onSelectRefinementParam = viewModel::selectMaskRefinementParam,
+                            onUpdateRefinement = viewModel::updateActiveMaskRefinement,
+                            onResetRefinement = viewModel::resetActiveMaskRefinement,
+                            onClearMask = viewModel::clearActiveNodeMask,
+                            onDone = viewModel::exitMaskMode
+                        )
+                    } else {
+                        EditorCompactBottomBar(
+                            graph = currentGraph,
+                            selectedNode = selectedNode,
+                            isCurveNodeSelected = isCurveNodeSelected,
+                            showCurveMiniGraph = uiState.showCurveMiniGraph,
+                            interactionMode = uiState.interactionMode,
+                            viewport = uiState.viewport,
+                            showGridOverlay = uiState.showGridOverlay,
+                            showTelemetryHud = uiState.showTelemetryHud,
+                            onOpenToolHub = { viewModel.openSheet(EditorActiveSheet.TOOL_HUB) },
+                            onApplyAuto = viewModel::applyAutoToActiveNode,
+                            onOpenMaskSheet = { viewModel.enterMaskMode() },
+                            onOpenLayersSheet = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
+                            onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
+                            onToggleInteractionMode = viewModel::toggleInteractionMode,
+                            onResetViewport = viewModel::resetViewport,
+                            onToggleGrid = viewModel::toggleGridOverlay,
+                            onToggleHud = viewModel::toggleTelemetryHud
+                        )
+                    }
                 }
             }
         }
@@ -539,11 +751,23 @@ fun EditorScreen(
         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
         onSelectNode = viewModel::selectNode,
         onToggleNodeEnabled = viewModel::toggleNodeEnabled,
+        onAdjustNodeOpacity = viewModel::adjustNodeOpacity,
+        onRemoveNode = viewModel::removeLayerNode,
         onSetBlendMode = viewModel::setNodeBlendMode,
         onMoveNode = viewModel::moveNode,
         onResetNode = viewModel::resetNode,
         onResetAll = viewModel::resetAllNodes,
         onToggleBeforeAfter = viewModel::toggleBeforeAfter,
+        onEditNodeMask = { nodeId, compId -> viewModel.enterMaskMode(nodeId, compId) },
+        onRefineNodeMask = { nodeId -> viewModel.enterMaskRefineMode(nodeId) },
+        onToggleMaskComponentEnabled = viewModel::toggleMaskComponentEnabled,
+        onToggleMaskComponentInverted = viewModel::toggleMaskComponentInverted,
+        onSetMaskComponentCombineMode = viewModel::setMaskComponentCombineMode,
+        onDuplicateMaskComponent = viewModel::duplicateMaskComponent,
+        onRemoveMaskComponent = viewModel::removeMaskComponent,
+        onToggleGlobalMaskInverted = viewModel::toggleGlobalMaskInverted,
+        onAdjustGlobalMaskOpacity = viewModel::adjustGlobalMaskOpacity,
+        onClearNodeMask = viewModel::clearNodeMask,
         onExportRecipe = {
             val baseName = readyState?.displayName?.substringBeforeLast('.')?.ifBlank { "pixeledge_edit" }
                 ?: "pixeledge_edit"

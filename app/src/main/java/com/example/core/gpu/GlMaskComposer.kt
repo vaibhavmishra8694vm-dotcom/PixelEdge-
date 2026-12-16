@@ -1,0 +1,328 @@
+package com.example.core.gpu
+
+import android.opengl.GLES30
+import com.example.core.imaging.MaskComponent
+import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.NodeMaskStack
+import java.nio.FloatBuffer
+import kotlin.math.PI
+
+/**
+ * Shared GPU multi-component mask stack composer used by both [PixelEdgeGlRenderer] (preview)
+ * and [OffscreenTileRenderer] (50MP tiled export), guaranteeing 1:1 identical mask compositing,
+ * feathering, boolean combination, and zero tile seams.
+ */
+internal class GlMaskComposer(
+    maxCachedMaskFbos: Int = 6
+) {
+    private val maskFboPool = GlFramebufferPool(maxCapacity = maxCachedMaskFbos.coerceAtLeast(3))
+    private val brushTextureCache = GlMaskTextureCache(maxEntries = 4)
+
+    fun fallbackWhiteTextureId(): Int = brushTextureCache.getFallbackWhiteTextureId()
+
+    /**
+     * Composes [stack] into a cached [GlFramebufferTarget] at `(targetWidth, targetHeight)`.
+     * Returns `null` if [stack] has no active components or FBO allocation fails.
+     */
+    fun composeMask(
+        program: GlShaderProgram,
+        quadBuffer: FloatBuffer,
+        stack: NodeMaskStack,
+        stackFingerprint: Long,
+        sceneInputTextureId: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+        fullImageAspect: Float,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): GlFramebufferTarget? {
+        if (!stack.hasActiveMask) return null
+        val w = targetWidth.coerceAtLeast(1)
+        val h = targetHeight.coerceAtLeast(1)
+
+        val ref = stack.refinement.sanitized()
+        val usesSceneInput = ref.needsSceneRefinePass() || stack.components.any {
+            it.isEnabled && (it is MaskComponent.LuminanceRange || it is MaskComponent.ColorRange)
+        }
+        val finalKey = buildString {
+            append("mask_final_")
+            append(stackFingerprint)
+            append('_')
+            append(w)
+            append('x')
+            append(h)
+            if (usesSceneInput) {
+                append("_s")
+                append(sceneInputTextureId)
+            }
+            if (uvLeft != 0f || uvTop != 0f || uvWidth != 1f || uvHeight != 1f) {
+                append("_t")
+                append(uvLeft.toBits())
+                append('_')
+                append(uvTop.toBits())
+            }
+        }
+
+        if (!usesSceneInput) {
+            maskFboPool.peekValid(finalKey, w, h)?.let { return it }
+        }
+
+        val activeComps = stack.components.filter { comp ->
+            comp.isEnabled && comp.opacity > 0.001f &&
+                (comp !is MaskComponent.BrushLayer || comp.strokes.isNotEmpty())
+        }
+        if (activeComps.isEmpty()) return null
+
+        val pingA = maskFboPool.acquireOrCreate(
+            key = KEY_SCRATCH_A,
+            width = w,
+            height = h,
+            preferHalfFloat16Bit = preferHalfFloat,
+            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B)
+        ) ?: return null
+        val pingB = maskFboPool.acquireOrCreate(
+            key = KEY_SCRATCH_B,
+            width = w,
+            height = h,
+            preferHalfFloat16Bit = preferHalfFloat,
+            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B)
+        ) ?: return null
+
+        val whiteTex = brushTextureCache.getFallbackWhiteTextureId()
+        var readFbo = pingA
+        var writeFbo = pingB
+        var isFirst = true
+
+        for (comp in activeComps) {
+            val brushTexId = if (comp is MaskComponent.BrushLayer) {
+                val isTile = uvWidth < 0.999f || uvHeight < 0.999f
+                val (bw, bh) = if (isTile) {
+                    w.coerceAtMost(512) to h.coerceAtMost(512)
+                } else {
+                    MaskEngine.computeBrushTextureSize(fullImageAspect, MaskEngine.DEFAULT_BRUSH_TEX_LONG_EDGE)
+                }
+                brushTextureCache.acquireBrushTexture(
+                    strokes = comp.strokes,
+                    width = bw,
+                    height = bh,
+                    fullImageAspect = fullImageAspect,
+                    preferHalfFloat = preferHalfFloat,
+                    uvLeft = uvLeft,
+                    uvTop = uvTop,
+                    uvWidth = uvWidth,
+                    uvHeight = uvHeight
+                )
+            } else {
+                whiteTex
+            }
+
+            runMaskPass(
+                program = program,
+                quadBuffer = quadBuffer,
+                prevTextureId = if (isFirst) whiteTex else readFbo.textureId,
+                brushTextureId = brushTexId,
+                sceneTextureId = if (sceneInputTextureId != 0) sceneInputTextureId else whiteTex,
+                target = writeFbo,
+                uvLeft = uvLeft,
+                uvTop = uvTop,
+                uvWidth = uvWidth,
+                uvHeight = uvHeight,
+                fullImageAspect = fullImageAspect,
+                component = comp,
+                isFirst = isFirst
+            )
+
+            val tmp = readFbo
+            readFbo = writeFbo
+            writeFbo = tmp
+            isFirst = false
+        }
+
+        if (ref.needsSceneRefinePass()) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, writeFbo.fboId)
+            GLES30.glViewport(0, 0, writeFbo.width, writeFbo.height)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+            program.use()
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, readFbo.textureId)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTex)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (sceneInputTextureId != 0) sceneInputTextureId else whiteTex)
+
+            program.setInt("uPrevMaskTex", 0)
+            program.setInt("uBrushMaskTex", 1)
+            program.setInt("uSceneInputTex", 2)
+            program.setVec4("uTileUvWindow", uvLeft, uvTop, uvWidth, uvHeight)
+            program.setVec2("uTexelSize", 1f / writeFbo.width.coerceAtLeast(1), 1f / writeFbo.height.coerceAtLeast(1))
+            program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_REFINE)
+            program.setInt("uCombineMode", 0)
+            program.setVec4("uCompParams0", ref.edgeSnap, ref.featherRadius, ref.shiftEdge, ref.density)
+            program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, 0f)
+            program.setVec4("uCompMeta", 1f, 0f, 0f, 0f)
+            drawQuad(quadBuffer)
+            unbindSamplers()
+
+            val tmp = readFbo
+            readFbo = writeFbo
+            writeFbo = tmp
+        }
+
+        // Finalize pass: apply global invert, mask density, and global opacity into cached finalKey FBO
+        val finalTarget = maskFboPool.acquireOrCreate(
+            key = finalKey,
+            width = w,
+            height = h,
+            preferHalfFloat16Bit = preferHalfFloat,
+            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B, finalKey)
+        ) ?: return readFbo
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, finalTarget.fboId)
+        GLES30.glViewport(0, 0, finalTarget.width, finalTarget.height)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+        program.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, readFbo.textureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTex)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTex)
+
+        program.setInt("uPrevMaskTex", 0)
+        program.setInt("uBrushMaskTex", 1)
+        program.setInt("uSceneInputTex", 2)
+        program.setVec4("uTileUvWindow", uvLeft, uvTop, uvWidth, uvHeight)
+        program.setVec2("uTexelSize", 1f / finalTarget.width.coerceAtLeast(1), 1f / finalTarget.height.coerceAtLeast(1))
+        program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_FINALIZE)
+        program.setInt("uCombineMode", 0)
+        program.setVec4(
+            "uCompParams0",
+            if (stack.inverted) 1f else 0f,
+            stack.clampedOpacity,
+            ref.density,
+            0f
+        )
+        program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, 0f)
+        program.setVec4("uCompMeta", 1f, 0f, 0f, 0f)
+        drawQuad(quadBuffer)
+
+        unbindSamplers()
+        return finalTarget
+    }
+
+    fun releaseAll() {
+        maskFboPool.releaseAll()
+        brushTextureCache.releaseAll()
+    }
+
+    private fun runMaskPass(
+        program: GlShaderProgram,
+        quadBuffer: FloatBuffer,
+        prevTextureId: Int,
+        brushTextureId: Int,
+        sceneTextureId: Int,
+        target: GlFramebufferTarget,
+        uvLeft: Float,
+        uvTop: Float,
+        uvWidth: Float,
+        uvHeight: Float,
+        fullImageAspect: Float,
+        component: MaskComponent,
+        isFirst: Boolean
+    ) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fboId)
+        GLES30.glViewport(0, 0, target.width, target.height)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+        program.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, prevTextureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, brushTextureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneTextureId)
+
+        program.setInt("uPrevMaskTex", 0)
+        program.setInt("uBrushMaskTex", 1)
+        program.setInt("uSceneInputTex", 2)
+        program.setVec4("uTileUvWindow", uvLeft, uvTop, uvWidth, uvHeight)
+        program.setVec2("uTexelSize", 1f / target.width.coerceAtLeast(1), 1f / target.height.coerceAtLeast(1))
+        program.setInt("uCombineMode", component.combineMode.shaderId)
+        program.setVec4("uCompMeta", component.opacity.coerceIn(0f, 1f), if (isFirst) 1f else 0f, 0f, 0f)
+        val invFloat = if (component.inverted) 1f else 0f
+
+        when (component) {
+            is MaskComponent.RadialGradient -> {
+                val c = component.sanitized()
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_RADIAL)
+                program.setVec4("uCompParams0", c.centerX, c.centerY, c.radiusX, c.radiusY)
+                program.setVec4(
+                    "uCompParams1",
+                    c.rotationDeg * (PI.toFloat() / 180f),
+                    c.feather,
+                    fullImageAspect,
+                    invFloat
+                )
+            }
+            is MaskComponent.LinearGradient -> {
+                val c = component.sanitized()
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_LINEAR)
+                program.setVec4("uCompParams0", c.startX, c.startY, c.endX, c.endY)
+                program.setVec4("uCompParams1", 0f, c.feather, fullImageAspect, invFloat)
+            }
+            is MaskComponent.BrushLayer -> {
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_BRUSH)
+                program.setVec4("uCompParams0", 0f, 0f, 0f, 0f)
+                program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, invFloat)
+            }
+            is MaskComponent.LuminanceRange -> {
+                val c = component.sanitized()
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_LUMA)
+                program.setVec4("uCompParams0", c.minLuminance, c.maxLuminance, c.lowFeather, c.highFeather)
+                program.setVec4("uCompParams1", 0f, c.feather, fullImageAspect, invFloat)
+            }
+            is MaskComponent.ColorRange -> {
+                val c = component.sanitized()
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_COLOR_RANGE)
+                program.setVec4("uCompParams0", c.targetR, c.targetG, c.targetB, c.colorTolerance)
+                program.setVec4("uCompParams1", c.smoothness, c.lumaWeight, fullImageAspect, invFloat)
+            }
+        }
+
+        drawQuad(quadBuffer)
+        unbindSamplers()
+    }
+
+    private fun drawQuad(buffer: FloatBuffer) {
+        val stride = 16
+        buffer.position(0)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, stride, buffer)
+        buffer.position(2)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, stride, buffer)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glDisableVertexAttribArray(0)
+        GLES30.glDisableVertexAttribArray(1)
+    }
+
+    private fun unbindSamplers() {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private companion object {
+        const val KEY_SCRATCH_A = "__mask_scratch_a"
+        const val KEY_SCRATCH_B = "__mask_scratch_b"
+    }
+}

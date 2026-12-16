@@ -13,6 +13,8 @@ import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.ImageMetadataDescriptor
+import com.example.core.imaging.MaskBrushSettings
+import com.example.core.imaging.MaskToolMode
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.ui.gallery.ExifInspectorState
 
@@ -108,6 +110,16 @@ data class EditorUiState(
     val selectedHslBand: HslBand = HslBand.RED,
     val showCurveMiniGraph: Boolean = true,
     val showCropFrameOverlay: Boolean = true,
+    val selectedHealStrokeIndex: Int = -1,
+    val showHealPinsOverlay: Boolean = true,
+    val selectedSelectivePointIndex: Int = -1,
+    val showSelectivePinsOverlay: Boolean = true,
+    val isMaskEditingMode: Boolean = false,
+    val activeMaskTool: MaskToolMode = MaskToolMode.RADIAL,
+    val selectedMaskComponentId: String? = null,
+    val activeMaskRefinementParamIndex: Int = 0,
+    val showMaskOverlay: Boolean = true,
+    val maskBrushSettings: MaskBrushSettings = MaskBrushSettings(),
     val lumaHistogram: List<Float> = emptyList(),
     val interactionMode: EditorInteractionMode = EditorInteractionMode.TUNE,
     val viewport: CanvasViewportState = CanvasViewportState(),

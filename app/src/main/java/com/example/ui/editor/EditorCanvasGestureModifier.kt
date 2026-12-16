@@ -14,6 +14,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.IntSize
 import com.example.core.graph.EditNodeId
+import com.example.core.imaging.MaskToolMode
 
 /**
  * Unified conflict-free pointer gesture modifier for the full-screen darkroom canvas:
@@ -35,13 +36,16 @@ fun Modifier.studioCanvasGestures(
     onGestureStarted: (GestureAxisLock) -> Unit,
     onGestureEnded: () -> Unit,
     onSelectParamIndex: (Int) -> Unit,
-    onApplyParamValue: (Float) -> Unit
+    onApplyParamValue: (Float) -> Unit,
+    onSelectMaskRefinementParam: (Int) -> Unit = {},
+    onApplyMaskRefinementValue: (Float) -> Unit = {}
 ): Modifier = pointerInput(gestureKey) {
     var lastTapTimeMs = 0L
     var lastTapPos = Offset.Zero
 
     awaitEachGesture {
         val firstDown = awaitFirstDown(requireUnconsumed = false)
+        if (firstDown.isConsumed) return@awaitEachGesture
         val downPos = firstDown.position
         var prevPos = downPos
         var totalDx = 0f
@@ -72,20 +76,22 @@ fun Modifier.studioCanvasGestures(
                         onGestureEnded()
                     }
                 }
-                val zoom = event.calculateZoom()
-                val pan = event.calculatePan()
-                if (zoom != 1f || pan != Offset.Zero) {
-                    val nextViewport = EditorGestureEngine.computeClampedViewport(
-                        current = snapshot.viewport,
-                        zoomFactor = zoom,
-                        panDeltaX = pan.x,
-                        panDeltaY = pan.y,
-                        canvasWidthPx = size.width.toFloat(),
-                        canvasHeightPx = size.height.toFloat()
-                    )
-                    onViewportChanged(nextViewport)
+                if (event.changes.none { it.isConsumed }) {
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    if (zoom != 1f || pan != Offset.Zero) {
+                        val nextViewport = EditorGestureEngine.computeClampedViewport(
+                            current = snapshot.viewport,
+                            zoomFactor = zoom,
+                            panDeltaX = pan.x,
+                            panDeltaY = pan.y,
+                            canvasWidthPx = size.width.toFloat(),
+                            canvasHeightPx = size.height.toFloat()
+                        )
+                        onViewportChanged(nextViewport)
+                    }
+                    event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
-                event.changes.forEach { if (it.positionChanged()) it.consume() }
                 continue
             }
 
@@ -125,17 +131,25 @@ fun Modifier.studioCanvasGestures(
                 continue
             }
 
+            val isRefineSwipeMode = snapshot.isMaskEditingMode && snapshot.activeMaskTool == MaskToolMode.REFINE
+            if (snapshot.isMaskEditingMode && !isRefineSwipeMode) continue
+
             val graph = snapshot.historyState.currentGraph
             val node = graph.findNode(snapshot.selectedNodeId ?: EditNodeId(""))
                 ?: graph.nodes.firstOrNull()
-            val params = node?.let {
-                EditorGestureEngine.paramsForNode(
-                    node = it,
-                    curveChannel = snapshot.selectedCurveChannel,
-                    wheelZone = snapshot.selectedColorWheelZone,
-                    hslBand = snapshot.selectedHslBand
-                )
-            }.orEmpty()
+            val params = if (isRefineSwipeMode) {
+                EditorGestureEngine.maskRefinementParams()
+            } else {
+                node?.let {
+                    EditorGestureEngine.paramsForNode(
+                        node = it,
+                        curveChannel = snapshot.selectedCurveChannel,
+                        wheelZone = snapshot.selectedColorWheelZone,
+                        hslBand = snapshot.selectedHslBand,
+                        selectivePointIndex = snapshot.selectedSelectivePointIndex
+                    )
+                }.orEmpty()
+            }
             if (node == null || params.isEmpty()) continue
 
             if (axisLock == GestureAxisLock.NONE) {
@@ -146,11 +160,17 @@ fun Modifier.studioCanvasGestures(
                 )
                 if (nextLock != GestureAxisLock.NONE) {
                     axisLock = nextLock
-                    liveParamIndex = snapshot.selectedParamIndex.coerceIn(0, params.lastIndex)
+                    val rawIdx = if (isRefineSwipeMode) snapshot.activeMaskRefinementParamIndex else snapshot.selectedParamIndex
+                    liveParamIndex = rawIdx.coerceIn(0, params.lastIndex)
                     verticalAccumDy = 0f
                     val spec = params[liveParamIndex]
                     lockedSpec = spec
-                    dragStartValue = EditorGestureEngine.readParamValue(node, spec, snapshot.selectedCurveChannel)
+                    dragStartValue = EditorGestureEngine.readParamValue(
+                        node = node,
+                        spec = spec,
+                        curveChannel = snapshot.selectedCurveChannel,
+                        selectivePointIndex = snapshot.selectedSelectivePointIndex
+                    )
                     lastAppliedValue = dragStartValue
                     dragStartDx = totalDx
                     onGestureStarted(axisLock)
@@ -171,7 +191,11 @@ fun Modifier.studioCanvasGestures(
                     verticalAccumDy = step.remainingDyPx
                     if (step.stepped) {
                         liveParamIndex = step.newIndex
-                        onSelectParamIndex(step.newIndex)
+                        if (isRefineSwipeMode) {
+                            onSelectMaskRefinementParam(step.newIndex)
+                        } else {
+                            onSelectParamIndex(step.newIndex)
+                        }
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     change.consume()
@@ -188,7 +212,11 @@ fun Modifier.studioCanvasGestures(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     lastAppliedValue = nextVal
-                    onApplyParamValue(nextVal)
+                    if (isRefineSwipeMode) {
+                        onApplyMaskRefinementValue(nextVal)
+                    } else {
+                        onApplyParamValue(nextVal)
+                    }
                     change.consume()
                 }
                 GestureAxisLock.NONE -> Unit

@@ -8,11 +8,13 @@ import android.os.SystemClock
 import android.util.Log
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphDirtyTracker
+import com.example.core.graph.EditNodeId
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.ColorSpaceManager
 import com.example.core.imaging.DisplayColorTarget
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.InputColorProfile
+import com.example.core.imaging.MaskEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +66,8 @@ class PixelEdgeGlRenderer(
     private var activeGraph: EditGraph? = null
     private var showBeforeOriginal: Boolean = false
     private var applyCropWindow: Boolean = true
+    private var maskOverlayNodeId: EditNodeId? = null
+    private var showMaskOverlay: Boolean = false
     private var graphDirty: Boolean = true
     private val graphDirtyTracker = EditGraphDirtyTracker<Unit>(maxCacheEntries = 32)
 
@@ -83,12 +87,15 @@ class PixelEdgeGlRenderer(
     private var sourceHeight: Int = 0
 
     private var pass1Program: GlShaderProgram? = null
+    private var maskComposeProgram: GlShaderProgram? = null
     private var nodeEvalProgram: GlShaderProgram? = null
     private var pass2Program: GlShaderProgram? = null
     private val fboPool = GlFramebufferPool(maxCapacity = maxCachedFbos.coerceAtLeast(3))
+    private val maskComposer = GlMaskComposer(maxCachedMaskFbos = 6)
     private val curveLutTexture = GlCurveLutTexture()
     private var activeBaseSceneTarget: GlFramebufferTarget? = null
     private var activeFinalSceneTarget: GlFramebufferTarget? = null
+    private var activeMaskOverlayTarget: GlFramebufferTarget? = null
 
     private val _telemetry = MutableStateFlow(GpuRenderTelemetry())
     val telemetry: StateFlow<GpuRenderTelemetry> = _telemetry.asStateFlow()
@@ -133,12 +140,16 @@ class PixelEdgeGlRenderer(
     fun setEditGraph(
         graph: EditGraph,
         showBeforeOriginal: Boolean,
-        applyCropWindow: Boolean = true
+        applyCropWindow: Boolean = true,
+        maskOverlayNodeId: EditNodeId? = null,
+        showMaskOverlay: Boolean = false
     ) {
         synchronized(lock) {
             activeGraph = graph
             this.showBeforeOriginal = showBeforeOriginal
             this.applyCropWindow = applyCropWindow
+            this.maskOverlayNodeId = maskOverlayNodeId
+            this.showMaskOverlay = showMaskOverlay
             graphDirty = true
         }
     }
@@ -164,6 +175,11 @@ class PixelEdgeGlRenderer(
             vertexSource = StudioShaders.SCENE_LINEAR_VERTEX_SHADER,
             fragmentSource = StudioShaders.SCENE_LINEAR_FRAGMENT_SHADER
         )
+        val pMask = GlShaderProgram.compileAndLink(
+            label = "MaskComposePass",
+            vertexSource = StudioShaders.SCENE_LINEAR_VERTEX_SHADER,
+            fragmentSource = StudioMaskShaders.MASK_COMPOSE_FRAGMENT_SHADER
+        )
         val pNode = GlShaderProgram.compileAndLink(
             label = "GraphNodeEvalPass",
             vertexSource = StudioShaders.SCENE_LINEAR_VERTEX_SHADER,
@@ -175,13 +191,15 @@ class PixelEdgeGlRenderer(
             fragmentSource = StudioShaders.DISPLAY_VIEWPORT_FRAGMENT_SHADER
         )
 
-        if (p1.isFailure || pNode.isFailure || p2.isFailure) {
+        if (p1.isFailure || pMask.isFailure || pNode.isFailure || p2.isFailure) {
             val err = p1.exceptionOrNull()?.message
+                ?: pMask.exceptionOrNull()?.message
                 ?: pNode.exceptionOrNull()?.message
                 ?: p2.exceptionOrNull()?.message
                 ?: "Shader error"
             Log.e(TAG, "GPU pipeline initialization failed: $err")
             p1.getOrNull()?.release()
+            pMask.getOrNull()?.release()
             pNode.getOrNull()?.release()
             p2.getOrNull()?.release()
             _telemetry.value = _telemetry.value.copy(isInitialized = false, lastError = err)
@@ -189,9 +207,11 @@ class PixelEdgeGlRenderer(
         }
 
         pass1Program?.release()
+        maskComposeProgram?.release()
         nodeEvalProgram?.release()
         pass2Program?.release()
         pass1Program = p1.getOrThrow()
+        maskComposeProgram = pMask.getOrThrow()
         nodeEvalProgram = pNode.getOrThrow()
         pass2Program = p2.getOrThrow()
 
@@ -199,7 +219,9 @@ class PixelEdgeGlRenderer(
         sourceTextureId = 0
         activeBaseSceneTarget = null
         activeFinalSceneTarget = null
+        activeMaskOverlayTarget = null
         fboPool.releaseAll()
+        maskComposer.releaseAll()
         curveLutTexture.release()
         graphDirtyTracker.invalidateAll()
         scenePassDirty = true
@@ -224,6 +246,7 @@ class PixelEdgeGlRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         val p1 = pass1Program ?: return
+        val pMask = maskComposeProgram ?: return
         val pNode = nodeEvalProgram ?: return
         val p2 = pass2Program ?: return
 
@@ -233,6 +256,8 @@ class PixelEdgeGlRenderer(
         val currentGraph: EditGraph?
         val bypassOriginal: Boolean
         val cropEnabled: Boolean
+        val overlayNodeId: EditNodeId?
+        val overlayEnabled: Boolean
         var runPass1: Boolean
         var runGraphPass: Boolean
 
@@ -243,6 +268,8 @@ class PixelEdgeGlRenderer(
             currentGraph = activeGraph
             bypassOriginal = showBeforeOriginal
             cropEnabled = applyCropWindow
+            overlayNodeId = maskOverlayNodeId
+            overlayEnabled = showMaskOverlay
             runPass1 = scenePassDirty || bitmapToUpload != null || activeBaseSceneTarget == null
             runGraphPass = runPass1 || graphDirty || activeFinalSceneTarget == null
         }
@@ -251,6 +278,8 @@ class PixelEdgeGlRenderer(
             uploadSourceTexture(bitmapToUpload)
             uploadedBitmapVersion = targetVersion
             fboPool.releaseAll()
+            maskComposer.releaseAll()
+            activeMaskOverlayTarget = null
             graphDirtyTracker.invalidateAll()
             runPass1 = true
             runGraphPass = true
@@ -288,10 +317,20 @@ class PixelEdgeGlRenderer(
             activeNodesTotal = compiled.activeNodes.size
             var currentTarget = baseScene
             var currentProtectedKey = SCENE_FBO_KEY
+            var overlayTargetMatch: GlFramebufferTarget? = null
+            var overlayInputTexId = 0
+            var overlayTargetW = baseScene.width
+            var overlayTargetH = baseScene.height
 
             for (node in compiled.activeNodes) {
+                val nodeInputTexId = currentTarget.textureId
                 val targetW = node.geometry?.outputWidth ?: currentTarget.width
                 val targetH = node.geometry?.outputHeight ?: currentTarget.height
+                if (overlayEnabled && !bypassOriginal && node.nodeId == overlayNodeId) {
+                    overlayInputTexId = nodeInputTexId
+                    overlayTargetW = targetW
+                    overlayTargetH = targetH
+                }
                 val cacheKey = "node_fp_${node.cumulativeFingerprint}_c${if (cropEnabled) 1 else 0}"
                 val cached = fboPool.peekValid(cacheKey, targetW, targetH)
                 if (cached != null) {
@@ -306,13 +345,58 @@ class PixelEdgeGlRenderer(
                         preferHalfFloat16Bit = preferHalfFloat16Bit,
                         protectedKeys = setOf(SCENE_FBO_KEY, currentProtectedKey)
                     ) ?: break
-                    executeNodePass(pNode, currentTarget.textureId, outFbo, node)
+                    val composedMask = if (node.mask.hasMaskStack && node.mask.maskStack != null) {
+                        maskComposer.composeMask(
+                            program = pMask,
+                            quadBuffer = fboQuadBuffer,
+                            stack = node.mask.maskStack,
+                            stackFingerprint = node.mask.maskStackFingerprint,
+                            sceneInputTextureId = nodeInputTexId,
+                            targetWidth = targetW,
+                            targetHeight = targetH,
+                            fullImageAspect = targetW.toFloat() / targetH.coerceAtLeast(1).toFloat(),
+                            preferHalfFloat = preferHalfFloat16Bit
+                        )
+                    } else {
+                        null
+                    }
+                    if (overlayEnabled && !bypassOriginal && node.nodeId == overlayNodeId && composedMask != null) {
+                        overlayTargetMatch = composedMask
+                    }
+                    executeNodePass(pNode, nodeInputTexId, outFbo, node, composedMask?.textureId)
                     currentTarget = outFbo
                     currentProtectedKey = cacheKey
                     evaluatedCount++
                 }
             }
             activeFinalSceneTarget = currentTarget
+
+            // Compose live translucent ruby/amber mask overlay using the scene entering the overlay node
+            val overlayStack = if (overlayEnabled && !bypassOriginal && overlayNodeId != null) {
+                currentGraph?.findNode(overlayNodeId)?.effectiveMaskStack()?.takeIf { it.hasActiveMask }
+            } else {
+                null
+            }
+            activeMaskOverlayTarget = if (overlayStack != null) {
+                overlayTargetMatch ?: run {
+                    val sceneId = if (overlayInputTexId != 0) overlayInputTexId else currentTarget.textureId
+                    val ovW = if (overlayInputTexId != 0) overlayTargetW else currentTarget.width
+                    val ovH = if (overlayInputTexId != 0) overlayTargetH else currentTarget.height
+                    maskComposer.composeMask(
+                        program = pMask,
+                        quadBuffer = fboQuadBuffer,
+                        stack = overlayStack,
+                        stackFingerprint = MaskEngine.computeMaskStackFingerprint(overlayStack),
+                        sceneInputTextureId = sceneId,
+                        targetWidth = ovW,
+                        targetHeight = ovH,
+                        fullImageAspect = ovW.toFloat() / ovH.coerceAtLeast(1).toFloat(),
+                        preferHalfFloat = preferHalfFloat16Bit
+                    )
+                }
+            } else {
+                null
+            }
             synchronized(lock) { graphDirty = false }
         } else {
             val prev = _telemetry.value
@@ -322,7 +406,7 @@ class PixelEdgeGlRenderer(
         }
 
         val finalTarget = activeFinalSceneTarget ?: baseScene
-        executeDisplayPass(p2, finalTarget, activeTransform)
+        executeDisplayPass(p2, finalTarget, activeMaskOverlayTarget, activeTransform)
 
         val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000f
         _telemetry.value = _telemetry.value.copy(
@@ -340,8 +424,10 @@ class PixelEdgeGlRenderer(
 
     fun trimGpuCaches(critical: Boolean) {
         fboPool.releaseAll()
+        maskComposer.releaseAll()
         activeBaseSceneTarget = null
         activeFinalSceneTarget = null
+        activeMaskOverlayTarget = null
         graphDirtyTracker.invalidateAll()
         synchronized(lock) {
             scenePassDirty = true
@@ -364,12 +450,16 @@ class PixelEdgeGlRenderer(
             sourceTextureId = 0
         }
         curveLutTexture.release()
+        maskComposer.releaseAll()
         fboPool.releaseAll()
         activeBaseSceneTarget = null
         activeFinalSceneTarget = null
+        activeMaskOverlayTarget = null
         graphDirtyTracker.invalidateAll()
         pass1Program?.release()
         pass1Program = null
+        maskComposeProgram?.release()
+        maskComposeProgram = null
         nodeEvalProgram?.release()
         nodeEvalProgram = null
         pass2Program?.release()
@@ -426,7 +516,8 @@ class PixelEdgeGlRenderer(
         program: GlShaderProgram,
         inputTextureId: Int,
         target: GlFramebufferTarget,
-        node: CompiledGpuNode
+        node: CompiledGpuNode,
+        nodeMaskTextureId: Int?
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fboId)
         GLES30.glViewport(0, 0, target.width, target.height)
@@ -442,6 +533,15 @@ class PixelEdgeGlRenderer(
             textureUnit = GLES30.GL_TEXTURE1
         )
         program.setInt("uCurveLutTex", 1)
+        val hasMaskTex = nodeMaskTextureId != null && nodeMaskTextureId != 0
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(
+            GLES30.GL_TEXTURE_2D,
+            if (hasMaskTex) nodeMaskTextureId!! else maskComposer.fallbackWhiteTextureId()
+        )
+        program.setInt("uNodeMaskTex", 2)
+        program.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
+
         program.setInt("uNodeKind", node.shaderKindId)
         program.setInt("uBlendMode", node.blendModeId)
         program.setFloat("uOpacity", node.opacity)
@@ -471,10 +571,32 @@ class PixelEdgeGlRenderer(
             "uGeomMatrix",
             node.geometry?.inverseHomographyColMajor3x3 ?: GeometryTransformEngine.MATRIX_IDENTITY_3X3
         )
+        val heal = node.healPayload
+        if (heal != null && heal.count > 0) {
+            program.setInt("uHealCount", heal.count)
+            program.setVec4Array("uHealGeom", heal.geomVec4, heal.count)
+            program.setVec4Array("uHealPatch", heal.patchVec4, heal.count)
+            program.setVec4Array("uHealMeta", heal.metaVec4, heal.count)
+        } else {
+            program.setInt("uHealCount", 0)
+        }
+        val selective = node.selectivePayload
+        if (selective != null && selective.count > 0) {
+            program.setInt("uSelectiveCount", selective.count)
+            program.setVec4Array("uSelectiveGeom", selective.geomVec4, selective.count)
+            program.setVec4Array("uSelectiveSample", selective.sampleVec4, selective.count)
+            program.setVec4Array("uSelectiveAdj", selective.adjVec4, selective.count)
+        } else {
+            program.setInt("uSelectiveCount", 0)
+        }
         program.setVec2("uTexelSize", 1f / target.width.coerceAtLeast(1), 1f / target.height.coerceAtLeast(1))
+        program.setVec4("uTileUvWindow", 0f, 0f, 1f, 1f)
+        program.setFloat("uFullImageAspect", target.width.toFloat() / target.height.coerceAtLeast(1).toFloat())
 
         drawQuad(fboQuadBuffer)
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -485,6 +607,7 @@ class PixelEdgeGlRenderer(
     private fun executeDisplayPass(
         program: GlShaderProgram,
         sceneTarget: GlFramebufferTarget,
+        maskOverlayTarget: GlFramebufferTarget?,
         transform: ColorPipelineTransform
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -494,6 +617,11 @@ class PixelEdgeGlRenderer(
         program.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneTarget.textureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(
+            GLES30.GL_TEXTURE_2D,
+            maskOverlayTarget?.textureId ?: maskComposer.fallbackWhiteTextureId()
+        )
         val outputMatrix = if (transform.outputTarget == DisplayColorTarget.DISPLAY_P3_WIDE && surfaceSupportsWideP3) {
             transform.workingToOutputMatrix3x3
         } else {
@@ -503,6 +631,8 @@ class PixelEdgeGlRenderer(
         val panNdcY = -(viewportPanPixelsY / viewportHeight.coerceAtLeast(1).toFloat()) * 2f
 
         program.setInt("uSceneTex", 0)
+        program.setInt("uMaskOverlayTex", 1)
+        program.setFloat("uMaskOverlayAlpha", if (maskOverlayTarget != null) 0.46f else 0f)
         program.setMat3("uWorkingToOutputMatrix", outputMatrix)
         program.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping) 1 else 0)
         program.setFloat("uImageAspect", sceneTarget.width.toFloat() / sceneTarget.height.coerceAtLeast(1).toFloat())
@@ -512,6 +642,9 @@ class PixelEdgeGlRenderer(
 
         drawQuad(displayQuadBuffer)
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
 

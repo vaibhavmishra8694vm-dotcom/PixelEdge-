@@ -12,9 +12,14 @@ import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
 import com.example.core.imaging.GeometryTransformParams
+import com.example.core.imaging.HealBrushSettings
+import com.example.core.imaging.HealStroke
+import com.example.core.imaging.HealingEngine
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.LevelsParams
 import com.example.core.imaging.LuminanceHistogram
+import com.example.core.imaging.SelectiveControlPoint
+import com.example.core.imaging.SelectiveControlPointEngine
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.ToneCurveEngine
 import java.util.Locale
@@ -32,7 +37,8 @@ internal object EditorGraphMutations {
         node: EditNode,
         spec: AdjustableParamSpec,
         curveChannel: CurveChannel,
-        value: Float
+        value: Float,
+        selectivePointIndex: Int = -1
     ): EditGraph {
         val clamped = value.coerceIn(spec.min, spec.max)
         if (spec.curvePointIndex != null) {
@@ -60,6 +66,29 @@ internal object EditorGraphMutations {
                 node.id,
                 EditGraph.PARAM_HSL_BANDS,
                 NodeParamValue.FloatListValue(updatedList)
+            )
+        }
+        if (spec.selectiveField != null) {
+            val current = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+                .toMutableList()
+            if (current.isEmpty()) {
+                current.add(SelectiveControlPoint(centerX = 0.5f, centerY = 0.5f))
+            }
+            val targetIdx = if (selectivePointIndex in current.indices) selectivePointIndex else current.lastIndex
+            val oldPin = current[targetIdx]
+            current[targetIdx] = when (spec.selectiveField) {
+                0 -> oldPin.copy(brightness = clamped, isEnabled = true)
+                1 -> oldPin.copy(contrast = clamped, isEnabled = true)
+                2 -> oldPin.copy(saturation = clamped, isEnabled = true)
+                3 -> oldPin.copy(structure = clamped, isEnabled = true)
+                4 -> oldPin.copy(warmth = clamped, isEnabled = true)
+                5 -> oldPin.copy(radius = clamped, isEnabled = true)
+                else -> oldPin.copy(affinityStrength = clamped, isEnabled = true)
+            }.sanitized()
+            return graph.updateParameter(
+                node.id,
+                EditGraph.PARAM_SELECTIVE_POINTS,
+                NodeParamValue.FloatListValue(SelectiveControlPointEngine.encodePoints(current))
             )
         }
         if (spec.isOpacity) {
@@ -95,6 +124,7 @@ internal object EditorGraphMutations {
         val newNode = EditGraph.defaultNodeForKind(kind, newId)
         val insertIndex = when (kind) {
             EditNodeKind.CROP_TRANSFORM -> 0
+            EditNodeKind.HEAL_RETOUCH,
             EditNodeKind.NOISE_REDUCTION,
             EditNodeKind.CHROMATIC_ABERRATION -> {
                 val cropIdx = graph.nodes.indexOfFirst { it.kind == EditNodeKind.CROP_TRANSFORM }
@@ -116,6 +146,191 @@ internal object EditorGraphMutations {
             putAll(updated.toNodeParameters())
         }
         node.copy(isEnabled = true, parameters = nextParams)
+    }
+
+    fun addHealStroke(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        stroke: HealStroke
+    ): Pair<EditGraph, Int> {
+        var newIndex = -1
+        val next = graph.updateNode(nodeId) { node ->
+            val current = HealingEngine.decodeStrokes(node.floatListParam(EditGraph.PARAM_HEAL_STROKES))
+            val updated = (current + stroke.sanitized()).takeLast(HealingEngine.MAX_STROKES)
+            newIndex = updated.lastIndex
+            val nextParams = node.parameters.toMutableMap().apply {
+                put(
+                    EditGraph.PARAM_HEAL_STROKES,
+                    NodeParamValue.FloatListValue(HealingEngine.encodeStrokes(updated))
+                )
+            }
+            node.copy(isEnabled = true, parameters = nextParams)
+        }
+        return next to newIndex
+    }
+
+    fun updateHealStroke(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        strokeIndex: Int,
+        transform: (HealStroke) -> HealStroke
+    ): EditGraph = graph.updateNode(nodeId) { node ->
+        val current = HealingEngine.decodeStrokes(node.floatListParam(EditGraph.PARAM_HEAL_STROKES))
+        if (strokeIndex !in current.indices) return@updateNode node
+        val mutable = current.toMutableList()
+        mutable[strokeIndex] = transform(mutable[strokeIndex]).sanitized()
+        val nextParams = node.parameters.toMutableMap().apply {
+            put(
+                EditGraph.PARAM_HEAL_STROKES,
+                NodeParamValue.FloatListValue(HealingEngine.encodeStrokes(mutable))
+            )
+        }
+        node.copy(isEnabled = true, parameters = nextParams)
+    }
+
+    fun removeHealStroke(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        strokeIndex: Int? = null
+    ): Pair<EditGraph, Int> {
+        var nextSelected = -1
+        val next = graph.updateNode(nodeId) { node ->
+            val current = HealingEngine.decodeStrokes(node.floatListParam(EditGraph.PARAM_HEAL_STROKES))
+            if (current.isEmpty()) return@updateNode node
+            val targetIdx = (strokeIndex?.takeIf { it in current.indices }) ?: current.lastIndex
+            val mutable = current.toMutableList()
+            mutable.removeAt(targetIdx)
+            nextSelected = if (mutable.isEmpty()) -1 else (targetIdx - 1).coerceIn(0, mutable.lastIndex)
+            val nextParams = node.parameters.toMutableMap().apply {
+                put(
+                    EditGraph.PARAM_HEAL_STROKES,
+                    NodeParamValue.FloatListValue(HealingEngine.encodeStrokes(mutable))
+                )
+            }
+            node.copy(parameters = nextParams)
+        }
+        return next to nextSelected
+    }
+
+    fun updateHealBrushSettings(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        transform: (HealBrushSettings) -> HealBrushSettings
+    ): EditGraph = graph.updateNode(nodeId) { node ->
+        val updated = transform(HealBrushSettings.fromNode(node)).sanitized()
+        val nextParams = node.parameters.toMutableMap().apply {
+            put(EditGraph.PARAM_HEAL_BRUSH_RADIUS, NodeParamValue.FloatValue(updated.radius))
+            put(EditGraph.PARAM_HEAL_BRUSH_FEATHER, NodeParamValue.FloatValue(updated.feather))
+            put(EditGraph.PARAM_HEAL_BRUSH_OPACITY, NodeParamValue.FloatValue(updated.opacity))
+            put(EditGraph.PARAM_HEAL_MODE, NodeParamValue.StringValue(updated.mode.name))
+        }
+        node.copy(isEnabled = true, parameters = nextParams)
+    }
+
+    fun addSelectivePoint(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        point: SelectiveControlPoint
+    ): Pair<EditGraph, Int> {
+        var newIdx = -1
+        val next = graph.updateNode(nodeId) { node ->
+            val current = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+            if (current.size >= SelectiveControlPointEngine.MAX_POINTS) {
+                newIdx = current.lastIndex
+                return@updateNode node
+            }
+            val updated = current + point.sanitized()
+            newIdx = updated.lastIndex
+            val p = node.parameters.toMutableMap().apply {
+                put(
+                    EditGraph.PARAM_SELECTIVE_POINTS,
+                    NodeParamValue.FloatListValue(SelectiveControlPointEngine.encodePoints(updated))
+                )
+            }
+            node.copy(isEnabled = true, parameters = p)
+        }
+        return next to newIdx
+    }
+
+    fun updateSelectivePoint(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        pointIndex: Int,
+        transform: (SelectiveControlPoint) -> SelectiveControlPoint
+    ): EditGraph = graph.updateNode(nodeId) { node ->
+        val current = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+        if (pointIndex !in current.indices) return@updateNode node
+        val mutable = current.toMutableList()
+        mutable[pointIndex] = transform(mutable[pointIndex]).sanitized()
+        val p = node.parameters.toMutableMap().apply {
+            put(
+                EditGraph.PARAM_SELECTIVE_POINTS,
+                NodeParamValue.FloatListValue(SelectiveControlPointEngine.encodePoints(mutable))
+            )
+        }
+        node.copy(isEnabled = true, parameters = p)
+    }
+
+    fun duplicateSelectivePoint(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        pointIndex: Int
+    ): Pair<EditGraph, Int> {
+        var dupIdx = pointIndex
+        val next = graph.updateNode(nodeId) { node ->
+            val current = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+            if (pointIndex !in current.indices || current.size >= SelectiveControlPointEngine.MAX_POINTS) {
+                return@updateNode node
+            }
+            val src = current[pointIndex]
+            val copy = src.copy(
+                centerX = (src.centerX + 0.05f).coerceIn(0.04f, 0.96f),
+                centerY = (src.centerY + 0.05f).coerceIn(0.04f, 0.96f)
+            ).sanitized()
+            val mutable = current.toMutableList()
+            mutable.add(pointIndex + 1, copy)
+            dupIdx = pointIndex + 1
+            val p = node.parameters.toMutableMap().apply {
+                put(
+                    EditGraph.PARAM_SELECTIVE_POINTS,
+                    NodeParamValue.FloatListValue(SelectiveControlPointEngine.encodePoints(mutable))
+                )
+            }
+            node.copy(isEnabled = true, parameters = p)
+        }
+        return next to dupIdx
+    }
+
+    fun removeSelectivePoint(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        pointIndex: Int? = null
+    ): Pair<EditGraph, Int> {
+        var nextSelected = -1
+        val next = graph.updateNode(nodeId) { node ->
+            val current = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+            if (current.isEmpty()) return@updateNode node
+            val targetIdx = pointIndex?.takeIf { it in current.indices } ?: current.lastIndex
+            val mutable = current.toMutableList()
+            mutable.removeAt(targetIdx)
+            nextSelected = if (mutable.isEmpty()) -1 else (targetIdx - 1).coerceIn(0, mutable.lastIndex)
+            val p = node.parameters.toMutableMap().apply {
+                put(
+                    EditGraph.PARAM_SELECTIVE_POINTS,
+                    NodeParamValue.FloatListValue(SelectiveControlPointEngine.encodePoints(mutable))
+                )
+            }
+            node.copy(parameters = p)
+        }
+        return next to nextSelected
+    }
+
+    fun toggleSelectivePointEnabled(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        pointIndex: Int
+    ): EditGraph = updateSelectivePoint(graph, nodeId, pointIndex) { pt ->
+        pt.copy(isEnabled = !pt.isEnabled)
     }
 
     fun setNodeMask(
@@ -201,7 +416,9 @@ internal object EditorGraphMutations {
         node: EditNode,
         histogram: LuminanceHistogram?,
         wbSuggestion: AutoWhiteBalanceSuggestion?,
-        autoStraightenDeg: Float = 0f
+        autoStraightenDeg: Float = 0f,
+        autoHealSpots: List<HealStroke> = emptyList(),
+        defaultSelectiveCenterRgb: Triple<Float, Float, Float> = Triple(0.18f, 0.18f, 0.18f)
     ): Pair<EditGraph, String> = when (node.kind) {
         EditNodeKind.EXPOSURE_TONE -> {
             val suggestion = histogram?.let { AutoToneAnalyzer.analyze(it) }
@@ -390,6 +607,53 @@ internal object EditorGraphMutations {
                 "Horizon level — Auto-Fit framing enabled"
             }
             next to msg
+        }
+        EditNodeKind.HEAL_RETOUCH -> {
+            if (autoHealSpots.isEmpty()) {
+                graph to "No isolated dust spots detected — tap any blemish to heal"
+            } else {
+                val next = graph.updateNode(node.id) { n ->
+                    val existing = HealingEngine.decodeStrokes(n.floatListParam(EditGraph.PARAM_HEAL_STROKES))
+                    val merged = (existing + autoHealSpots.map { it.sanitized() })
+                        .takeLast(HealingEngine.MAX_STROKES)
+                    val p = n.parameters.toMutableMap().apply {
+                        put(
+                            EditGraph.PARAM_HEAL_STROKES,
+                            NodeParamValue.FloatListValue(HealingEngine.encodeStrokes(merged))
+                        )
+                    }
+                    n.copy(isEnabled = true, parameters = p)
+                }
+                val suffix = if (autoHealSpots.size == 1) "spot" else "spots"
+                next to "Auto-Heal removed ${autoHealSpots.size} dust $suffix"
+            }
+        }
+        EditNodeKind.SELECTIVE_POINTS -> {
+            val current = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+            if (current.isEmpty()) {
+                val (sr, sg, sb) = defaultSelectiveCenterRgb
+                val centerPin = SelectiveControlPoint(
+                    centerX = 0.5f,
+                    centerY = 0.5f,
+                    sampleR = sr,
+                    sampleG = sg,
+                    sampleB = sb,
+                    brightness = 0.18f,
+                    contrast = 0.14f,
+                    structure = 0.16f
+                )
+                val (next, _) = addSelectivePoint(graph, node.id, centerPin)
+                next to "Added balanced center U-Point pin"
+            } else {
+                val next = updateSelectivePoint(graph, node.id, current.lastIndex) { p ->
+                    p.copy(
+                        brightness = (p.brightness + 0.15f).coerceIn(-1.5f, 1.5f),
+                        contrast = (p.contrast + 0.12f).coerceIn(-1f, 1f),
+                        structure = (p.structure + 0.14f).coerceIn(-1f, 1f)
+                    )
+                }
+                next to "Enhanced active U-Point P${current.size}"
+            }
         }
         else -> graph to "No auto adjustment for ${node.label}"
     }

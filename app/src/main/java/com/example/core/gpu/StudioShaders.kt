@@ -113,8 +113,10 @@ object StudioShaders {
         out vec4 fragColor;
 
         uniform sampler2D uSceneTex;
+        uniform sampler2D uMaskOverlayTex;
         uniform mat3 uWorkingToOutputMatrix;
         uniform int uToneMapEnabled;
+        uniform float uMaskOverlayAlpha;
 
         float softShoulder(float x) {
             if (x <= 0.0) return 0.0;
@@ -146,6 +148,13 @@ object StudioShaders {
 
             vec3 linearOut = uWorkingToOutputMatrix * working;
             vec3 displayRgb = linearToSrgb(linearOut);
+
+            if (uMaskOverlayAlpha > 0.001) {
+                float maskCov = clamp(texture(uMaskOverlayTex, vTexCoord).r, 0.0, 1.0);
+                vec3 rubyTint = mix(vec3(0.92, 0.16, 0.26), vec3(0.98, 0.42, 0.20), maskCov * 0.35);
+                displayRgb = mix(displayRgb, rubyTint, maskCov * clamp(uMaskOverlayAlpha, 0.0, 0.85));
+            }
+
             fragColor = vec4(displayRgb, scene.a);
         }
     """.trimIndent()
@@ -164,7 +173,9 @@ object StudioShaders {
 
         uniform sampler2D uInputTex;
         uniform sampler2D uCurveLutTex;
-        uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Detail/Structure/Sharpen, 6=Curves/Levels, 7=HSLMixer, 8=FilmGrain, 9=GeometryTransform, 10=NoiseReduction, 11=Dehaze, 12=BloomGlow, 13=Halation, 14=ChromaticAberration
+        uniform sampler2D uNodeMaskTex;
+        uniform int uHasNodeMaskTex;
+        uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Detail/Structure/Sharpen, 6=Curves/Levels, 7=HSLMixer, 8=FilmGrain, 9=GeometryTransform, 10=NoiseReduction, 11=Dehaze, 12=BloomGlow, 13=Halation, 14=ChromaticAberration, 15=HealRetouch
         uniform int uBlendMode;  // 0=Normal, 1=Multiply, 2=Screen, 3=Overlay, 4=SoftLight, 5=Luminosity, 6=Color
         uniform float uOpacity;
         uniform vec4 uParams;
@@ -175,6 +186,10 @@ object StudioShaders {
         uniform vec4 uWheelHighlights;
         uniform mat3 uGeomMatrix;
         uniform vec2 uTexelSize;
+        uniform vec4 uTileUvWindow;
+        uniform float uFullImageAspect;
+${StudioHealingShaders.HEALING_UNIFORMS_GLSL}
+${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
 
         float luma(vec3 c) {
             return dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -458,6 +473,10 @@ object StudioShaders {
 
 ${StudioOpticalShaders.OPTICAL_FUNCTIONS_GLSL}
 
+${StudioHealingShaders.HEALING_FUNCTIONS_GLSL}
+
+${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
+
         float computeMaskWeight(vec3 baseRgb, vec2 uv, vec4 mp) {
             int maskType = int(mp.x + 0.5);
             if (maskType <= 0) return 1.0;
@@ -553,10 +572,17 @@ ${StudioOpticalShaders.OPTICAL_FUNCTIONS_GLSL}
                 processed = applyHalation(base, uParams);
             } else if (uNodeKind == 14) {
                 processed = applyChromaticAberration(base, uParams);
+            } else if (uNodeKind == 15) {
+                processed = applyHealRetouch(base);
+            } else if (uNodeKind == 16) {
+                processed = applySelectivePoints(base);
             }
 
             vec3 blended = applyBlend(base, processed, uBlendMode);
-            float maskWeight = computeMaskWeight(base, vTexCoord, uMaskParams);
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
+            float maskWeight = (uHasNodeMaskTex == 1)
+                ? clamp(texture(uNodeMaskTex, vTexCoord).r, 0.0, 1.0)
+                : computeMaskWeight(base, fullUv, uMaskParams);
             vec3 finalRgb = mix(base, blended, clamp(uOpacity * maskWeight, 0.0, 1.0));
             fragColor = vec4(finalRgb, src.a);
         }

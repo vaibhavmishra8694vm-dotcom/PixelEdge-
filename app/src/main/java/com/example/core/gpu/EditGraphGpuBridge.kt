@@ -17,8 +17,15 @@ import com.example.core.imaging.FilmGrainParams
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HalationParams
+import com.example.core.imaging.HealStroke
+import com.example.core.imaging.HealingEngine
+import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.LevelsParams
+import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.NodeMaskStack
 import com.example.core.imaging.NoiseReductionParams
+import com.example.core.imaging.SelectiveControlPointEngine
+import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.ToneCurveEngine
 import com.example.core.imaging.VignetteOpticsParams
@@ -62,13 +69,75 @@ class ColorWheelGpuPayload(
 }
 
 /**
- * Per-node GPU mask parameters derived from [com.example.core.graph.MaskReference].
+ * Per-node GPU mask parameters derived from either a first-class [NodeMaskStack]
+ * or legacy [com.example.core.graph.MaskReference].
  */
 data class MaskGpuPayload(
     val maskType: Int = 0,
     val inverted: Float = 0f,
-    val feather: Float = 0.5f
-)
+    val feather: Float = 0.5f,
+    val maskStack: NodeMaskStack? = null,
+    val maskStackFingerprint: Long = 0L
+) {
+    val hasMaskStack: Boolean
+        get() = maskStack != null && maskStack.hasActiveMask
+}
+
+/**
+ * Uniform-array payload for up to [HealingEngine.MAX_GPU_STROKES_PER_PASS] non-destructive
+ * heal/clone strokes evaluated in a single 16-bit linear GPU pass.
+ */
+class HealStrokeGpuPayload(
+    val count: Int,
+    val geomVec4: FloatArray,
+    val patchVec4: FloatArray,
+    val metaVec4: FloatArray
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is HealStrokeGpuPayload &&
+                count == other.count &&
+                geomVec4.contentEquals(other.geomVec4) &&
+                patchVec4.contentEquals(other.patchVec4) &&
+                metaVec4.contentEquals(other.metaVec4)
+            )
+
+    override fun hashCode(): Int {
+        var r = count
+        r = 31 * r + geomVec4.contentHashCode()
+        r = 31 * r + patchVec4.contentHashCode()
+        r = 31 * r + metaVec4.contentHashCode()
+        return r
+    }
+}
+
+/**
+ * Uniform-array payload for up to [SelectiveControlPointEngine.MAX_POINTS] U-Point pins
+ * evaluated in a single 16-bit linear GPU pass.
+ */
+class SelectivePointsGpuPayload(
+    val count: Int,
+    val geomVec4: FloatArray,
+    val sampleVec4: FloatArray,
+    val adjVec4: FloatArray
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is SelectivePointsGpuPayload &&
+                count == other.count &&
+                geomVec4.contentEquals(other.geomVec4) &&
+                sampleVec4.contentEquals(other.sampleVec4) &&
+                adjVec4.contentEquals(other.adjVec4)
+            )
+
+    override fun hashCode(): Int {
+        var r = count
+        r = 31 * r + geomVec4.contentHashCode()
+        r = 31 * r + sampleVec4.contentHashCode()
+        r = 31 * r + adjVec4.contentHashCode()
+        return r
+    }
+}
 
 /**
  * GPU-ready compiled instruction for a single non-destructive [EditNode] executed
@@ -89,6 +158,8 @@ data class CompiledGpuNode(
     val curveLut: CurveLutPayload? = null,
     val colorWheels: ColorWheelGpuPayload? = null,
     val geometry: CompiledGeometryPayload? = null,
+    val healPayload: HealStrokeGpuPayload? = null,
+    val selectivePayload: SelectivePointsGpuPayload? = null,
     val mask: MaskGpuPayload = MaskGpuPayload(),
     val cumulativeFingerprint: Long
 )
@@ -118,6 +189,8 @@ object EditGraphGpuBridge {
     const val SHADER_KIND_BLOOM_GLOW = 12
     const val SHADER_KIND_HALATION = 13
     const val SHADER_KIND_CHROMATIC_ABERRATION = 14
+    const val SHADER_KIND_HEAL_RETOUCH = 15
+    const val SHADER_KIND_SELECTIVE_POINTS = 16
 
     fun compile(
         graph: EditGraph?,
@@ -155,9 +228,14 @@ object EditGraphGpuBridge {
         var runningH = sourceHeight.coerceAtLeast(1)
         for (node in graph.nodes) {
             if (!node.isEnabled || node.clampedOpacity <= 0.001f) continue
+            val cumulativeFp = diff.cumulativeFingerprints[node.id] ?: 0L
+            if (node.kind == EditNodeKind.HEAL_RETOUCH) {
+                compiled.addAll(compileHealPasses(node, cumulativeFp))
+                continue
+            }
             val gpuNode = compileNode(
                 node = node,
-                cumulativeFp = diff.cumulativeFingerprints[node.id] ?: 0L,
+                cumulativeFp = cumulativeFp,
                 inputWidth = runningW,
                 inputHeight = runningH,
                 applyCropWindow = applyCropWindow
@@ -176,7 +254,68 @@ object EditGraphGpuBridge {
         )
     }
 
+    private fun compileHealPasses(
+        node: EditNode,
+        cumulativeFp: Long
+    ): List<CompiledGpuNode> {
+        val params = HealingNodeParams.fromNode(node)
+        if (params.isNeutral() && node.blendMode.shaderId == 0) return emptyList()
+        val mask = compileMask(node)
+        val chunks = params.strokes.chunked(HealingEngine.MAX_GPU_STROKES_PER_PASS)
+        return chunks.mapIndexed { chunkIndex, chunk ->
+            val payload = packHealChunk(chunk)
+            val passFp = if (chunkIndex == 0) cumulativeFp else (cumulativeFp xor (chunkIndex.toLong() * -7046029254386353131L))
+            CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_HEAL_RETOUCH,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = chunk.size.toFloat(),
+                p1 = 0f,
+                p2 = 0f,
+                p3 = 0f,
+                healPayload = payload,
+                mask = mask,
+                cumulativeFingerprint = passFp
+            )
+        }
+    }
+
+    private fun packHealChunk(strokes: List<HealStroke>): HealStrokeGpuPayload {
+        val count = strokes.size.coerceAtMost(HealingEngine.MAX_GPU_STROKES_PER_PASS)
+        val geom = FloatArray(count * 4)
+        val patch = FloatArray(count * 4)
+        val meta = FloatArray(count * 4)
+        for (i in 0 until count) {
+            val s = strokes[i].sanitized()
+            val o = i * 4
+            geom[o] = s.targetX
+            geom[o + 1] = s.targetY
+            geom[o + 2] = s.endX
+            geom[o + 3] = s.endY
+            patch[o] = s.sourceOffsetX
+            patch[o + 1] = s.sourceOffsetY
+            patch[o + 2] = s.radius
+            patch[o + 3] = s.feather
+            meta[o] = s.opacity
+            meta[o + 1] = s.mode.shaderId.toFloat()
+            meta[o + 2] = 0f
+            meta[o + 3] = 0f
+        }
+        return HealStrokeGpuPayload(count = count, geomVec4 = geom, patchVec4 = patch, metaVec4 = meta)
+    }
+
     private fun compileMask(node: EditNode): MaskGpuPayload {
+        val stack = node.maskStack?.sanitized()
+        if (stack != null && stack.hasActiveMask) {
+            return MaskGpuPayload(
+                maskType = 0,
+                inverted = if (stack.inverted) 1f else 0f,
+                feather = 0.5f,
+                maskStack = stack,
+                maskStackFingerprint = MaskEngine.computeMaskStackFingerprint(stack)
+            )
+        }
         val ref = node.maskRef ?: return MaskGpuPayload()
         val preset = StudioMaskPreset.fromMaskReference(ref)
         if (preset == StudioMaskPreset.NONE) return MaskGpuPayload()
@@ -527,6 +666,51 @@ object EditGraphGpuBridge {
                     p1 = ca.blueYellowShift,
                     p2 = ca.defringeAmount,
                     p3 = 0f,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.SELECTIVE_POINTS -> {
+                val sel = SelectivePointsNodeParams.fromNode(node)
+                val activePts = sel.points.filter { !it.isNeutral() }.take(SelectiveControlPointEngine.MAX_POINTS)
+                if (activePts.isEmpty() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                val count = activePts.size
+                val geom = FloatArray(count * 4)
+                val smp = FloatArray(count * 4)
+                val adj = FloatArray(count * 4)
+                for (i in 0 until count) {
+                    val pt = activePts[i].sanitized()
+                    val o = i * 4
+                    geom[o] = pt.centerX
+                    geom[o + 1] = pt.centerY
+                    geom[o + 2] = pt.radius
+                    geom[o + 3] = pt.affinityStrength
+                    smp[o] = pt.sampleR
+                    smp[o + 1] = pt.sampleG
+                    smp[o + 2] = pt.sampleB
+                    smp[o + 3] = pt.warmth
+                    adj[o] = pt.brightness
+                    adj[o + 1] = pt.contrast
+                    adj[o + 2] = pt.saturation
+                    adj[o + 3] = pt.structure
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_SELECTIVE_POINTS,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = count.toFloat(),
+                    p1 = 0f,
+                    p2 = 0f,
+                    p3 = 0f,
+                    selectivePayload = SelectivePointsGpuPayload(
+                        count = count,
+                        geomVec4 = geom,
+                        sampleVec4 = smp,
+                        adjVec4 = adj
+                    ),
                     mask = mask,
                     cumulativeFingerprint = cumulativeFp
                 )

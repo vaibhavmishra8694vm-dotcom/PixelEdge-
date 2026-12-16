@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Adjust
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Brightness7
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.LensBlur
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
@@ -148,6 +150,20 @@ object StudioToolCatalog {
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX, ToolHubCategory.REFINE)
         ),
         StudioToolDescriptor(
+            kind = EditNodeKind.HEAL_RETOUCH,
+            title = "Heal & Clone",
+            subtitle = "Spot & Patch Retouch",
+            keywords = "heal healing spot blemish dust remove clone stamp patch retouch skin repair",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.SELECTIVE_POINTS,
+            title = "Selective",
+            subtitle = "U-Point Local Pins",
+            keywords = "selective u-point control point local adjustment pin brightness contrast saturation structure warmth",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.REFINE, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
             kind = EditNodeKind.NOISE_REDUCTION,
             title = "Denoise",
             subtitle = "Luma & Chroma NR",
@@ -213,6 +229,8 @@ private fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
     EditNodeKind.SHARPEN_DETAIL -> Icons.Rounded.CenterFocusStrong
     EditNodeKind.FILM_GRAIN -> Icons.Rounded.Grain
     EditNodeKind.CROP_TRANSFORM -> Icons.Rounded.Crop
+    EditNodeKind.HEAL_RETOUCH -> Icons.Rounded.Healing
+    EditNodeKind.SELECTIVE_POINTS -> Icons.Rounded.Adjust
     EditNodeKind.NOISE_REDUCTION -> Icons.Rounded.BlurOn
     EditNodeKind.DEHAZE -> Icons.Rounded.WbCloudy
     EditNodeKind.CHROMATIC_ABERRATION -> Icons.Rounded.LensBlur
@@ -364,7 +382,7 @@ fun EditorToolHubSheet(
                             tool = tool,
                             isActive = isActive,
                             isEdited = isEdited,
-                            hasMask = existingNode?.maskRef != null,
+                            hasMask = existingNode?.hasAnyMask == true,
                             onClick = {
                                 onSelectTool(tool.kind)
                                 onDismiss()

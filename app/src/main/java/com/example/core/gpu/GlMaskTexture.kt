@@ -1,0 +1,194 @@
+package com.example.core.gpu
+
+import android.opengl.GLES30
+import com.example.core.imaging.MaskBrushStroke
+import com.example.core.imaging.MaskEngine
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Bounded LRU GPU texture cache for anti-aliased freehand brush/eraser mask layers
+ * (`GL_R16F` when half-float linear filtering is supported, falling back cleanly to `GL_RGBA8`).
+ * Also owns a persistent 1x1 white fallback texture so mask samplers are always safely bound.
+ */
+internal class GlMaskTextureCache(
+    private val maxEntries: Int = 4
+) {
+    private data class BrushTexEntry(
+        val textureId: Int,
+        val width: Int,
+        val height: Int
+    )
+
+    private var fallbackWhiteTexId: Int = 0
+    private val lru = object : LinkedHashMap<Long, BrushTexEntry>(maxEntries + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, BrushTexEntry>?): Boolean {
+            if (size > maxEntries && eldest != null) {
+                GLES30.glDeleteTextures(1, intArrayOf(eldest.value.textureId), 0)
+                return true
+            }
+            return false
+        }
+    }
+
+    fun getFallbackWhiteTextureId(): Int {
+        if (fallbackWhiteTexId == 0) {
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            fallbackWhiteTexId = ids[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fallbackWhiteTexId)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            val white = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
+                put(0xFF.toByte())
+                put(0xFF.toByte())
+                put(0xFF.toByte())
+                put(0xFF.toByte())
+                position(0)
+            }
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, 1, 1, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, white
+            )
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        }
+        return fallbackWhiteTexId
+    }
+
+    fun acquireBrushTexture(
+        strokes: List<MaskBrushStroke>,
+        width: Int,
+        height: Int,
+        fullImageAspect: Float,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): Int {
+        val w = width.coerceIn(32, 1024)
+        val h = height.coerceIn(32, 1024)
+        val key = computeKey(strokes, w, h, fullImageAspect, uvLeft, uvTop, uvWidth, uvHeight)
+        lru[key]?.let { return it.textureId }
+
+        val alphaFloats = MaskEngine.rasterizeBrushLayer(
+            strokes = strokes,
+            width = w,
+            height = h,
+            fullImageAspect = fullImageAspect,
+            uvLeft = uvLeft,
+            uvTop = uvTop,
+            uvWidth = uvWidth,
+            uvHeight = uvHeight
+        )
+
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        val uploadedHalfFloat = preferHalfFloat && tryUploadR16F(alphaFloats, w, h)
+        if (!uploadedHalfFloat) {
+            uploadAsRgba8(alphaFloats, w, h)
+        }
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+
+        lru[key] = BrushTexEntry(texId, w, h)
+        return texId
+    }
+
+    fun releaseAll() {
+        for (entry in lru.values) {
+            if (entry.textureId != 0) {
+                GLES30.glDeleteTextures(1, intArrayOf(entry.textureId), 0)
+            }
+        }
+        lru.clear()
+        if (fallbackWhiteTexId != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(fallbackWhiteTexId), 0)
+            fallbackWhiteTexId = 0
+        }
+    }
+
+    private fun tryUploadR16F(floats: FloatArray, width: Int, height: Int): Boolean {
+        val fb = ByteBuffer.allocateDirect(floats.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply {
+                put(floats)
+                position(0)
+            }
+        GLES30.glGetError()
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_R16F,
+            width,
+            height,
+            0,
+            GLES30.GL_RED,
+            GLES30.GL_FLOAT,
+            fb
+        )
+        return GLES30.glGetError() == GLES30.GL_NO_ERROR
+    }
+
+    private fun uploadAsRgba8(floats: FloatArray, width: Int, height: Int) {
+        val bytes = ByteArray(floats.size * 4)
+        for (i in floats.indices) {
+            val v = floats[i]
+            val b = if (v.isFinite()) ((v.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)).toByte() else 0
+            val o = i * 4
+            bytes[o] = b
+            bytes[o + 1] = b
+            bytes[o + 2] = b
+            bytes[o + 3] = 0xFF.toByte()
+        }
+        val bb = ByteBuffer.allocateDirect(bytes.size)
+            .order(ByteOrder.nativeOrder())
+            .apply {
+                put(bytes)
+                position(0)
+            }
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RGBA8,
+            width,
+            height,
+            0,
+            GLES30.GL_RGBA,
+            GLES30.GL_UNSIGNED_BYTE,
+            bb
+        )
+    }
+
+    private fun computeKey(
+        strokes: List<MaskBrushStroke>,
+        width: Int,
+        height: Int,
+        aspect: Float,
+        uvLeft: Float,
+        uvTop: Float,
+        uvWidth: Float,
+        uvHeight: Float
+    ): Long {
+        var h = MaskEngine.computeBrushLayerFingerprint(strokes)
+        h = h * 31L + width.toLong()
+        h = h * 31L + height.toLong()
+        h = h * 31L + aspect.toBits().toLong()
+        h = h * 31L + uvLeft.toBits().toLong()
+        h = h * 31L + uvTop.toBits().toLong()
+        h = h * 31L + uvWidth.toBits().toLong()
+        h = h * 31L + uvHeight.toBits().toLong()
+        return h
+    }
+}

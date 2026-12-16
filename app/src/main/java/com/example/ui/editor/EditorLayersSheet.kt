@@ -20,13 +20,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,14 +57,16 @@ import com.example.core.graph.BlendMode
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
-import com.example.core.imaging.StudioMaskPreset
+import com.example.core.graph.EditNodeKind
+import com.example.core.imaging.MaskCombineMode
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Full Edit Stack & Layers modal sheet showing every non-destructive EditNode in evaluation order,
- * with enable/bypass switches, mask badges, reorder controls, blend modes, node/full reset,
- * and .pxe recipe export/import.
+ * with enable/bypass switches, layer opacity, delete layer, blend modes, reorder controls,
+ * selective mask stack management (via [NodeMasksSection]), and .pxe recipe export/import.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,11 +77,23 @@ fun EditorLayersSheet(
     showBeforeOriginal: Boolean,
     onSelectNode: (EditNodeId) -> Unit,
     onToggleNodeEnabled: (EditNodeId) -> Unit,
+    onAdjustNodeOpacity: (EditNodeId, Float) -> Unit,
+    onRemoveNode: (EditNodeId) -> Unit,
     onSetBlendMode: (EditNodeId, BlendMode) -> Unit,
     onMoveNode: (EditNodeId, Int) -> Unit,
     onResetNode: (EditNodeId) -> Unit,
     onResetAll: () -> Unit,
     onToggleBeforeAfter: () -> Unit,
+    onEditNodeMask: (EditNodeId, String?) -> Unit,
+    onRefineNodeMask: (EditNodeId) -> Unit,
+    onToggleMaskComponentEnabled: (EditNodeId, String) -> Unit,
+    onToggleMaskComponentInverted: (EditNodeId, String) -> Unit,
+    onSetMaskComponentCombineMode: (EditNodeId, String, MaskCombineMode) -> Unit,
+    onDuplicateMaskComponent: (EditNodeId, String) -> Unit,
+    onRemoveMaskComponent: (EditNodeId, String) -> Unit,
+    onToggleGlobalMaskInverted: (EditNodeId) -> Unit,
+    onAdjustGlobalMaskOpacity: (EditNodeId, Float) -> Unit,
+    onClearNodeMask: (EditNodeId) -> Unit,
     onExportRecipe: () -> Unit,
     onImportRecipe: () -> Unit,
     onDismiss: () -> Unit
@@ -92,6 +110,7 @@ fun EditorLayersSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 6.dp)
                 .testTag("editor_layers_sheet"),
@@ -118,19 +137,20 @@ fun EditorLayersSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 230.dp)
+                    .heightIn(min = 110.dp, max = 210.dp)
             ) {
                 itemsIndexed(graph.nodes, key = { _, node -> node.id.value }) { index, node ->
                     val isSelected = selectedNode?.id == node.id
                     val isEdited = EditorGestureEngine.isNodeEdited(node)
-                    val maskPreset = StudioMaskPreset.fromMaskReference(node.maskRef)
+                    val maskStack = node.effectiveMaskStack()
+                    val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
                     LayerStackRow(
                         index = index,
                         totalCount = graph.nodes.size,
                         node = node,
                         isSelected = isSelected,
                         isEdited = isEdited,
-                        maskLabel = if (maskPreset != StudioMaskPreset.NONE) maskPreset.displayName else null,
+                        maskLabel = maskLabel,
                         onSelect = { onSelectNode(node.id) },
                         onToggleEnabled = { onToggleNodeEnabled(node.id) },
                         onMoveUp = { onMoveNode(node.id, -1) },
@@ -149,21 +169,81 @@ fun EditorLayersSheet(
                     Text(
                         text = "${selectedNode.label.uppercase(Locale.US)}  •  ${stringResource(R.string.editor_blend_mode)}",
                         style = MonoBadgeStyle,
-                        color = Color(0xFF9AA2B1)
+                        color = Color(0xFF9AA2B1),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    TextButton(
-                        onClick = { onResetNode(selectedNode.id) },
-                        modifier = Modifier.testTag("editor_node_reset_button")
-                    ) {
-                        Text(stringResource(R.string.editor_reset_node))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { onResetNode(selectedNode.id) },
+                            modifier = Modifier.testTag("editor_node_reset_button")
+                        ) {
+                            Text(stringResource(R.string.editor_reset_node))
+                        }
+                        if (graph.nodes.size > 1) {
+                            IconButton(
+                                onClick = { onRemoveNode(selectedNode.id) },
+                                modifier = Modifier.testTag("editor_node_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.editor_layers_delete_node),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
+
+                // Per-layer Opacity stepper & Blend Modes
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (selectedNode.kind != EditNodeKind.CROP_TRANSFORM) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF171B24),
+                            border = BorderStroke(1.dp, Color(0xFF282F3D))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { onAdjustNodeOpacity(selectedNode.id, -0.10f) },
+                                    modifier = Modifier.testTag("editor_node_opacity_dec")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Remove,
+                                        contentDescription = "Decrease ${stringResource(R.string.editor_layers_node_opacity)}",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "OP ${(selectedNode.clampedOpacity * 100f).roundToInt()}%",
+                                    style = MonoBadgeStyle,
+                                    color = Color(0xFFE5E7EB)
+                                )
+                                IconButton(
+                                    onClick = { onAdjustNodeOpacity(selectedNode.id, +0.10f) },
+                                    modifier = Modifier.testTag("editor_node_opacity_inc")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Increase ${stringResource(R.string.editor_layers_node_opacity)}",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     BlendMode.entries.forEach { mode ->
                         FilterChip(
                             selected = selectedNode.blendMode == mode,
@@ -172,6 +252,35 @@ fun EditorLayersSheet(
                             modifier = Modifier.testTag("editor_blend_${mode.name.lowercase(Locale.US)}")
                         )
                     }
+                }
+
+                // Selective Masks management section for maskable nodes
+                if (selectedNode.kind != EditNodeKind.CROP_TRANSFORM) {
+                    HorizontalDivider(color = Color(0xFF252B37))
+                    NodeMasksSection(
+                        node = selectedNode,
+                        maskStack = selectedNode.effectiveMaskStack(),
+                        onEditMask = { compId ->
+                            onDismiss()
+                            onEditNodeMask(selectedNode.id, compId)
+                        },
+                        onRefineMask = {
+                            onDismiss()
+                            onRefineNodeMask(selectedNode.id)
+                        },
+                        onToggleComponentEnabled = { compId -> onToggleMaskComponentEnabled(selectedNode.id, compId) },
+                        onToggleComponentInverted = { compId -> onToggleMaskComponentInverted(selectedNode.id, compId) },
+                        onCycleCombineMode = { comp ->
+                            val modes = MaskCombineMode.entries
+                            val next = modes[(modes.indexOf(comp.combineMode) + 1) % modes.size]
+                            onSetMaskComponentCombineMode(selectedNode.id, comp.id, next)
+                        },
+                        onDuplicateComponent = { compId -> onDuplicateMaskComponent(selectedNode.id, compId) },
+                        onRemoveComponent = { compId -> onRemoveMaskComponent(selectedNode.id, compId) },
+                        onToggleGlobalInverted = { onToggleGlobalMaskInverted(selectedNode.id) },
+                        onAdjustGlobalOpacity = { delta -> onAdjustGlobalMaskOpacity(selectedNode.id, delta) },
+                        onClearMask = { onClearNodeMask(selectedNode.id) }
+                    )
                 }
             }
 
@@ -295,7 +404,7 @@ private fun LayerStackRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isEdited) {
+                    if (isEdited && node.isEnabled) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
@@ -304,14 +413,24 @@ private fun LayerStackRow(
                         )
                     }
                 }
+                val opPct = (node.clampedOpacity * 100f).roundToInt()
                 val meta = buildString {
                     append("#${index + 1} • ${node.blendMode.displayName}")
+                    if (!node.isEnabled) {
+                        append(" • Bypassed")
+                    } else if (opPct < 100) {
+                        append(" • Op $opPct%")
+                    }
                     if (maskLabel != null) append(" • Mask: $maskLabel")
                 }
                 Text(
                     text = meta,
                     style = MonoBadgeStyle,
-                    color = if (maskLabel != null) Color(0xFF38BDF8) else Color(0xFF8B94A6),
+                    color = when {
+                        !node.isEnabled -> Color(0xFF6B7280)
+                        maskLabel != null -> Color(0xFF38BDF8)
+                        else -> Color(0xFF8B94A6)
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -319,9 +438,7 @@ private fun LayerStackRow(
             IconButton(
                 onClick = onMoveUp,
                 enabled = index > 0,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("layer_move_up_${node.id.value}")
+                modifier = Modifier.testTag("layer_move_up_${node.id.value}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
@@ -333,9 +450,7 @@ private fun LayerStackRow(
             IconButton(
                 onClick = onMoveDown,
                 enabled = index < totalCount - 1,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("layer_move_down_${node.id.value}")
+                modifier = Modifier.testTag("layer_move_down_${node.id.value}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowDownward,

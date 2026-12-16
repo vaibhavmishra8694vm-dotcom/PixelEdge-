@@ -8,6 +8,10 @@ import com.example.core.graph.PxeRecipeCodec
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
 import com.example.core.imaging.HslBand
+import com.example.core.imaging.MaskBrushSettings
+import com.example.core.imaging.MaskBrushStroke
+import com.example.core.imaging.MaskRefinementParams
+import com.example.core.imaging.MaskToolMode
 
 /**
  * Encapsulates SavedStateHandle persistence for process-death and configuration-change
@@ -85,18 +89,101 @@ internal class EditorSavedStateStore(
         handle[KEY_SHOW_CROP_FRAME_OVERLAY] = show
     }
 
+    fun restoreSelectedHealStrokeIndex(): Int =
+        handle.get<Int>(KEY_SELECTED_HEAL_STROKE_INDEX) ?: -1
+
+    fun saveSelectedHealStrokeIndex(index: Int) {
+        handle[KEY_SELECTED_HEAL_STROKE_INDEX] = index
+    }
+
+    fun restoreShowHealPinsOverlay(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_HEAL_PINS_OVERLAY) ?: true
+
+    fun saveShowHealPinsOverlay(show: Boolean) {
+        handle[KEY_SHOW_HEAL_PINS_OVERLAY] = show
+    }
+
+    fun restoreSelectedSelectivePointIndex(): Int =
+        handle.get<Int>(KEY_SELECTED_SELECTIVE_POINT_INDEX) ?: -1
+
+    fun saveSelectedSelectivePointIndex(index: Int) {
+        handle[KEY_SELECTED_SELECTIVE_POINT_INDEX] = index
+    }
+
+    fun restoreShowSelectivePinsOverlay(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_SELECTIVE_PINS_OVERLAY) ?: true
+
+    fun saveShowSelectivePinsOverlay(show: Boolean) {
+        handle[KEY_SHOW_SELECTIVE_PINS_OVERLAY] = show
+    }
+
+    fun restoreIsMaskEditingMode(): Boolean =
+        handle.get<Boolean>(KEY_IS_MASK_EDITING_MODE) ?: false
+
+    fun saveIsMaskEditingMode(active: Boolean) {
+        handle[KEY_IS_MASK_EDITING_MODE] = active
+    }
+
+    fun restoreActiveMaskTool(): MaskToolMode =
+        handle.get<String>(KEY_ACTIVE_MASK_TOOL)
+            ?.let { raw -> runCatching { MaskToolMode.valueOf(raw) }.getOrNull() }
+            ?: MaskToolMode.RADIAL
+
+    fun saveActiveMaskTool(tool: MaskToolMode) {
+        handle[KEY_ACTIVE_MASK_TOOL] = tool.name
+    }
+
+    fun restoreSelectedMaskComponentId(): String? =
+        handle.get<String>(KEY_SELECTED_MASK_COMPONENT_ID)?.takeIf { it.isNotBlank() }
+
+    fun saveSelectedMaskComponentId(componentId: String?) {
+        handle[KEY_SELECTED_MASK_COMPONENT_ID] = componentId
+    }
+
+    fun restoreMaskRefinementParamIndex(): Int =
+        (handle.get<Int>(KEY_MASK_REFINEMENT_PARAM_INDEX) ?: 0)
+            .coerceIn(0, MaskRefinementParams.PARAM_COUNT - 1)
+
+    fun saveMaskRefinementParamIndex(index: Int) {
+        handle[KEY_MASK_REFINEMENT_PARAM_INDEX] = index.coerceIn(0, MaskRefinementParams.PARAM_COUNT - 1)
+    }
+
+    fun restoreShowMaskOverlay(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_MASK_OVERLAY) ?: true
+
+    fun saveShowMaskOverlay(show: Boolean) {
+        handle[KEY_SHOW_MASK_OVERLAY] = show
+    }
+
+    fun restoreMaskBrushSettings(): MaskBrushSettings = MaskBrushSettings(
+        size = handle.get<Float>(KEY_MASK_BRUSH_SIZE) ?: MaskBrushStroke.DEFAULT_BRUSH_SIZE,
+        feather = handle.get<Float>(KEY_MASK_BRUSH_FEATHER) ?: MaskBrushStroke.DEFAULT_BRUSH_FEATHER,
+        flow = handle.get<Float>(KEY_MASK_BRUSH_FLOW) ?: MaskBrushStroke.DEFAULT_BRUSH_FLOW,
+        opacity = handle.get<Float>(KEY_MASK_BRUSH_OPACITY) ?: MaskBrushStroke.DEFAULT_BRUSH_OPACITY
+    ).sanitized()
+
+    fun saveMaskBrushSettings(settings: MaskBrushSettings) {
+        val clean = settings.sanitized()
+        handle[KEY_MASK_BRUSH_SIZE] = clean.size
+        handle[KEY_MASK_BRUSH_FEATHER] = clean.feather
+        handle[KEY_MASK_BRUSH_FLOW] = clean.flow
+        handle[KEY_MASK_BRUSH_OPACITY] = clean.opacity
+    }
+
     fun restoreSelectedParamIndex(
         graph: EditGraph,
         nodeId: EditNodeId?,
         curveChannel: CurveChannel,
         wheelZone: ColorWheelZone,
-        hslBand: HslBand
+        hslBand: HslBand,
+        selectivePointIndex: Int = -1
     ): Int = clampParamIndex(
         graph = graph,
         nodeId = nodeId,
         curveChannel = curveChannel,
         wheelZone = wheelZone,
         hslBand = hslBand,
+        selectivePointIndex = selectivePointIndex,
         requestedIndex = handle.get<Int>(KEY_SELECTED_PARAM_INDEX) ?: 0
     )
 
@@ -132,10 +219,17 @@ internal class EditorSavedStateStore(
         curveChannel: CurveChannel,
         wheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
         hslBand: HslBand = HslBand.RED,
+        selectivePointIndex: Int = -1,
         requestedIndex: Int
     ): Int {
         val node = graph.findNode(nodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return 0
-        val count = EditorGestureEngine.paramsForNode(node, curveChannel, wheelZone, hslBand).size
+        val count = EditorGestureEngine.paramsForNode(
+            node = node,
+            curveChannel = curveChannel,
+            wheelZone = wheelZone,
+            hslBand = hslBand,
+            selectivePointIndex = selectivePointIndex
+        ).size
         return requestedIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
     }
 
@@ -153,5 +247,18 @@ internal class EditorSavedStateStore(
         private const val KEY_VIEWPORT_PAN_X = "editor_viewport_pan_x"
         private const val KEY_VIEWPORT_PAN_Y = "editor_viewport_pan_y"
         private const val KEY_SHOW_CROP_FRAME_OVERLAY = "editor_show_crop_frame_overlay"
+        private const val KEY_SELECTED_HEAL_STROKE_INDEX = "editor_selected_heal_stroke_index"
+        private const val KEY_SHOW_HEAL_PINS_OVERLAY = "editor_show_heal_pins_overlay"
+        private const val KEY_SELECTED_SELECTIVE_POINT_INDEX = "editor_selected_selective_point_index"
+        private const val KEY_SHOW_SELECTIVE_PINS_OVERLAY = "editor_show_selective_pins_overlay"
+        private const val KEY_IS_MASK_EDITING_MODE = "editor_is_mask_editing_mode"
+        private const val KEY_ACTIVE_MASK_TOOL = "editor_active_mask_tool"
+        private const val KEY_SELECTED_MASK_COMPONENT_ID = "editor_selected_mask_component_id"
+        private const val KEY_MASK_REFINEMENT_PARAM_INDEX = "editor_mask_refinement_param_index"
+        private const val KEY_SHOW_MASK_OVERLAY = "editor_show_mask_overlay"
+        private const val KEY_MASK_BRUSH_SIZE = "editor_mask_brush_size"
+        private const val KEY_MASK_BRUSH_FEATHER = "editor_mask_brush_feather"
+        private const val KEY_MASK_BRUSH_FLOW = "editor_mask_brush_flow"
+        private const val KEY_MASK_BRUSH_OPACITY = "editor_mask_brush_opacity"
     }
 }

@@ -25,10 +25,24 @@ import com.example.core.imaging.CropAspectRatio
 import com.example.core.imaging.CurveChannel
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
+import com.example.core.imaging.HealMode
+import com.example.core.imaging.HealStroke
+import com.example.core.imaging.HealingEngine
+import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.LuminanceHistogram
+import com.example.core.imaging.MaskBrushPoint
+import com.example.core.imaging.MaskBrushStroke
+import com.example.core.imaging.MaskCombineMode
+import com.example.core.imaging.MaskComponent
+import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.MaskRefinementEngine
+import com.example.core.imaging.MaskRefinementParams
+import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.NormalizedCropRect
 import com.example.core.imaging.PyramidProxyGenerator
+import com.example.core.imaging.SelectiveControlPoint
+import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.ml.HardwareProfileInspector
 import com.example.data.repository.MediaRepository
@@ -79,6 +93,7 @@ class EditorViewModel(
     private val initialCurveChannel: CurveChannel = stateStore.restoreCurveChannel()
     private val initialWheelZone: ColorWheelZone = stateStore.restoreColorWheelZone()
     private val initialHslBand: HslBand = stateStore.restoreHslBand()
+    private val initialSelectiveIdx: Int = stateStore.restoreSelectedSelectivePointIndex()
 
     private val _uiState = MutableStateFlow(
         EditorUiState(
@@ -93,12 +108,23 @@ class EditorViewModel(
                 initialSelectedNodeId,
                 initialCurveChannel,
                 initialWheelZone,
-                initialHslBand
+                initialHslBand,
+                initialSelectiveIdx
             ),
             interactionMode = stateStore.restoreInteractionMode(),
             viewport = stateStore.restoreViewport(),
             activeSheet = stateStore.restoreActiveSheet(),
-            showCropFrameOverlay = stateStore.restoreShowCropFrameOverlay()
+            showCropFrameOverlay = stateStore.restoreShowCropFrameOverlay(),
+            selectedHealStrokeIndex = stateStore.restoreSelectedHealStrokeIndex(),
+            showHealPinsOverlay = stateStore.restoreShowHealPinsOverlay(),
+            selectedSelectivePointIndex = initialSelectiveIdx,
+            showSelectivePinsOverlay = stateStore.restoreShowSelectivePinsOverlay(),
+            isMaskEditingMode = stateStore.restoreIsMaskEditingMode(),
+            activeMaskTool = stateStore.restoreActiveMaskTool(),
+            selectedMaskComponentId = stateStore.restoreSelectedMaskComponentId(),
+            activeMaskRefinementParamIndex = stateStore.restoreMaskRefinementParamIndex(),
+            showMaskOverlay = stateStore.restoreShowMaskOverlay(),
+            maskBrushSettings = stateStore.restoreMaskBrushSettings()
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -230,6 +256,7 @@ class EditorViewModel(
                 curveChannel = currentState.selectedCurveChannel,
                 wheelZone = currentState.selectedColorWheelZone,
                 hslBand = currentState.selectedHslBand,
+                selectivePointIndex = currentState.selectedSelectivePointIndex,
                 requestedIndex = currentState.selectedParamIndex
             )
         } else {
@@ -237,11 +264,18 @@ class EditorViewModel(
         }
         stateStore.saveSelectedNode(nodeId, nextParamIndex)
         stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        val node = currentState.historyState.currentGraph.findNode(nodeId)
+        val exitMask = node?.kind == EditNodeKind.CROP_TRANSFORM
+        val nextMaskCompId = if (exitMask) null else node?.effectiveMaskStack()?.components?.lastOrNull()?.id
+        if (exitMask) stateStore.saveIsMaskEditingMode(false)
+        stateStore.saveSelectedMaskComponentId(nextMaskCompId)
         _uiState.update { state ->
             state.copy(
                 selectedNodeId = nodeId,
                 selectedParamIndex = nextParamIndex,
                 interactionMode = EditorInteractionMode.TUNE,
+                isMaskEditingMode = if (exitMask) false else state.isMaskEditingMode,
+                selectedMaskComponentId = nextMaskCompId,
                 gestureOverlay = state.gestureOverlay.copy(showParamHud = true)
             )
         }
@@ -254,6 +288,7 @@ class EditorViewModel(
             historyManager.commit(nextGraph, actionLabel = "Add ${kind.displayName}")
             syncHistoryToUiState(scheduleAutoSave = true)
         }
+        exitMaskMode()
         selectNode(targetId)
         openSheet(EditorActiveSheet.NONE)
     }
@@ -266,6 +301,7 @@ class EditorViewModel(
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
             hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex,
             requestedIndex = index
         )
         stateStore.saveSelectedParamIndex(clamped)
@@ -286,6 +322,7 @@ class EditorViewModel(
             curveChannel = channel,
             wheelZone = state.selectedColorWheelZone,
             hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex,
             requestedIndex = state.selectedParamIndex
         )
         stateStore.saveSelectedParamIndex(clamped)
@@ -307,6 +344,7 @@ class EditorViewModel(
             curveChannel = state.selectedCurveChannel,
             wheelZone = zone,
             hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex,
             requestedIndex = state.selectedParamIndex
         )
         stateStore.saveSelectedParamIndex(clamped)
@@ -328,6 +366,7 @@ class EditorViewModel(
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
             hslBand = band,
+            selectivePointIndex = state.selectedSelectivePointIndex,
             requestedIndex = state.selectedParamIndex
         )
         stateStore.saveSelectedParamIndex(clamped)
@@ -350,10 +389,18 @@ class EditorViewModel(
             node = node,
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
-            hslBand = state.selectedHslBand
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex
         )
         val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
-        val nextGraph = EditorGraphMutations.applyParamValue(graph, node, spec, state.selectedCurveChannel, value)
+        val nextGraph = EditorGraphMutations.applyParamValue(
+            graph = graph,
+            node = node,
+            spec = spec,
+            curveChannel = state.selectedCurveChannel,
+            value = value,
+            selectivePointIndex = state.selectedSelectivePointIndex
+        )
         historyManager.commit(nextGraph, actionLabel = "${node.label}: ${spec.label}", coalesceSameAction = true)
         syncHistoryToUiState(scheduleAutoSave = true)
     }
@@ -366,15 +413,17 @@ class EditorViewModel(
             node = node,
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
-            hslBand = state.selectedHslBand
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex
         )
         val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
         val nextGraph = EditorGraphMutations.applyParamValue(
-            graph,
-            node,
-            spec,
-            state.selectedCurveChannel,
-            spec.defaultValue
+            graph = graph,
+            node = node,
+            spec = spec,
+            curveChannel = state.selectedCurveChannel,
+            value = spec.defaultValue,
+            selectivePointIndex = state.selectedSelectivePointIndex
         )
         historyManager.commit(nextGraph, actionLabel = "Reset ${spec.label}")
         syncHistoryToUiState(scheduleAutoSave = true)
@@ -539,6 +588,290 @@ class EditorViewModel(
         }
     }
 
+    fun addHealStroke(startU: Float, startV: Float, endU: Float, endV: Float) {
+        val currentGraph = historyManager.state().currentGraph
+        val healNode = activeHealNode(currentGraph) ?: return
+        val brush = HealingNodeParams.fromNode(healNode).brush
+        val bitmap = activeProxyBitmap
+        viewModelScope.launch {
+            val (ox, oy) = withContext(Dispatchers.Default) {
+                HealingEngine.findBestSourceOffset(
+                    targetX = startU,
+                    targetY = startV,
+                    endX = endU,
+                    endY = endV,
+                    radius = brush.radius,
+                    bitmap = bitmap
+                )
+            }
+            val latestGraph = historyManager.state().currentGraph
+            val latestHealNode = activeHealNode(latestGraph) ?: return@launch
+            val stroke = HealStroke(
+                targetX = startU,
+                targetY = startV,
+                endX = endU,
+                endY = endV,
+                sourceOffsetX = ox,
+                sourceOffsetY = oy,
+                radius = brush.radius,
+                feather = brush.feather,
+                opacity = brush.opacity,
+                mode = brush.mode,
+                isManualSource = false
+            ).sanitized()
+            val (nextGraph, newIdx) = EditorGraphMutations.addHealStroke(latestGraph, latestHealNode.id, stroke)
+            historyManager.commit(nextGraph, actionLabel = "${brush.mode.displayName} Spot")
+            stateStore.saveSelectedHealStrokeIndex(newIdx)
+            _uiState.update {
+                it.copy(
+                    selectedHealStrokeIndex = newIdx,
+                    gestureOverlay = it.gestureOverlay.copy(hasInteractedWithGesture = true)
+                )
+            }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun updateHealStrokeSource(strokeIndex: Int, sourceU: Float, sourceV: Float) {
+        val currentGraph = historyManager.state().currentGraph
+        val healNode = activeHealNode(currentGraph) ?: return
+        val nextGraph = EditorGraphMutations.updateHealStroke(currentGraph, healNode.id, strokeIndex) { stroke ->
+            stroke.withSourceCenter(sourceU, sourceV)
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Adjust Heal Source", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun selectHealStroke(index: Int) {
+        stateStore.saveSelectedHealStrokeIndex(index)
+        _uiState.update { it.copy(selectedHealStrokeIndex = index) }
+    }
+
+    fun deleteSelectedHealStroke() {
+        val currentGraph = historyManager.state().currentGraph
+        val healNode = activeHealNode(currentGraph) ?: return
+        val targetIndex = _uiState.value.selectedHealStrokeIndex.takeIf { it >= 0 }
+        val (nextGraph, nextSelected) = EditorGraphMutations.removeHealStroke(currentGraph, healNode.id, targetIndex)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Remove Heal Spot")
+            stateStore.saveSelectedHealStrokeIndex(nextSelected)
+            _uiState.update { it.copy(selectedHealStrokeIndex = nextSelected) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun setHealMode(mode: HealMode) {
+        val currentGraph = historyManager.state().currentGraph
+        val healNode = activeHealNode(currentGraph) ?: return
+        val nextGraph = EditorGraphMutations.updateHealBrushSettings(currentGraph, healNode.id) {
+            it.copy(mode = mode)
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Retouch Mode: ${mode.displayName}")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun adjustHealBrush(
+        radiusDelta: Float = 0f,
+        featherDelta: Float = 0f,
+        opacityDelta: Float = 0f
+    ) {
+        val currentGraph = historyManager.state().currentGraph
+        val healNode = activeHealNode(currentGraph) ?: return
+        val nextGraph = EditorGraphMutations.updateHealBrushSettings(currentGraph, healNode.id) { brush ->
+            brush.copy(
+                radius = brush.radius + radiusDelta,
+                feather = brush.feather + featherDelta,
+                opacity = brush.opacity + opacityDelta
+            )
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Heal Brush", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun toggleHealPinsOverlay() {
+        val next = !_uiState.value.showHealPinsOverlay
+        stateStore.saveShowHealPinsOverlay(next)
+        _uiState.update { it.copy(showHealPinsOverlay = next) }
+    }
+
+    private fun activeHealNode(graph: EditGraph) =
+        graph.findNode(_uiState.value.selectedNodeId ?: EditNodeId(""))
+            ?.takeIf { it.kind == EditNodeKind.HEAL_RETOUCH }
+            ?: graph.nodes.firstOrNull { it.kind == EditNodeKind.HEAL_RETOUCH }
+
+    private fun activeSelectiveNode(graph: EditGraph) =
+        graph.findNode(_uiState.value.selectedNodeId ?: EditNodeId(""))
+            ?.takeIf { it.kind == EditNodeKind.SELECTIVE_POINTS }
+            ?: graph.nodes.firstOrNull { it.kind == EditNodeKind.SELECTIVE_POINTS }
+
+    /**
+     * Samples the average linear working-space RGB at displayed canvas UV `(u, v)`, automatically
+     * inverting any active enabled CROP_TRANSFORM geometry (crop window, rotation, flip, straighten,
+     * lens distortion) so eyedropper and U-Point color affinity match the GPU scene shader 1:1.
+     */
+    fun sampleLinearColorAtCanvasUv(u: Float, v: Float): Triple<Float, Float, Float> {
+        val bitmap = activeProxyBitmap ?: return Triple(0.18f, 0.18f, 0.18f)
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            return Triple(0.18f, 0.18f, 0.18f)
+        }
+        val graph = historyManager.state().currentGraph
+        val cropNode = graph.nodes.firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled }
+        val (srcU, srcV) = if (cropNode != null) {
+            val g = GeometryTransformParams.fromNode(cropNode)
+            if (g.isNeutral(ignoreCropWindow = false)) {
+                u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
+            } else {
+                val payload = GeometryTransformEngine.compileForGpu(
+                    params = g,
+                    inputWidth = bitmap.width,
+                    inputHeight = bitmap.height,
+                    applyCropWindow = true
+                )
+                GeometryTransformEngine.mapOutputUvToInputUv(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f), payload)
+                    ?: (u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f))
+            }
+        } else {
+            u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
+        }
+        val (lr, lg, lb) = MaskEngine.sampleAverageLinearRgbFromBitmap(bitmap, srcU, srcV)
+        val mat = (_uiState.value.canvasState as? EditorCanvasState.Ready)
+            ?.colorTransform
+            ?.inputToWorkingMatrix3x3
+        if (mat != null && mat.size == 9) {
+            val wr = (mat[0] * lr + mat[3] * lg + mat[6] * lb).coerceAtLeast(0f)
+            val wg = (mat[1] * lr + mat[4] * lg + mat[7] * lb).coerceAtLeast(0f)
+            val wb = (mat[2] * lr + mat[5] * lg + mat[8] * lb).coerceAtLeast(0f)
+            return Triple(wr, wg, wb)
+        }
+        return Triple(lr, lg, lb)
+    }
+
+    fun addSelectivePointAt(u: Float, v: Float) {
+        val currentGraph = historyManager.state().currentGraph
+        val selNode = activeSelectiveNode(currentGraph) ?: return
+        val (sr, sg, sb) = sampleLinearColorAtCanvasUv(u, v)
+        val point = SelectiveControlPoint(
+            centerX = u.coerceIn(0f, 1f),
+            centerY = v.coerceIn(0f, 1f),
+            sampleR = sr,
+            sampleG = sg,
+            sampleB = sb
+        )
+        val (nextGraph, newIdx) = EditorGraphMutations.addSelectivePoint(currentGraph, selNode.id, point)
+        if (newIdx >= 0) {
+            historyManager.commit(nextGraph, actionLabel = "Add U-Point P${newIdx + 1}")
+            stateStore.saveSelectedSelectivePointIndex(newIdx)
+            _uiState.update {
+                it.copy(
+                    selectedSelectivePointIndex = newIdx,
+                    gestureOverlay = it.gestureOverlay.copy(
+                        showParamHud = true,
+                        hasInteractedWithGesture = true
+                    )
+                )
+            }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun moveSelectivePoint(index: Int, u: Float, v: Float, resampleColor: Boolean = true) {
+        val currentGraph = historyManager.state().currentGraph
+        val selNode = activeSelectiveNode(currentGraph) ?: return
+        val sampled = if (resampleColor) sampleLinearColorAtCanvasUv(u, v) else null
+        val nextGraph = EditorGraphMutations.updateSelectivePoint(currentGraph, selNode.id, index) { pt ->
+            if (sampled != null) {
+                pt.copy(
+                    centerX = u.coerceIn(0f, 1f),
+                    centerY = v.coerceIn(0f, 1f),
+                    sampleR = sampled.first,
+                    sampleG = sampled.second,
+                    sampleB = sampled.third
+                )
+            } else {
+                pt.copy(centerX = u.coerceIn(0f, 1f), centerY = v.coerceIn(0f, 1f))
+            }
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Move U-Point P${index + 1}", coalesceSameAction = true)
+            stateStore.saveSelectedSelectivePointIndex(index)
+            _uiState.update { it.copy(selectedSelectivePointIndex = index) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun resizeSelectivePoint(index: Int, radius: Float) {
+        val currentGraph = historyManager.state().currentGraph
+        val selNode = activeSelectiveNode(currentGraph) ?: return
+        val nextGraph = EditorGraphMutations.updateSelectivePoint(currentGraph, selNode.id, index) { pt ->
+            pt.copy(radius = radius.coerceIn(SelectiveControlPoint.MIN_RADIUS, SelectiveControlPoint.MAX_RADIUS))
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Resize U-Point P${index + 1}", coalesceSameAction = true)
+            stateStore.saveSelectedSelectivePointIndex(index)
+            _uiState.update { it.copy(selectedSelectivePointIndex = index) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun selectSelectivePoint(index: Int) {
+        stateStore.saveSelectedSelectivePointIndex(index)
+        _uiState.update {
+            it.copy(
+                selectedSelectivePointIndex = index,
+                gestureOverlay = it.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun toggleSelectivePointEnabled(index: Int) {
+        val currentGraph = historyManager.state().currentGraph
+        val selNode = activeSelectiveNode(currentGraph) ?: return
+        val nextGraph = EditorGraphMutations.toggleSelectivePointEnabled(currentGraph, selNode.id, index)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Toggle U-Point P${index + 1}")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun duplicateSelectedSelectivePoint() {
+        val currentGraph = historyManager.state().currentGraph
+        val selNode = activeSelectiveNode(currentGraph) ?: return
+        val targetIdx = _uiState.value.selectedSelectivePointIndex
+        if (targetIdx < 0) return
+        val (nextGraph, dupIdx) = EditorGraphMutations.duplicateSelectivePoint(currentGraph, selNode.id, targetIdx)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Duplicate U-Point")
+            stateStore.saveSelectedSelectivePointIndex(dupIdx)
+            _uiState.update { it.copy(selectedSelectivePointIndex = dupIdx) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun removeSelectedSelectivePoint() {
+        val currentGraph = historyManager.state().currentGraph
+        val selNode = activeSelectiveNode(currentGraph) ?: return
+        val targetIdx = _uiState.value.selectedSelectivePointIndex.takeIf { it >= 0 }
+        val (nextGraph, nextSelected) = EditorGraphMutations.removeSelectivePoint(currentGraph, selNode.id, targetIdx)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Delete U-Point")
+            stateStore.saveSelectedSelectivePointIndex(nextSelected)
+            _uiState.update { it.copy(selectedSelectivePointIndex = nextSelected) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun toggleSelectivePinsOverlay() {
+        val next = !_uiState.value.showSelectivePinsOverlay
+        stateStore.saveShowSelectivePinsOverlay(next)
+        _uiState.update { it.copy(showSelectivePinsOverlay = next) }
+    }
+
     fun applyAutoToActiveNode() {
         val bitmap = activeProxyBitmap
         viewModelScope.launch {
@@ -569,12 +902,24 @@ class EditorViewModel(
             } else {
                 0f
             }
+            val autoHealSpots = if (activeNode.kind == EditNodeKind.HEAL_RETOUCH && bitmap != null && !bitmap.isRecycled) {
+                withContext(Dispatchers.Default) { HealingEngine.detectAutoDustSpots(bitmap) }
+            } else {
+                emptyList()
+            }
+            val selectiveRgb = if (activeNode.kind == EditNodeKind.SELECTIVE_POINTS) {
+                sampleLinearColorAtCanvasUv(0.5f, 0.5f)
+            } else {
+                Triple(0.18f, 0.18f, 0.18f)
+            }
             val (nextGraph, message) = EditorGraphMutations.applyAutoForNode(
                 graph = currentGraph,
                 node = activeNode,
                 histogram = hist,
                 wbSuggestion = wb,
-                autoStraightenDeg = straightenDeg
+                autoStraightenDeg = straightenDeg,
+                autoHealSpots = autoHealSpots,
+                defaultSelectiveCenterRgb = selectiveRgb
             )
             if (nextGraph != currentGraph) {
                 historyManager.commit(nextGraph, actionLabel = "Auto ${activeNode.label}")
@@ -596,6 +941,478 @@ class EditorViewModel(
         val label = current.findNode(nodeId)?.label ?: "Node"
         historyManager.commit(next, actionLabel = "$label Mask: ${preset.displayName}", coalesceSameAction = true)
         syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun enterMaskMode(nodeId: EditNodeId? = null, initialComponentId: String? = null) {
+        val currentGraph = historyManager.state().currentGraph
+        val targetNode = (nodeId?.let { currentGraph.findNode(it) })
+            ?: currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId(""))
+            ?: currentGraph.nodes.firstOrNull()
+            ?: return
+        if (targetNode.kind == EditNodeKind.CROP_TRANSFORM) {
+            viewModelScope.launch {
+                _effects.emit(EditorEffect.ShowMessage("Select a tone, color, detail, or effect layer to mask"))
+            }
+            return
+        }
+
+        val existingStack = targetNode.effectiveMaskStack()
+        val targetComp = existingStack?.findComponent(initialComponentId)
+            ?: existingStack?.components?.lastOrNull()
+
+        var nextGraph = currentGraph
+        val chosenCompId: String?
+        val chosenTool: MaskToolMode
+
+        if (targetComp != null) {
+            if (targetNode.maskStack == null && targetNode.maskRef != null) {
+                nextGraph = currentGraph.setNodeMaskStack(targetNode.id, existingStack)
+            }
+            chosenCompId = targetComp.id
+            chosenTool = EditorMaskMutations.toolModeForComponent(targetComp)
+        } else {
+            val defaultTool = _uiState.value.activeMaskTool.let {
+                if (it == MaskToolMode.ERASER || it == MaskToolMode.REFINE) MaskToolMode.BRUSH else it
+            }
+            val (addedGraph, newId) = EditorMaskMutations.addMaskComponent(currentGraph, targetNode.id, defaultTool)
+            nextGraph = addedGraph
+            chosenCompId = newId
+            chosenTool = defaultTool
+        }
+
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "${targetNode.label}: Add ${chosenTool.displayName} Mask")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+
+        stateStore.saveSelectedNode(targetNode.id, _uiState.value.selectedParamIndex)
+        stateStore.saveIsMaskEditingMode(true)
+        stateStore.saveActiveMaskTool(chosenTool)
+        stateStore.saveSelectedMaskComponentId(chosenCompId)
+        stateStore.saveActiveSheet(EditorActiveSheet.NONE)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        _uiState.update { state ->
+            state.copy(
+                selectedNodeId = targetNode.id,
+                isMaskEditingMode = true,
+                activeMaskTool = chosenTool,
+                selectedMaskComponentId = chosenCompId,
+                activeSheet = EditorActiveSheet.NONE,
+                interactionMode = EditorInteractionMode.TUNE
+            )
+        }
+    }
+
+    fun enterMaskRefineMode(nodeId: EditNodeId? = null) {
+        enterMaskMode(nodeId = nodeId, initialComponentId = null)
+        selectMaskTool(MaskToolMode.REFINE)
+    }
+
+    fun exitMaskMode() {
+        if (!_uiState.value.isMaskEditingMode) return
+        stateStore.saveIsMaskEditingMode(false)
+        _uiState.update { it.copy(isMaskEditingMode = false) }
+    }
+
+    fun selectMaskTool(tool: MaskToolMode) {
+        val currentGraph = historyManager.state().currentGraph
+        val node = currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
+        val (nextGraph, compId) = EditorMaskMutations.ensureOrSelectToolComponent(
+            graph = currentGraph,
+            nodeId = node.id,
+            toolMode = tool,
+            preferredComponentId = _uiState.value.selectedMaskComponentId
+        )
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "${node.label}: Add ${tool.displayName} Mask")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+        stateStore.saveActiveMaskTool(tool)
+        stateStore.saveSelectedMaskComponentId(compId)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        _uiState.update {
+            it.copy(
+                activeMaskTool = tool,
+                selectedMaskComponentId = compId,
+                interactionMode = EditorInteractionMode.TUNE
+            )
+        }
+    }
+
+    fun addMaskComponentForActiveTool(combineMode: MaskCombineMode = MaskCombineMode.ADD) {
+        val currentGraph = historyManager.state().currentGraph
+        val node = currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
+        val tool = _uiState.value.activeMaskTool.let {
+            if (it == MaskToolMode.ERASER || it == MaskToolMode.REFINE) MaskToolMode.BRUSH else it
+        }
+        val (nextGraph, newId) = EditorMaskMutations.addMaskComponent(currentGraph, node.id, tool, combineMode)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "${node.label}: Add ${tool.displayName} Mask")
+            stateStore.saveSelectedMaskComponentId(newId)
+            _uiState.update { it.copy(selectedMaskComponentId = newId) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun selectMaskComponent(componentId: String) {
+        val currentGraph = historyManager.state().currentGraph
+        val node = currentGraph.findNode(_uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
+        val comp = node.effectiveMaskStack()?.findComponent(componentId) ?: return
+        val tool = EditorMaskMutations.toolModeForComponent(comp)
+        stateStore.saveSelectedMaskComponentId(componentId)
+        stateStore.saveActiveMaskTool(tool)
+        _uiState.update { it.copy(selectedMaskComponentId = componentId, activeMaskTool = tool) }
+    }
+
+    fun selectMaskRefinementParam(index: Int) {
+        val clamped = index.coerceIn(0, MaskRefinementParams.PARAM_COUNT - 1)
+        stateStore.saveMaskRefinementParamIndex(clamped)
+        _uiState.update {
+            it.copy(
+                activeMaskRefinementParamIndex = clamped,
+                gestureOverlay = it.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun applyActiveMaskRefinementValue(value: Float) {
+        val idx = _uiState.value.activeMaskRefinementParamIndex.coerceIn(0, MaskRefinementParams.PARAM_COUNT - 1)
+        updateActiveMaskRefinement { cur ->
+            MaskRefinementEngine.withParamValue(cur, idx, value)
+        }
+    }
+
+    fun updateActiveMaskRefinement(transform: (MaskRefinementParams) -> MaskRefinementParams) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.updateMaskRefinement(currentGraph, nodeId, transform)
+        if (nextGraph != currentGraph) {
+            val label = MaskRefinementEngine.paramLabel(_uiState.value.activeMaskRefinementParamIndex)
+            historyManager.commit(nextGraph, actionLabel = "Mask Refine: $label", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun resetActiveMaskRefinement() {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.resetMaskRefinement(currentGraph, nodeId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Reset Mask Refine")
+            syncHistoryToUiState(scheduleAutoSave = true)
+            _uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
+        }
+    }
+
+    fun updateActiveRadialMask(transform: (MaskComponent.RadialGradient) -> MaskComponent.RadialGradient) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.updateRadialComponent(currentGraph, nodeId, compId, transform)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Adjust Radial Mask", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun updateActiveLinearMask(transform: (MaskComponent.LinearGradient) -> MaskComponent.LinearGradient) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.updateLinearComponent(currentGraph, nodeId, compId, transform)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Adjust Linear Mask", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun updateActiveLuminanceRange(transform: (MaskComponent.LuminanceRange) -> MaskComponent.LuminanceRange) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.updateLuminanceRangeComponent(currentGraph, nodeId, compId, transform)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Adjust Luminance Range", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun applyLuminanceRangePreset(preset: MaskComponent.LuminanceRange) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.updateLuminanceRangeComponent(currentGraph, nodeId, compId) { cur ->
+            preset.copy(
+                id = cur.id,
+                isEnabled = true,
+                combineMode = cur.combineMode,
+                inverted = cur.inverted,
+                opacity = cur.opacity
+            ).sanitized()
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Luminance Preset: ${preset.label}")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun updateActiveColorRange(transform: (MaskComponent.ColorRange) -> MaskComponent.ColorRange) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.updateColorRangeComponent(currentGraph, nodeId, compId, transform)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Adjust Color Range", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun pickColorRangeSample(u: Float, v: Float) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val (sr, sg, sb) = sampleLinearColorAtCanvasUv(u, v)
+        val (nextGraph, compId) = EditorMaskMutations.upsertColorRangeSample(
+            graph = currentGraph,
+            nodeId = nodeId,
+            preferredComponentId = state.selectedMaskComponentId,
+            sampleX = u.coerceIn(0f, 1f),
+            sampleY = v.coerceIn(0f, 1f),
+            targetR = sr,
+            targetG = sg,
+            targetB = sb
+        )
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Sample Color Range", coalesceSameAction = true)
+            stateStore.saveSelectedMaskComponentId(compId)
+            _uiState.update {
+                it.copy(
+                    selectedMaskComponentId = compId,
+                    gestureOverlay = it.gestureOverlay.copy(hasInteractedWithGesture = true)
+                )
+            }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun addMaskBrushStroke(rawPoints: List<MaskBrushPoint>) {
+        if (rawPoints.isEmpty()) return
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val node = currentGraph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: return
+        val brush = state.maskBrushSettings.sanitized()
+        val simplified = MaskEngine.simplifyStrokePoints(
+            rawPoints = rawPoints,
+            minSpacingUv = (brush.size * 0.16f).coerceIn(0.0025f, 0.014f)
+        )
+        if (simplified.isEmpty()) return
+        val isEraser = state.activeMaskTool == MaskToolMode.ERASER
+        val stroke = MaskBrushStroke(
+            points = simplified,
+            size = brush.size,
+            feather = brush.feather,
+            flow = brush.flow,
+            opacity = brush.opacity,
+            isEraser = isEraser
+        ).sanitized()
+        val (nextGraph, layerId) = EditorMaskMutations.appendBrushStroke(
+            graph = currentGraph,
+            nodeId = node.id,
+            preferredComponentId = state.selectedMaskComponentId,
+            stroke = stroke
+        )
+        if (nextGraph != currentGraph) {
+            val action = if (isEraser) "${node.label}: Erase Mask" else "${node.label}: Paint Mask"
+            historyManager.commit(nextGraph, actionLabel = action)
+            stateStore.saveSelectedMaskComponentId(layerId)
+            _uiState.update {
+                it.copy(
+                    selectedMaskComponentId = layerId,
+                    gestureOverlay = it.gestureOverlay.copy(hasInteractedWithGesture = true)
+                )
+            }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun undoLastMaskBrushStroke() {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val nextGraph = EditorMaskMutations.undoLastBrushStroke(currentGraph, nodeId, state.selectedMaskComponentId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Undo Mask Stroke")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun toggleMaskOverlay() {
+        val next = !_uiState.value.showMaskOverlay
+        stateStore.saveShowMaskOverlay(next)
+        _uiState.update { it.copy(showMaskOverlay = next) }
+    }
+
+    fun toggleActiveMaskInvert() {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId
+        val nextGraph = if (compId != null) {
+            EditorMaskMutations.toggleComponentInverted(currentGraph, nodeId, compId)
+        } else {
+            EditorMaskMutations.toggleGlobalMaskInverted(currentGraph, nodeId)
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Invert Mask")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun setActiveMaskCombineMode(mode: MaskCombineMode) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.setComponentCombineMode(currentGraph, nodeId, compId, mode)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Mask Combine: ${mode.displayName}")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun adjustActiveMaskFeather(delta: Float) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.adjustComponentFeather(currentGraph, nodeId, compId, delta)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Mask Feather", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun adjustActiveMaskOpacity(delta: Float) {
+        val state = _uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId
+        val nextGraph = if (compId != null) {
+            EditorMaskMutations.adjustComponentOpacity(currentGraph, nodeId, compId, delta)
+        } else {
+            EditorMaskMutations.adjustGlobalMaskOpacity(currentGraph, nodeId, delta)
+        }
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Mask Opacity", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun adjustMaskBrushSettings(
+        sizeDelta: Float = 0f,
+        featherDelta: Float = 0f,
+        flowDelta: Float = 0f,
+        opacityDelta: Float = 0f
+    ) {
+        val cur = _uiState.value.maskBrushSettings
+        val next = cur.copy(
+            size = cur.size + sizeDelta,
+            feather = cur.feather + featherDelta,
+            flow = cur.flow + flowDelta,
+            opacity = cur.opacity + opacityDelta
+        ).sanitized()
+        stateStore.saveMaskBrushSettings(next)
+        _uiState.update { it.copy(maskBrushSettings = next) }
+    }
+
+    fun toggleMaskComponentEnabled(nodeId: EditNodeId, componentId: String) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.toggleComponentEnabled(currentGraph, nodeId, componentId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Toggle Mask Component")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun toggleMaskComponentInverted(nodeId: EditNodeId, componentId: String) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.toggleComponentInverted(currentGraph, nodeId, componentId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Invert Mask Component")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun setMaskComponentCombineMode(nodeId: EditNodeId, componentId: String, mode: MaskCombineMode) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.setComponentCombineMode(currentGraph, nodeId, componentId, mode)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Mask Mode: ${mode.displayName}")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun duplicateMaskComponent(nodeId: EditNodeId, componentId: String) {
+        val currentGraph = historyManager.state().currentGraph
+        val (nextGraph, dupId) = EditorMaskMutations.duplicateComponent(currentGraph, nodeId, componentId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Duplicate Mask Component")
+            if (dupId != null) {
+                stateStore.saveSelectedMaskComponentId(dupId)
+                _uiState.update { it.copy(selectedMaskComponentId = dupId) }
+            }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun removeMaskComponent(nodeId: EditNodeId, componentId: String) {
+        val currentGraph = historyManager.state().currentGraph
+        val (nextGraph, nextSelected) = EditorMaskMutations.removeComponent(currentGraph, nodeId, componentId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Remove Mask Component")
+            stateStore.saveSelectedMaskComponentId(nextSelected)
+            _uiState.update { it.copy(selectedMaskComponentId = nextSelected) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun toggleGlobalMaskInverted(nodeId: EditNodeId) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.toggleGlobalMaskInverted(currentGraph, nodeId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Invert Node Mask")
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun adjustGlobalMaskOpacity(nodeId: EditNodeId, delta: Float) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.adjustGlobalMaskOpacity(currentGraph, nodeId, delta)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Node Mask Opacity", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun clearNodeMask(nodeId: EditNodeId) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.clearNodeMask(currentGraph, nodeId)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Clear Mask")
+            stateStore.saveSelectedMaskComponentId(null)
+            _uiState.update { it.copy(selectedMaskComponentId = null) }
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun clearActiveNodeMask() {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        clearNodeMask(nodeId)
     }
 
     fun onGestureStarted(axisLock: GestureAxisLock) {
@@ -650,6 +1467,43 @@ class EditorViewModel(
         val current = historyManager.state().currentGraph
         val label = current.findNode(nodeId)?.label ?: "Node"
         historyManager.commit(current.toggleNodeEnabled(nodeId), "Toggle $label")
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun adjustNodeOpacity(nodeId: EditNodeId, delta: Float) {
+        val current = historyManager.state().currentGraph
+        val node = current.findNode(nodeId) ?: return
+        val nextOpacity = (node.clampedOpacity + delta).coerceIn(0f, 1f)
+        val nextGraph = current.setNodeOpacity(nodeId, nextOpacity)
+        if (nextGraph != current) {
+            historyManager.commit(nextGraph, "${node.label} Opacity", coalesceSameAction = true)
+            syncHistoryToUiState(scheduleAutoSave = true)
+        }
+    }
+
+    fun removeLayerNode(nodeId: EditNodeId) {
+        val current = historyManager.state().currentGraph
+        if (current.nodes.size <= 1) return
+        val idx = current.indexOfNode(nodeId)
+        if (idx < 0) return
+        val label = current.nodes[idx].label
+        val nextGraph = current.removeNode(nodeId)
+        if (nextGraph == current || nextGraph.nodes.isEmpty()) return
+        val nextSelected = nextGraph.nodes.getOrNull((idx - 1).coerceAtLeast(0))?.id
+            ?: nextGraph.nodes.first().id
+        val nextExitMask = nextGraph.findNode(nextSelected)?.kind == EditNodeKind.CROP_TRANSFORM
+        stateStore.saveSelectedNode(nextSelected, 0)
+        if (nextExitMask || _uiState.value.selectedNodeId == nodeId) {
+            stateStore.saveIsMaskEditingMode(false)
+        }
+        _uiState.update { state ->
+            state.copy(
+                selectedNodeId = nextSelected,
+                selectedParamIndex = 0,
+                isMaskEditingMode = if (nextExitMask || state.selectedNodeId == nodeId) false else state.isMaskEditingMode
+            )
+        }
+        historyManager.commit(nextGraph, "Remove $label")
         syncHistoryToUiState(scheduleAutoSave = true)
     }
 
@@ -820,20 +1674,59 @@ class EditorViewModel(
             }
             val validSelected = state.selectedNodeId?.takeIf { hState.currentGraph.findNode(it) != null }
                 ?: hState.currentGraph.nodes.firstOrNull()?.id
+            val selectiveCount = hState.currentGraph.nodes
+                .firstOrNull { it.kind == EditNodeKind.SELECTIVE_POINTS }
+                ?.let { SelectivePointsNodeParams.fromNode(it).points.size }
+                ?: 0
+            val validSelectiveIdx = when {
+                selectiveCount <= 0 -> -1
+                state.selectedSelectivePointIndex in 0 until selectiveCount -> state.selectedSelectivePointIndex
+                else -> selectiveCount - 1
+            }
             val validParamIdx = stateStore.clampParamIndex(
                 graph = hState.currentGraph,
                 nodeId = validSelected,
                 curveChannel = state.selectedCurveChannel,
                 wheelZone = state.selectedColorWheelZone,
                 hslBand = state.selectedHslBand,
+                selectivePointIndex = validSelectiveIdx,
                 requestedIndex = state.selectedParamIndex
             )
+            val healStrokeCount = hState.currentGraph.nodes
+                .firstOrNull { it.kind == EditNodeKind.HEAL_RETOUCH }
+                ?.let { HealingNodeParams.fromNode(it).strokes.size }
+                ?: 0
+            val validHealIdx = when {
+                healStrokeCount <= 0 -> -1
+                state.selectedHealStrokeIndex in 0 until healStrokeCount -> state.selectedHealStrokeIndex
+                else -> healStrokeCount - 1
+            }
+            val selectedNodeMaskStack = validSelected
+                ?.let { hState.currentGraph.findNode(it) }
+                ?.effectiveMaskStack()
+            val selectedKind = validSelected?.let { hState.currentGraph.findNode(it)?.kind }
+            val nextMaskMode = state.isMaskEditingMode && selectedKind != EditNodeKind.CROP_TRANSFORM
+            if (state.isMaskEditingMode && !nextMaskMode) {
+                stateStore.saveIsMaskEditingMode(false)
+            }
+            val validMaskCompId = when {
+                selectedNodeMaskStack == null || selectedNodeMaskStack.isEmpty -> null
+                selectedNodeMaskStack.findComponent(state.selectedMaskComponentId) != null -> state.selectedMaskComponentId
+                else -> selectedNodeMaskStack.components.lastOrNull()?.id
+            }
             stateStore.saveSelectedNode(validSelected, validParamIdx)
+            stateStore.saveSelectedHealStrokeIndex(validHealIdx)
+            stateStore.saveSelectedSelectivePointIndex(validSelectiveIdx)
+            stateStore.saveSelectedMaskComponentId(validMaskCompId)
             state.copy(
                 canvasState = updatedCanvas,
                 historyState = hState,
                 selectedNodeId = validSelected,
-                selectedParamIndex = validParamIdx
+                selectedParamIndex = validParamIdx,
+                selectedHealStrokeIndex = validHealIdx,
+                selectedSelectivePointIndex = validSelectiveIdx,
+                isMaskEditingMode = nextMaskMode,
+                selectedMaskComponentId = validMaskCompId
             )
         }
         if (scheduleAutoSave) scheduleDebouncedDraftSave(hState.currentGraph)

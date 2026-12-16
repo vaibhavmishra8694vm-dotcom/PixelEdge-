@@ -77,7 +77,7 @@ fun EditorCompactBottomBar(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val hasActiveMask = selectedNode?.maskRef != null
+    val hasActiveMask = selectedNode?.hasActiveMask == true
     val activeLayerCount = graph.nodes.count { it.isEnabled && EditorGestureEngine.isNodeEdited(it) }
 
     Column(

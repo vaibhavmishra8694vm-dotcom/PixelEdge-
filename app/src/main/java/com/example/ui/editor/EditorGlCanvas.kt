@@ -25,6 +25,7 @@ import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.PixelEdgeGlRenderer
 import com.example.core.gpu.TileMemoryBudget
 import com.example.core.graph.EditGraph
+import com.example.core.graph.EditNodeId
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.DisplayColorTarget
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +49,8 @@ fun EditorGlCanvas(
     editGraph: EditGraph,
     showBeforeOriginal: Boolean,
     applyCropWindow: Boolean = true,
+    maskOverlayNodeId: EditNodeId? = null,
+    showMaskOverlay: Boolean = false,
     budget: TileMemoryBudget,
     supportsGlEs3: Boolean,
     scale: Float,
@@ -101,8 +104,14 @@ fun EditorGlCanvas(
         }
     }
 
-    LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow) {
-        renderer.setEditGraph(editGraph, showBeforeOriginal, applyCropWindow)
+    LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow, maskOverlayNodeId, showMaskOverlay) {
+        renderer.setEditGraph(
+            graph = editGraph,
+            showBeforeOriginal = showBeforeOriginal,
+            applyCropWindow = applyCropWindow,
+            maskOverlayNodeId = maskOverlayNodeId,
+            showMaskOverlay = showMaskOverlay
+        )
         glSurfaceViewRef?.requestRender()
     }
 
@@ -170,7 +179,13 @@ fun EditorGlCanvas(
                     if (!bitmap.isRecycled) {
                         renderer.setSourceImage(bitmap, colorTransform)
                     }
-                    renderer.setEditGraph(editGraph, showBeforeOriginal, applyCropWindow)
+                    renderer.setEditGraph(
+                        graph = editGraph,
+                        showBeforeOriginal = showBeforeOriginal,
+                        applyCropWindow = applyCropWindow,
+                        maskOverlayNodeId = maskOverlayNodeId,
+                        showMaskOverlay = showMaskOverlay
+                    )
                     renderer.updateViewportTransform(scale, offset.x, offset.y)
                     requestRender()
                     glSurfaceViewRef = this

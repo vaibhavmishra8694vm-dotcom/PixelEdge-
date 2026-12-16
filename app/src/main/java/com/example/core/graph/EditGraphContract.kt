@@ -1,5 +1,7 @@
 package com.example.core.graph
 
+import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.NodeMaskStack
 import java.util.UUID
 
 @JvmInline
@@ -21,6 +23,8 @@ enum class EditNodeKind(val displayName: String) {
     HALATION("Halation"),
     CHROMATIC_ABERRATION("Chromatic Aberration"),
     CROP_TRANSFORM("Crop & Transform"),
+    HEAL_RETOUCH("Heal & Clone"),
+    SELECTIVE_POINTS("Selective U-Point"),
     ML_MASK_REFINEMENT("Mask Refinement")
 }
 
@@ -59,10 +63,20 @@ data class EditNode(
     val opacity: Float = 1f,
     val blendMode: BlendMode = BlendMode.NORMAL,
     val maskRef: MaskReference? = null,
+    val maskStack: NodeMaskStack? = null,
     val parameters: Map<String, NodeParamValue> = emptyMap()
 ) {
     val clampedOpacity: Float
         get() = opacity.coerceIn(0f, 1f)
+
+    val hasAnyMask: Boolean
+        get() = (maskStack?.isEmpty == false) || maskRef != null
+
+    val hasActiveMask: Boolean
+        get() = (maskStack?.hasActiveMask == true) || (maskStack == null && maskRef != null)
+
+    fun effectiveMaskStack(): NodeMaskStack? =
+        maskStack?.takeIf { !it.isEmpty } ?: MaskEngine.fromLegacyMaskReference(maskRef)
 
     fun floatParam(key: String, default: Float = 0f): Float =
         (parameters[key] as? NodeParamValue.FloatValue)?.value ?: default
@@ -144,6 +158,12 @@ data class EditGraph(
     fun setNodeMask(nodeId: EditNodeId, maskRef: MaskReference?): EditGraph =
         updateNode(nodeId) { node -> node.copy(maskRef = maskRef) }
 
+    fun setNodeMaskStack(nodeId: EditNodeId, maskStack: NodeMaskStack?): EditGraph =
+        updateNode(nodeId) { node ->
+            val clean = maskStack?.sanitized()?.takeIf { !it.isEmpty }
+            node.copy(maskStack = clean, maskRef = if (clean != null) null else node.maskRef)
+        }
+
     fun reorderNode(fromIndex: Int, toIndex: Int): EditGraph {
         if (fromIndex !in nodes.indices || toIndex !in nodes.indices || fromIndex == toIndex) {
             return this
@@ -176,7 +196,10 @@ data class EditGraph(
     fun hasActiveAdjustments(): Boolean = nodes.any { node ->
         if (!node.isEnabled || node.clampedOpacity <= 0.001f) return@any false
         val baseline = defaultNodeForKind(node.kind, node.id)
-        node.parameters != baseline.parameters || node.blendMode != BlendMode.NORMAL
+        node.parameters != baseline.parameters ||
+            node.blendMode != BlendMode.NORMAL ||
+            kotlin.math.abs(node.clampedOpacity - 1f) > 0.001f ||
+            node.hasActiveMask
     }
 
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
@@ -264,6 +287,12 @@ data class EditGraph(
         const val PARAM_PERSPECTIVE_H = "perspectiveHorizontal"
         const val PARAM_LENS_DISTORTION = "lensDistortion"
         const val PARAM_AUTO_CROP_FRAMING = "autoCropFraming"
+        const val PARAM_HEAL_STROKES = "healStrokes"
+        const val PARAM_HEAL_BRUSH_RADIUS = "healBrushRadius"
+        const val PARAM_HEAL_BRUSH_FEATHER = "healBrushFeather"
+        const val PARAM_HEAL_BRUSH_OPACITY = "healBrushOpacity"
+        const val PARAM_HEAL_MODE = "healMode"
+        const val PARAM_SELECTIVE_POINTS = "selectivePoints"
 
         private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
             0.00f, 0.00f,
@@ -493,6 +522,32 @@ data class EditGraph(
                     PARAM_PERSPECTIVE_H to NodeParamValue.FloatValue(0f),
                     PARAM_LENS_DISTORTION to NodeParamValue.FloatValue(0f),
                     PARAM_AUTO_CROP_FRAMING to NodeParamValue.BoolValue(true)
+                )
+            )
+            EditNodeKind.HEAL_RETOUCH -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_HEAL_STROKES to NodeParamValue.FloatListValue(emptyList()),
+                    PARAM_HEAL_BRUSH_RADIUS to NodeParamValue.FloatValue(0.032f),
+                    PARAM_HEAL_BRUSH_FEATHER to NodeParamValue.FloatValue(0.65f),
+                    PARAM_HEAL_BRUSH_OPACITY to NodeParamValue.FloatValue(1.0f),
+                    PARAM_HEAL_MODE to NodeParamValue.StringValue("HEAL")
+                )
+            )
+            EditNodeKind.SELECTIVE_POINTS -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_SELECTIVE_POINTS to NodeParamValue.FloatListValue(emptyList())
                 )
             )
             else -> EditNode(

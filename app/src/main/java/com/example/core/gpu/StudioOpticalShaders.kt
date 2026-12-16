@@ -14,9 +14,9 @@ object StudioOpticalShaders {
         vec3 applyVignetteOptics(vec3 rgb, vec4 p, vec4 p2) {
             // p: x=amount, y=midpoint, z=roundness, w=feather; p2: x=highlightProtection
             vec3 safeRgb = max(rgb, vec3(0.0));
-            vec2 imgSize = vec2(1.0) / max(uTexelSize, vec2(1e-6));
-            float asp = max(imgSize.x / max(imgSize.y, 1.0), 0.1);
-            vec2 centered = (vTexCoord - vec2(0.5)) * 2.0;
+            float asp = max(uFullImageAspect, 0.1);
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
+            vec2 centered = (fullUv - vec2(0.5)) * 2.0;
 
             float circleBlend = clamp(p.z * 2.0, 0.0, 1.0);
             float ax = (asp >= 1.0) ? (1.0 + (asp - 1.0) * circleBlend) : 1.0;

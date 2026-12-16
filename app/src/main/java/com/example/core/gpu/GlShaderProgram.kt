@@ -45,6 +45,12 @@ class GlShaderProgram private constructor(
         if (loc >= 0) GLES30.glUniform4f(loc, x, y, z, w)
     }
 
+    fun setVec4Array(name: String, values: FloatArray, vec4Count: Int) {
+        if (vec4Count <= 0) return
+        val loc = getUniformLocation(name)
+        if (loc >= 0) GLES30.glUniform4fv(loc, vec4Count, values, 0)
+    }
+
     fun setMat3(name: String, columnMajor3x3: FloatArray) {
         require(columnMajor3x3.size == 9) { "Expected 9 floats for mat3 uniform $name." }
         val loc = getUniformLocation(name)

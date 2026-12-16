@@ -12,9 +12,14 @@ import com.example.core.imaging.DetailStructureParams
 import com.example.core.imaging.FilmGrainParams
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HalationParams
+import com.example.core.imaging.HealStroke
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.LevelsParams
+import com.example.core.imaging.MaskRefinementEngine
+import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.NoiseReductionParams
+import com.example.core.imaging.SelectiveControlPoint
+import com.example.core.imaging.SelectiveControlPointEngine
 import com.example.core.imaging.ToneCurveEngine
 import com.example.core.imaging.VignetteOpticsParams
 import java.util.Locale
@@ -46,7 +51,9 @@ data class AdjustableParamSpec(
     val isIntParam: Boolean = false,
     val curvePointIndex: Int? = null,
     val hslBand: HslBand? = null,
-    val hslComponent: Int? = null // 0=Hue, 1=Saturation, 2=Luminance
+    val hslComponent: Int? = null, // 0=Hue, 1=Saturation, 2=Luminance
+    val selectiveField: Int? = null, // 0=Bright, 1=Contrast, 2=Sat, 3=Struct, 4=Warmth, 5=Radius, 6=Affinity
+    val maskRefinementField: Int? = null // 0=EdgeSnap, 1=Feather, 2=ShiftEdge, 3=Density
 ) {
     val span: Float
         get() = (max - min).coerceAtLeast(0.0001f)
@@ -81,14 +88,15 @@ object EditorGestureEngine {
         return node.parameters != baseline.parameters ||
             node.clampedOpacity < 0.995f ||
             node.blendMode != baseline.blendMode ||
-            node.maskRef != null
+            node.hasAnyMask
     }
 
     fun paramsForNode(
         node: EditNode,
         curveChannel: CurveChannel = CurveChannel.MASTER,
         wheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
-        hslBand: HslBand = HslBand.RED
+        hslBand: HslBand = HslBand.RED,
+        selectivePointIndex: Int = -1
     ): List<AdjustableParamSpec> = when (node.kind) {
         EditNodeKind.EXPOSURE_TONE -> listOf(
             AdjustableParamSpec(EditGraph.PARAM_EXPOSURE_EV, "Exposure", -2.5f, 2.5f, 0f, ParamValueFormat.EV),
@@ -416,8 +424,110 @@ object EditorGestureEngine {
             AdjustableParamSpec(EditGraph.PARAM_CA_BLUE_YELLOW, "Blue / Yellow CA", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
             opacitySpec()
         )
+        EditNodeKind.HEAL_RETOUCH -> listOf(
+            AdjustableParamSpec(
+                EditGraph.PARAM_HEAL_BRUSH_RADIUS,
+                "Brush Size",
+                HealStroke.MIN_RADIUS,
+                HealStroke.MAX_RADIUS,
+                HealStroke.DEFAULT_RADIUS,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            AdjustableParamSpec(
+                EditGraph.PARAM_HEAL_BRUSH_FEATHER,
+                "Feather",
+                HealStroke.MIN_FEATHER,
+                1f,
+                HealStroke.DEFAULT_FEATHER,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            AdjustableParamSpec(
+                EditGraph.PARAM_HEAL_BRUSH_OPACITY,
+                "Brush Opacity",
+                HealStroke.MIN_OPACITY,
+                1f,
+                HealStroke.DEFAULT_OPACITY,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            opacitySpec()
+        )
+        EditNodeKind.SELECTIVE_POINTS -> buildSelectivePointParams(node, selectivePointIndex)
         else -> listOf(opacitySpec())
     }
+
+    private fun buildSelectivePointParams(
+        node: EditNode,
+        selectivePointIndex: Int
+    ): List<AdjustableParamSpec> {
+        val points = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+        val targetIdx = if (selectivePointIndex in points.indices) selectivePointIndex else points.lastIndex
+        val prefix = if (targetIdx >= 0) "P${targetIdx + 1} " else ""
+        return listOf(
+            AdjustableParamSpec("sel_brightness", "${prefix}Brightness", -1.5f, 1.5f, 0f, ParamValueFormat.EV, selectiveField = 0),
+            AdjustableParamSpec("sel_contrast", "${prefix}Contrast", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT, selectiveField = 1),
+            AdjustableParamSpec("sel_saturation", "${prefix}Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT, selectiveField = 2),
+            AdjustableParamSpec("sel_structure", "${prefix}Structure", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT, selectiveField = 3),
+            AdjustableParamSpec("sel_warmth", "${prefix}Warmth", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT, selectiveField = 4),
+            AdjustableParamSpec(
+                key = "sel_radius",
+                label = "${prefix}Pin Radius",
+                min = SelectiveControlPoint.MIN_RADIUS,
+                max = SelectiveControlPoint.MAX_RADIUS,
+                defaultValue = SelectiveControlPoint.DEFAULT_RADIUS,
+                format = ParamValueFormat.UNSIGNED_PERCENT,
+                selectiveField = 5
+            ),
+            AdjustableParamSpec(
+                key = "sel_affinity",
+                label = "${prefix}Color Affinity",
+                min = SelectiveControlPoint.MIN_AFFINITY,
+                max = SelectiveControlPoint.MAX_AFFINITY,
+                defaultValue = SelectiveControlPoint.DEFAULT_AFFINITY,
+                format = ParamValueFormat.UNSIGNED_PERCENT,
+                selectiveField = 6
+            ),
+            opacitySpec()
+        )
+    }
+
+    fun maskRefinementParams(): List<AdjustableParamSpec> = listOf(
+        AdjustableParamSpec(
+            key = "mask_refine_edge_snap",
+            label = "Edge Snap",
+            min = 0f,
+            max = 1f,
+            defaultValue = MaskRefinementParams.DEFAULT_EDGE_SNAP,
+            format = ParamValueFormat.UNSIGNED_PERCENT,
+            maskRefinementField = MaskRefinementParams.PARAM_EDGE_SNAP
+        ),
+        AdjustableParamSpec(
+            key = "mask_refine_feather",
+            label = "Feather",
+            min = 0f,
+            max = 1f,
+            defaultValue = MaskRefinementParams.DEFAULT_FEATHER,
+            format = ParamValueFormat.UNSIGNED_PERCENT,
+            maskRefinementField = MaskRefinementParams.PARAM_FEATHER
+        ),
+        AdjustableParamSpec(
+            key = "mask_refine_shift_edge",
+            label = "Shift Edge",
+            min = -1f,
+            max = 1f,
+            defaultValue = MaskRefinementParams.DEFAULT_SHIFT_EDGE,
+            format = ParamValueFormat.SIGNED_PERCENT,
+            maskRefinementField = MaskRefinementParams.PARAM_SHIFT_EDGE
+        ),
+        AdjustableParamSpec(
+            key = "mask_refine_density",
+            label = "Density",
+            min = 0f,
+            max = 1f,
+            defaultValue = MaskRefinementParams.DEFAULT_DENSITY,
+            format = ParamValueFormat.UNSIGNED_PERCENT,
+            maskRefinementField = MaskRefinementParams.PARAM_DENSITY
+        )
+    )
 
     private fun buildCurveAndLevelsParams(
         node: EditNode,
@@ -511,7 +621,8 @@ object EditorGestureEngine {
     fun readParamValue(
         node: EditNode,
         spec: AdjustableParamSpec,
-        curveChannel: CurveChannel = CurveChannel.MASTER
+        curveChannel: CurveChannel = CurveChannel.MASTER,
+        selectivePointIndex: Int = -1
     ): Float = when {
         spec.curvePointIndex != null -> {
             val pts = ToneCurveEngine.decodePoints(node.floatListParam(curveChannel.paramKey))
@@ -525,6 +636,27 @@ object EditorGestureEngine {
                 1 -> adj.saturation
                 else -> adj.luminance
             }
+        }
+        spec.selectiveField != null -> {
+            val pts = SelectiveControlPointEngine.decodePoints(node.floatListParam(EditGraph.PARAM_SELECTIVE_POINTS))
+            val pin = pts.getOrNull(selectivePointIndex) ?: pts.lastOrNull()
+            if (pin == null) {
+                spec.defaultValue
+            } else {
+                when (spec.selectiveField) {
+                    0 -> pin.brightness
+                    1 -> pin.contrast
+                    2 -> pin.saturation
+                    3 -> pin.structure
+                    4 -> pin.warmth
+                    5 -> pin.radius
+                    else -> pin.affinityStrength
+                }
+            }
+        }
+        spec.maskRefinementField != null -> {
+            val ref = node.effectiveMaskStack()?.refinement ?: MaskRefinementParams()
+            MaskRefinementEngine.paramValue(ref, spec.maskRefinementField)
         }
         spec.isOpacity -> node.clampedOpacity
         spec.isIntParam -> node.intParam(spec.key, spec.defaultValue.roundToInt()).toFloat().coerceIn(spec.min, spec.max)

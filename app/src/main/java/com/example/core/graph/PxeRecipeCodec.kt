@@ -156,6 +156,9 @@ object PxeRecipeCodec {
                 "featherPx" to mask.featherPx.toDouble()
             )
         }
+        node.maskStack?.takeIf { !it.isEmpty }?.let { stack ->
+            map["maskStack"] = PxeMaskCodec.encodeMaskStack(stack)
+        }
         val paramsMap = linkedMapOf<String, Any?>()
         for ((k, v) in node.parameters.entries.sortedBy { it.key }) {
             paramsMap[k] = when (v) {
@@ -193,6 +196,14 @@ object PxeRecipeCodec {
                 val feather = (m["featherPx"] as? Number)?.toFloat() ?: 0f
                 if (!feather.isFinite()) return null
                 MaskReference(maskId = maskId, inverted = inverted, featherPx = feather)
+            }
+
+            val rawMaskStack = map["maskStack"]
+            val maskStack = if (rawMaskStack != null) {
+                val msMap = rawMaskStack as? Map<*, *> ?: return null
+                PxeMaskCodec.decodeMaskStack(msMap) ?: return null
+            } else {
+                null
             }
 
             val rawParams = map["parameters"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
@@ -243,6 +254,7 @@ object PxeRecipeCodec {
                     opacity = opacityNum.toFloat().coerceIn(0f, 1f),
                     blendMode = blendMode,
                     maskRef = maskRef,
+                    maskStack = maskStack,
                     parameters = params
                 )
             )

@@ -1,0 +1,312 @@
+package com.example.core.graph
+
+import com.example.core.imaging.MaskBrushPoint
+import com.example.core.imaging.MaskBrushStroke
+import com.example.core.imaging.MaskCombineMode
+import com.example.core.imaging.MaskComponent
+import com.example.core.imaging.MaskRefinementParams
+import com.example.core.imaging.NodeMaskStack
+
+/**
+ * Structured backward-compatible `.pxe` JSON encoder/decoder for [NodeMaskStack],
+ * supporting radial gradients, linear gradients, resolution-independent freehand brush/eraser
+ * strokes, luminance ranges, color ranges, boolean combine modes, edge-aware refinement,
+ * and global invert/opacity.
+ */
+internal object PxeMaskCodec {
+
+    fun encodeMaskStack(stack: NodeMaskStack): Map<String, Any?> {
+        val clean = stack.sanitized()
+        val out = linkedMapOf<String, Any?>(
+            "inverted" to clean.inverted,
+            "opacity" to clean.clampedOpacity.toDouble(),
+            "components" to clean.components.map { encodeComponent(it) }
+        )
+        if (!clean.refinement.isNeutral()) {
+            val r = clean.refinement
+            out["refinement"] = linkedMapOf<String, Any?>(
+                "edgeSnap" to r.edgeSnap.toDouble(),
+                "featherRadius" to r.featherRadius.toDouble(),
+                "shiftEdge" to r.shiftEdge.toDouble(),
+                "density" to r.density.toDouble()
+            )
+        }
+        return out
+    }
+
+    fun decodeMaskStack(raw: Map<*, *>): NodeMaskStack? {
+        val inverted = raw["inverted"] as? Boolean ?: false
+        val opacity = (raw["opacity"] as? Number)?.toFloat() ?: 1f
+        if (!opacity.isFinite()) return null
+        val rawComps = raw["components"] as? List<*> ?: return null
+        val comps = ArrayList<MaskComponent>(rawComps.size)
+        for (item in rawComps) {
+            val map = item as? Map<*, *> ?: return null
+            val comp = decodeComponent(map) ?: return null
+            comps.add(comp)
+        }
+        val refinement = when (val rawRef = raw["refinement"]) {
+            null -> MaskRefinementParams()
+            is Map<*, *> -> {
+                val edgeSnap = readFiniteFloat(rawRef, "edgeSnap", MaskRefinementParams.DEFAULT_EDGE_SNAP) ?: return null
+                val featherRadius = readFiniteFloat(rawRef, "featherRadius", MaskRefinementParams.DEFAULT_FEATHER) ?: return null
+                val shiftEdge = readFiniteFloat(rawRef, "shiftEdge", MaskRefinementParams.DEFAULT_SHIFT_EDGE) ?: return null
+                val density = readFiniteFloat(rawRef, "density", MaskRefinementParams.DEFAULT_DENSITY) ?: return null
+                MaskRefinementParams(
+                    edgeSnap = edgeSnap,
+                    featherRadius = featherRadius,
+                    shiftEdge = shiftEdge,
+                    density = density
+                ).sanitized()
+            }
+            else -> return null
+        }
+        return NodeMaskStack(
+            components = comps,
+            inverted = inverted,
+            opacity = opacity.coerceIn(0f, 1f),
+            refinement = refinement
+        ).sanitized()
+    }
+
+    private fun encodeComponent(comp: MaskComponent): Map<String, Any?> {
+        val base = linkedMapOf<String, Any?>(
+            "id" to comp.id,
+            "label" to comp.label,
+            "isEnabled" to comp.isEnabled,
+            "combineMode" to comp.combineMode.name,
+            "inverted" to comp.inverted,
+            "opacity" to comp.opacity.toDouble()
+        )
+        when (comp) {
+            is MaskComponent.RadialGradient -> {
+                base["type"] = "radial"
+                base["cx"] = comp.centerX.toDouble()
+                base["cy"] = comp.centerY.toDouble()
+                base["rx"] = comp.radiusX.toDouble()
+                base["ry"] = comp.radiusY.toDouble()
+                base["rotDeg"] = comp.rotationDeg.toDouble()
+                base["feather"] = comp.feather.toDouble()
+            }
+            is MaskComponent.LinearGradient -> {
+                base["type"] = "linear"
+                base["x1"] = comp.startX.toDouble()
+                base["y1"] = comp.startY.toDouble()
+                base["x2"] = comp.endX.toDouble()
+                base["y2"] = comp.endY.toDouble()
+                base["feather"] = comp.feather.toDouble()
+            }
+            is MaskComponent.BrushLayer -> {
+                base["type"] = "brush"
+                base["strokes"] = comp.strokes.map { stroke ->
+                    val flatPts = ArrayList<Double>(stroke.points.size * 2)
+                    for (pt in stroke.points) {
+                        flatPts.add(pt.x.toDouble())
+                        flatPts.add(pt.y.toDouble())
+                    }
+                    linkedMapOf<String, Any?>(
+                        "id" to stroke.id,
+                        "size" to stroke.size.toDouble(),
+                        "feather" to stroke.feather.toDouble(),
+                        "flow" to stroke.flow.toDouble(),
+                        "opacity" to stroke.opacity.toDouble(),
+                        "isEraser" to stroke.isEraser,
+                        "pts" to flatPts
+                    )
+                }
+            }
+            is MaskComponent.LuminanceRange -> {
+                base["type"] = "luma"
+                base["targetHighlights"] = comp.targetHighlights
+                base["feather"] = comp.feather.toDouble()
+                base["minLuminance"] = comp.minLuminance.toDouble()
+                base["maxLuminance"] = comp.maxLuminance.toDouble()
+                base["lowFeather"] = comp.lowFeather.toDouble()
+                base["highFeather"] = comp.highFeather.toDouble()
+            }
+            is MaskComponent.ColorRange -> {
+                base["type"] = "colorRange"
+                base["sampleX"] = comp.sampleX.toDouble()
+                base["sampleY"] = comp.sampleY.toDouble()
+                base["targetR"] = comp.targetR.toDouble()
+                base["targetG"] = comp.targetG.toDouble()
+                base["targetB"] = comp.targetB.toDouble()
+                base["colorTolerance"] = comp.colorTolerance.toDouble()
+                base["smoothness"] = comp.smoothness.toDouble()
+                base["lumaWeight"] = comp.lumaWeight.toDouble()
+            }
+        }
+        return base
+    }
+
+    private fun decodeComponent(map: Map<*, *>): MaskComponent? {
+        val type = map["type"] as? String ?: return null
+        val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val label = (map["label"] as? String)?.takeIf { it.isNotBlank() } ?: "Mask"
+        val isEnabled = map["isEnabled"] as? Boolean ?: true
+        val combineStr = map["combineMode"] as? String ?: MaskCombineMode.ADD.name
+        val combineMode = runCatching { MaskCombineMode.valueOf(combineStr) }.getOrNull() ?: return null
+        val inverted = map["inverted"] as? Boolean ?: false
+        val opacity = readFiniteFloat(map, "opacity", 1f) ?: return null
+
+        return when (type) {
+            "radial" -> {
+                val cx = readFiniteFloat(map, "cx", 0.5f) ?: return null
+                val cy = readFiniteFloat(map, "cy", 0.5f) ?: return null
+                val rx = readFiniteFloat(map, "rx", 0.34f) ?: return null
+                val ry = readFiniteFloat(map, "ry", 0.26f) ?: return null
+                val rotDeg = readFiniteFloat(map, "rotDeg", 0f) ?: return null
+                val feather = readFiniteFloat(map, "feather", 0.55f) ?: return null
+                MaskComponent.RadialGradient(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    centerX = cx,
+                    centerY = cy,
+                    radiusX = rx,
+                    radiusY = ry,
+                    rotationDeg = rotDeg,
+                    feather = feather
+                ).sanitized()
+            }
+            "linear" -> {
+                val x1 = readFiniteFloat(map, "x1", 0.5f) ?: return null
+                val y1 = readFiniteFloat(map, "y1", 0.18f) ?: return null
+                val x2 = readFiniteFloat(map, "x2", 0.5f) ?: return null
+                val y2 = readFiniteFloat(map, "y2", 0.72f) ?: return null
+                val feather = readFiniteFloat(map, "feather", 0.65f) ?: return null
+                MaskComponent.LinearGradient(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    startX = x1,
+                    startY = y1,
+                    endX = x2,
+                    endY = y2,
+                    feather = feather
+                ).sanitized()
+            }
+            "brush" -> {
+                val rawStrokes = map["strokes"] as? List<*> ?: emptyList<Any?>()
+                val strokes = ArrayList<MaskBrushStroke>(rawStrokes.size)
+                for (stItem in rawStrokes) {
+                    val stMap = stItem as? Map<*, *> ?: return null
+                    val stId = (stMap["id"] as? String)?.takeIf { it.isNotBlank() } ?: "stroke"
+                    val size = readFiniteFloat(stMap, "size", MaskBrushStroke.DEFAULT_BRUSH_SIZE) ?: return null
+                    val feather = readFiniteFloat(stMap, "feather", MaskBrushStroke.DEFAULT_BRUSH_FEATHER) ?: return null
+                    val flow = readFiniteFloat(stMap, "flow", MaskBrushStroke.DEFAULT_BRUSH_FLOW) ?: return null
+                    val stOp = readFiniteFloat(stMap, "opacity", MaskBrushStroke.DEFAULT_BRUSH_OPACITY) ?: return null
+                    val isEraser = stMap["isEraser"] as? Boolean ?: false
+                    val rawPts = stMap["pts"] as? List<*> ?: return null
+                    if (rawPts.size < 2 || rawPts.size % 2 != 0) return null
+                    val pts = ArrayList<MaskBrushPoint>(rawPts.size / 2)
+                    var i = 0
+                    while (i + 1 < rawPts.size) {
+                        val px = (rawPts[i] as? Number)?.toFloat() ?: return null
+                        val py = (rawPts[i + 1] as? Number)?.toFloat() ?: return null
+                        if (!px.isFinite() || !py.isFinite()) return null
+                        pts.add(MaskBrushPoint(px, py))
+                        i += 2
+                    }
+                    strokes.add(
+                        MaskBrushStroke(
+                            id = stId,
+                            points = pts,
+                            size = size,
+                            feather = feather,
+                            flow = flow,
+                            opacity = stOp,
+                            isEraser = isEraser
+                        ).sanitized()
+                    )
+                }
+                MaskComponent.BrushLayer(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    strokes = strokes
+                ).sanitized()
+            }
+            "luma" -> {
+                val targetHighlights = map["targetHighlights"] as? Boolean ?: true
+                val feather = readFiniteFloat(map, "feather", 0.5f) ?: return null
+                val minL = readFiniteFloat(
+                    map,
+                    "minLuminance",
+                    MaskComponent.LuminanceRange.defaultMinLuminance(targetHighlights, feather)
+                ) ?: return null
+                val maxL = readFiniteFloat(
+                    map,
+                    "maxLuminance",
+                    MaskComponent.LuminanceRange.defaultMaxLuminance(targetHighlights, feather)
+                ) ?: return null
+                val lowF = readFiniteFloat(
+                    map,
+                    "lowFeather",
+                    MaskComponent.LuminanceRange.defaultLowFeather(targetHighlights, feather)
+                ) ?: return null
+                val highF = readFiniteFloat(
+                    map,
+                    "highFeather",
+                    MaskComponent.LuminanceRange.defaultHighFeather(targetHighlights, feather)
+                ) ?: return null
+                MaskComponent.LuminanceRange(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    targetHighlights = targetHighlights,
+                    feather = feather,
+                    minLuminance = minL,
+                    maxLuminance = maxL,
+                    lowFeather = lowF,
+                    highFeather = highF
+                ).sanitized()
+            }
+            "colorRange" -> {
+                val sampleX = readFiniteFloat(map, "sampleX", 0.5f) ?: return null
+                val sampleY = readFiniteFloat(map, "sampleY", 0.5f) ?: return null
+                val targetR = readFiniteFloat(map, "targetR", 0.14f) ?: return null
+                val targetG = readFiniteFloat(map, "targetG", 0.38f) ?: return null
+                val targetB = readFiniteFloat(map, "targetB", 0.82f) ?: return null
+                val tol = readFiniteFloat(map, "colorTolerance", MaskComponent.DEFAULT_COLOR_TOLERANCE) ?: return null
+                val smooth = readFiniteFloat(map, "smoothness", MaskComponent.DEFAULT_COLOR_SMOOTHNESS) ?: return null
+                val lumaW = readFiniteFloat(map, "lumaWeight", MaskComponent.DEFAULT_LUMA_WEIGHT) ?: return null
+                MaskComponent.ColorRange(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    sampleX = sampleX,
+                    sampleY = sampleY,
+                    targetR = targetR,
+                    targetG = targetG,
+                    targetB = targetB,
+                    colorTolerance = tol,
+                    smoothness = smooth,
+                    lumaWeight = lumaW
+                ).sanitized()
+            }
+            else -> null
+        }
+    }
+
+    private fun readFiniteFloat(map: Map<*, *>, key: String, default: Float): Float? {
+        val raw = map[key] ?: return default
+        val num = (raw as? Number)?.toFloat() ?: return null
+        return if (num.isFinite()) num else null
+    }
+}

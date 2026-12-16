@@ -344,6 +344,7 @@ fun EditorVerticalParamSelectorOverlay(
     params: List<AdjustableParamSpec>,
     selectedParamIndex: Int,
     selectedCurveChannel: CurveChannel,
+    selectedSelectivePointIndex: Int = -1,
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -377,7 +378,12 @@ fun EditorVerticalParamSelectorOverlay(
             visibleWindow.forEach { idx ->
                 val spec = params[idx]
                 val isSelected = idx == selectedParamIndex
-                val value = EditorGestureEngine.readParamValue(node, spec, selectedCurveChannel)
+                val value = EditorGestureEngine.readParamValue(
+                    node = node,
+                    spec = spec,
+                    curveChannel = selectedCurveChannel,
+                    selectivePointIndex = selectedSelectivePointIndex
+                )
                 val formatted = EditorGestureEngine.formatParamValue(spec, value)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
