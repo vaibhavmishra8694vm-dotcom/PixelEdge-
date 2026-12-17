@@ -8,19 +8,24 @@ import com.example.core.gpu.TileMemoryBudget
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNodeId
+import com.example.core.graph.PresetImportConflictStrategy
+import com.example.core.graph.PresetImportPreview
 import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportHistoryRecord
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportProgressState
 import com.example.core.imaging.HslBand
 import com.example.core.imaging.ImageMetadataDescriptor
+import com.example.core.imaging.LookPackCategory
 import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.StudioLookPreset
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.ui.gallery.ExifInspectorState
@@ -35,7 +40,8 @@ enum class EditorActiveSheet {
     LAYERS,
     SNAPSHOTS,
     EXPORT,
-    BATCH_EXPORT
+    BATCH_EXPORT,
+    HISTORY
 }
 
 /**
@@ -145,7 +151,17 @@ data class EditorUiState(
     val exportState: ExportProgressState = ExportProgressState(),
     val batchQueuedItems: List<BatchExportItemInput> = emptyList(),
     val batchExportState: BatchExportProgressState = BatchExportProgressState(),
-    val exportHistory: List<ExportHistoryRecord> = emptyList()
+    val exportHistory: List<ExportHistoryRecord> = emptyList(),
+    val historyFilter: ExportHistoryFilter = ExportHistoryFilter.ALL,
+    val customPresets: List<StudioLookPreset> = emptyList(),
+    val isLooksMode: Boolean = false,
+    val selectedLookCategory: LookPackCategory = LookPackCategory.ALL,
+    val isSavePresetDialogVisible: Boolean = false,
+    val managingCustomPreset: StudioLookPreset? = null,
+    val isPresetPackDialogVisible: Boolean = false,
+    val pendingPresetImportPreview: PresetImportPreview? = null,
+    val selectedPresetImportStrategy: PresetImportConflictStrategy = PresetImportConflictStrategy.KEEP_BOTH_RENAME,
+    val isTransferringPresets: Boolean = false
 )
 
 sealed interface EditorEffect {

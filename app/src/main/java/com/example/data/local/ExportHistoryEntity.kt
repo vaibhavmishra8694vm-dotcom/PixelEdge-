@@ -41,6 +41,10 @@ data class ExportHistoryEntity(
     val status: String,
     @ColumnInfo(name = "error_message")
     val errorMessage: String?,
+    @ColumnInfo(name = "output_subfolder", defaultValue = "'PixelEdge'")
+    val outputSubfolder: String = "PixelEdge",
+    @ColumnInfo(name = "diagnostic_summary")
+    val diagnosticSummary: String? = null,
     @ColumnInfo(name = "duration_ms")
     val durationMs: Long,
     @ColumnInfo(name = "created_at_millis")

@@ -13,6 +13,8 @@ import com.example.core.common.AppConstants
 import com.example.core.imaging.ExportColorProfileOption
 import com.example.core.imaging.ExportFormat
 import com.example.core.imaging.ExportMetadataMode
+import com.example.core.imaging.ExportNamingConfig
+import com.example.core.imaging.ExportNamingTemplate
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPreferences
 import com.example.core.imaging.ExportPresetProfile
@@ -41,6 +43,11 @@ class SettingsDataStore(
         val EXPORT_COLOR_PROFILE = stringPreferencesKey("export_color_profile")
         val EXPORT_METADATA_MODE = stringPreferencesKey("export_metadata_mode")
         val EXPORT_USE_16_BIT = booleanPreferencesKey("export_use_16_bit")
+        val EXPORT_NAMING_TEMPLATE = stringPreferencesKey("export_naming_template")
+        val EXPORT_NAMING_PREFIX = stringPreferencesKey("export_naming_prefix")
+        val EXPORT_NAMING_SUFFIX = stringPreferencesKey("export_naming_suffix")
+        val EXPORT_NAMING_INCLUDE_SEQ = booleanPreferencesKey("export_naming_include_seq")
+        val EXPORT_OUTPUT_SUBFOLDER = stringPreferencesKey("export_output_subfolder")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -70,13 +77,20 @@ class SettingsDataStore(
             }
         }
         .map { prefs ->
+            val namingConfig = ExportNamingConfig(
+                template = ExportNamingTemplate.fromStoredId(prefs[Keys.EXPORT_NAMING_TEMPLATE]),
+                prefix = prefs[Keys.EXPORT_NAMING_PREFIX] ?: "",
+                suffix = prefs[Keys.EXPORT_NAMING_SUFFIX] ?: ExportNamingConfig.DEFAULT_SUFFIX,
+                includeSequence = prefs[Keys.EXPORT_NAMING_INCLUDE_SEQ] ?: false,
+                outputSubfolder = prefs[Keys.EXPORT_OUTPUT_SUBFOLDER] ?: ExportNamingConfig.DEFAULT_SUBFOLDER
+            ).sanitized()
             val storedPreset = ExportPresetProfile.fromStoredId(prefs[Keys.EXPORT_PRESET_ID])
             val hasExplicitOptions = prefs[Keys.EXPORT_FORMAT] != null
             if (!hasExplicitOptions) {
                 val basePreset = storedPreset ?: ExportPresetProfile.ARCHIVAL_HIGH_QUALITY
                 ExportPreferences(
                     presetId = basePreset.id,
-                    options = basePreset.toExportOptions()
+                    options = basePreset.toExportOptions().copy(namingConfig = namingConfig)
                 )
             } else {
                 val metaMode = ExportMetadataMode.fromStoredName(prefs[Keys.EXPORT_METADATA_MODE])
@@ -89,7 +103,8 @@ class SettingsDataStore(
                     preserveExif = metaMode != ExportMetadataMode.STRIP_ALL,
                     metadataMode = metaMode,
                     use16BitPipeline = prefs[Keys.EXPORT_USE_16_BIT] ?: true,
-                    activePresetId = storedPreset?.id
+                    activePresetId = storedPreset?.id,
+                    namingConfig = namingConfig
                 ).withAutoMatchedPreset()
                 ExportPreferences(
                     presetId = options.activePresetId,
@@ -113,6 +128,7 @@ class SettingsDataStore(
 
     suspend fun saveExportPreferences(presetId: String?, options: ExportOptions) {
         val clean = options.sanitized().withAutoMatchedPreset()
+        val naming = clean.namingConfig.sanitized()
         val resolvedPresetId = presetId ?: clean.activePresetId ?: "custom"
         context.pixelEdgeDataStore.edit { prefs ->
             prefs[Keys.EXPORT_PRESET_ID] = resolvedPresetId
@@ -122,6 +138,11 @@ class SettingsDataStore(
             prefs[Keys.EXPORT_COLOR_PROFILE] = clean.colorProfile.name
             prefs[Keys.EXPORT_METADATA_MODE] = clean.effectiveMetadataMode.name
             prefs[Keys.EXPORT_USE_16_BIT] = clean.use16BitPipeline
+            prefs[Keys.EXPORT_NAMING_TEMPLATE] = naming.template.id
+            prefs[Keys.EXPORT_NAMING_PREFIX] = naming.prefix
+            prefs[Keys.EXPORT_NAMING_SUFFIX] = naming.suffix
+            prefs[Keys.EXPORT_NAMING_INCLUDE_SEQ] = naming.includeSequence
+            prefs[Keys.EXPORT_OUTPUT_SUBFOLDER] = naming.outputSubfolder
         }
     }
 }

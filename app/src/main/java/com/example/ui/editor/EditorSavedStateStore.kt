@@ -4,17 +4,22 @@ import androidx.lifecycle.SavedStateHandle
 import com.example.core.common.AppResult
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeId
+import com.example.core.graph.PresetImportConflictStrategy
 import com.example.core.graph.PxeRecipeCodec
 import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
 import com.example.core.imaging.ExportColorProfileOption
 import com.example.core.imaging.ExportFormat
+import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportMetadataMode
+import com.example.core.imaging.ExportNamingConfig
+import com.example.core.imaging.ExportNamingTemplate
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportScaleMode
 import com.example.core.imaging.HslBand
+import com.example.core.imaging.LookPackCategory
 import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskRefinementParams
@@ -88,6 +93,71 @@ internal class EditorSavedStateStore(
 
     fun saveActiveSheet(sheet: EditorActiveSheet) {
         handle[KEY_ACTIVE_SHEET] = sheet.name
+    }
+
+    fun restoreHistoryFilter(): ExportHistoryFilter =
+        handle.get<String>(KEY_HISTORY_FILTER)
+            ?.let { raw -> runCatching { ExportHistoryFilter.valueOf(raw) }.getOrNull() }
+            ?: ExportHistoryFilter.ALL
+
+    fun saveHistoryFilter(filter: ExportHistoryFilter) {
+        handle[KEY_HISTORY_FILTER] = filter.name
+    }
+
+    fun restoreIsLooksMode(): Boolean =
+        handle.get<Boolean>(KEY_IS_LOOKS_MODE) ?: false
+
+    fun saveIsLooksMode(active: Boolean) {
+        handle[KEY_IS_LOOKS_MODE] = active
+    }
+
+    fun restoreSelectedLookCategory(): LookPackCategory =
+        LookPackCategory.fromStoredName(handle.get<String>(KEY_SELECTED_LOOK_CATEGORY))
+
+    fun saveSelectedLookCategory(category: LookPackCategory) {
+        handle[KEY_SELECTED_LOOK_CATEGORY] = category.name
+    }
+
+    fun restoreIsPresetPackDialogVisible(): Boolean =
+        handle.get<Boolean>(KEY_IS_PRESET_PACK_DIALOG_VISIBLE) ?: false
+
+    fun saveIsPresetPackDialogVisible(visible: Boolean) {
+        handle[KEY_IS_PRESET_PACK_DIALOG_VISIBLE] = visible
+    }
+
+    fun restoreIsSavePresetDialogVisible(): Boolean =
+        handle.get<Boolean>(KEY_IS_SAVE_PRESET_DIALOG_VISIBLE) ?: false
+
+    fun saveIsSavePresetDialogVisible(visible: Boolean) {
+        handle[KEY_IS_SAVE_PRESET_DIALOG_VISIBLE] = visible
+    }
+
+    fun restoreManagingCustomPresetId(): String? =
+        handle.get<String>(KEY_MANAGING_CUSTOM_PRESET_ID)?.takeIf { it.isNotBlank() }
+
+    fun saveManagingCustomPresetId(presetId: String?) {
+        handle[KEY_MANAGING_CUSTOM_PRESET_ID] = presetId
+    }
+
+    fun restorePresetImportStrategy(): PresetImportConflictStrategy =
+        PresetImportConflictStrategy.fromStoredName(handle.get<String>(KEY_PRESET_IMPORT_STRATEGY))
+
+    fun savePresetImportStrategy(strategy: PresetImportConflictStrategy) {
+        handle[KEY_PRESET_IMPORT_STRATEGY] = strategy.name
+    }
+
+    fun restorePendingPresetImportJson(): String? =
+        handle.get<String>(KEY_PENDING_PRESET_IMPORT_JSON)
+
+    fun savePendingPresetImportJson(json: String?) {
+        handle[KEY_PENDING_PRESET_IMPORT_JSON] = json
+    }
+
+    fun restorePendingExportPresetId(): String? =
+        handle.get<String>(KEY_PENDING_EXPORT_PRESET_ID)
+
+    fun savePendingExportPresetId(presetId: String?) {
+        handle[KEY_PENDING_EXPORT_PRESET_ID] = presetId
     }
 
     fun restoreShowCropFrameOverlay(): Boolean =
@@ -231,9 +301,16 @@ internal class EditorSavedStateStore(
     }
 
     fun restoreExportOptions(): ExportOptions {
+        val naming = ExportNamingConfig(
+            template = ExportNamingTemplate.fromStoredId(handle.get<String>(KEY_EXPORT_NAMING_TEMPLATE)),
+            prefix = handle.get<String>(KEY_EXPORT_NAMING_PREFIX) ?: "",
+            suffix = handle.get<String>(KEY_EXPORT_NAMING_SUFFIX) ?: ExportNamingConfig.DEFAULT_SUFFIX,
+            includeSequence = handle.get<Boolean>(KEY_EXPORT_NAMING_INCLUDE_SEQ) ?: false,
+            outputSubfolder = handle.get<String>(KEY_EXPORT_SUBFOLDER) ?: ExportNamingConfig.DEFAULT_SUBFOLDER
+        ).sanitized()
         val storedFormat = handle.get<String>(KEY_EXPORT_FORMAT)
         if (storedFormat == null) {
-            return ExportPresetProfile.ARCHIVAL_HIGH_QUALITY.toExportOptions()
+            return ExportPresetProfile.ARCHIVAL_HIGH_QUALITY.toExportOptions().copy(namingConfig = naming)
         }
         val legacyPreserve = handle.get<Boolean>(KEY_EXPORT_PRESERVE_EXIF) ?: true
         val mode = ExportMetadataMode.fromStoredName(handle.get<String>(KEY_EXPORT_METADATA_MODE))
@@ -247,12 +324,14 @@ internal class EditorSavedStateStore(
             preserveExif = mode != ExportMetadataMode.STRIP_ALL,
             metadataMode = mode,
             use16BitPipeline = handle.get<Boolean>(KEY_EXPORT_USE_16_BIT) ?: true,
-            activePresetId = preset?.id
+            activePresetId = preset?.id,
+            namingConfig = naming
         ).withAutoMatchedPreset()
     }
 
     fun saveExportOptions(options: ExportOptions) {
         val clean = options.sanitized().withAutoMatchedPreset()
+        val naming = clean.namingConfig.sanitized()
         handle[KEY_EXPORT_PRESET_ID] = clean.activePresetId ?: "custom"
         handle[KEY_EXPORT_FORMAT] = clean.format.name
         handle[KEY_EXPORT_QUALITY] = clean.quality
@@ -261,6 +340,11 @@ internal class EditorSavedStateStore(
         handle[KEY_EXPORT_PRESERVE_EXIF] = clean.preserveExif
         handle[KEY_EXPORT_METADATA_MODE] = clean.effectiveMetadataMode.name
         handle[KEY_EXPORT_USE_16_BIT] = clean.use16BitPipeline
+        handle[KEY_EXPORT_NAMING_TEMPLATE] = naming.template.id
+        handle[KEY_EXPORT_NAMING_PREFIX] = naming.prefix
+        handle[KEY_EXPORT_NAMING_SUFFIX] = naming.suffix
+        handle[KEY_EXPORT_NAMING_INCLUDE_SEQ] = naming.includeSequence
+        handle[KEY_EXPORT_SUBFOLDER] = naming.outputSubfolder
     }
 
     fun restoreBatchQueuedItems(): List<BatchExportItemInput> {
@@ -338,6 +422,20 @@ internal class EditorSavedStateStore(
         private const val KEY_EXPORT_PRESERVE_EXIF = "editor_export_preserve_exif"
         private const val KEY_EXPORT_METADATA_MODE = "editor_export_metadata_mode"
         private const val KEY_EXPORT_USE_16_BIT = "editor_export_use_16_bit"
+        private const val KEY_EXPORT_NAMING_TEMPLATE = "editor_export_naming_template"
+        private const val KEY_EXPORT_NAMING_PREFIX = "editor_export_naming_prefix"
+        private const val KEY_EXPORT_NAMING_SUFFIX = "editor_export_naming_suffix"
+        private const val KEY_EXPORT_NAMING_INCLUDE_SEQ = "editor_export_naming_include_seq"
+        private const val KEY_EXPORT_SUBFOLDER = "editor_export_subfolder"
+        private const val KEY_HISTORY_FILTER = "editor_export_history_filter"
         private const val KEY_BATCH_QUEUED_ITEMS = "editor_batch_queued_items"
+        private const val KEY_IS_LOOKS_MODE = "editor_is_looks_mode"
+        private const val KEY_SELECTED_LOOK_CATEGORY = "editor_selected_look_category"
+        private const val KEY_IS_PRESET_PACK_DIALOG_VISIBLE = "editor_is_preset_pack_dialog_visible"
+        private const val KEY_IS_SAVE_PRESET_DIALOG_VISIBLE = "editor_is_save_preset_dialog_visible"
+        private const val KEY_MANAGING_CUSTOM_PRESET_ID = "editor_managing_custom_preset_id"
+        private const val KEY_PRESET_IMPORT_STRATEGY = "editor_preset_import_strategy"
+        private const val KEY_PENDING_PRESET_IMPORT_JSON = "editor_pending_preset_import_json"
+        private const val KEY_PENDING_EXPORT_PRESET_ID = "editor_pending_export_preset_id"
     }
 }

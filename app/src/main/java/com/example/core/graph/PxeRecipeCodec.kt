@@ -2,6 +2,7 @@ package com.example.core.graph
 
 import com.example.core.common.AppResult
 import com.example.core.common.ErrorReason
+import com.example.core.imaging.ActiveLookMetadata
 
 data class PxeRecipeDocument(
     val schemaVersion: Int = EditGraph.CURRENT_SCHEMA_VERSION,
@@ -38,9 +39,12 @@ object PxeRecipeCodec {
                     "createdAtMillis" to snap.createdAtMillis,
                     "graphId" to snap.graph.graphId,
                     "nodes" to snap.graph.nodes.map { encodeNode(it) }
-                )
+                ).also { snapMap ->
+                    snap.graph.activeLook?.let { snapMap["activeLook"] = encodeActiveLook(it) }
+                }
             }
         )
+        graph.activeLook?.let { root["activeLook"] = encodeActiveLook(it) }
         return JsonWriter.write(root, pretty = pretty)
     }
 
@@ -113,6 +117,14 @@ object PxeRecipeCodec {
                     "Snapshot '$snapName' contains invalid nodes.",
                     reason = ErrorReason.CORRUPTED_IMAGE
                 )
+                val snapActiveLook = if (map.containsKey("activeLook") && map["activeLook"] != null) {
+                    decodeActiveLook(map["activeLook"]) ?: return AppResult.Error(
+                        "Snapshot '$snapName' has malformed activeLook metadata.",
+                        reason = ErrorReason.CORRUPTED_IMAGE
+                    )
+                } else {
+                    null
+                }
                 snapshots.add(
                     EditSnapshot(
                         id = snapId,
@@ -123,11 +135,21 @@ object PxeRecipeCodec {
                             graphId = snapGraphId,
                             sourceUri = sourceUri,
                             nodes = snapNodes,
-                            updatedAtMillis = snapTime
+                            updatedAtMillis = snapTime,
+                            activeLook = snapActiveLook
                         )
                     )
                 )
             }
+        }
+
+        val activeLook = if (root.containsKey("activeLook") && root["activeLook"] != null) {
+            decodeActiveLook(root["activeLook"]) ?: return AppResult.Error(
+                "Malformed activeLook metadata in .pxe recipe.",
+                reason = ErrorReason.CORRUPTED_IMAGE
+            )
+        } else {
+            null
         }
 
         val graph = EditGraph(
@@ -135,9 +157,32 @@ object PxeRecipeCodec {
             graphId = graphId,
             sourceUri = sourceUri,
             nodes = nodes,
-            updatedAtMillis = updatedAt
+            updatedAtMillis = updatedAt,
+            activeLook = activeLook
         )
         return AppResult.Success(PxeRecipeDocument(schemaVersion, graph, snapshots))
+    }
+
+    private fun encodeActiveLook(look: ActiveLookMetadata): Map<String, Any?> {
+        val clean = look.sanitized()
+        return linkedMapOf(
+            "id" to clean.lookId,
+            "name" to clean.lookName,
+            "strength" to clean.strength.toDouble()
+        )
+    }
+
+    private fun decodeActiveLook(raw: Any?): ActiveLookMetadata? {
+        val map = raw as? Map<*, *> ?: return null
+        val lookId = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val lookName = (map["name"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val strengthNum = (map["strength"] as? Number)?.toDouble() ?: return null
+        if (!strengthNum.isFinite()) return null
+        return ActiveLookMetadata(
+            lookId = lookId,
+            lookName = lookName,
+            strength = strengthNum.toFloat()
+        ).sanitized()
     }
 
     private fun encodeNode(node: EditNode): Map<String, Any?> {
@@ -159,8 +204,14 @@ object PxeRecipeCodec {
         node.maskStack?.takeIf { !it.isEmpty }?.let { stack ->
             map["maskStack"] = PxeMaskCodec.encodeMaskStack(stack)
         }
+        val paramsMap = encodeParameterMap(node.parameters)
+        map["parameters"] = paramsMap
+        return map
+    }
+
+    internal fun encodeParameterMap(parameters: Map<String, NodeParamValue>): Map<String, Any?> {
         val paramsMap = linkedMapOf<String, Any?>()
-        for ((k, v) in node.parameters.entries.sortedBy { it.key }) {
+        for ((k, v) in parameters.entries.sortedBy { it.key }) {
             paramsMap[k] = when (v) {
                 is NodeParamValue.FloatValue -> linkedMapOf("type" to "float", "v" to v.value.toDouble())
                 is NodeParamValue.IntValue -> linkedMapOf("type" to "int", "v" to v.value)
@@ -172,8 +223,7 @@ object PxeRecipeCodec {
                 )
             }
         }
-        map["parameters"] = paramsMap
-        return map
+        return paramsMap
     }
 
     private fun decodeNodeList(rawList: List<*>): List<EditNode>? {
@@ -207,43 +257,7 @@ object PxeRecipeCodec {
             }
 
             val rawParams = map["parameters"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
-            val params = LinkedHashMap<String, NodeParamValue>(rawParams.size)
-            for ((kAny, vAny) in rawParams) {
-                val key = kAny as? String ?: return null
-                val pObj = vAny as? Map<*, *> ?: return null
-                val type = pObj["type"] as? String ?: return null
-                val rawVal = pObj["v"]
-                val parsedVal: NodeParamValue = when (type) {
-                    "float" -> {
-                        val f = (rawVal as? Number)?.toFloat() ?: return null
-                        if (!f.isFinite()) return null
-                        NodeParamValue.FloatValue(f)
-                    }
-                    "int" -> {
-                        val i = (rawVal as? Number)?.toInt() ?: return null
-                        NodeParamValue.IntValue(i)
-                    }
-                    "bool" -> {
-                        val b = rawVal as? Boolean ?: return null
-                        NodeParamValue.BoolValue(b)
-                    }
-                    "string" -> {
-                        val s = rawVal as? String ?: return null
-                        NodeParamValue.StringValue(s)
-                    }
-                    "floatList" -> {
-                        val list = rawVal as? List<*> ?: return null
-                        val floats = list.map { elem ->
-                            val f = (elem as? Number)?.toFloat() ?: return null
-                            if (!f.isFinite()) return null
-                            f
-                        }
-                        NodeParamValue.FloatListValue(floats)
-                    }
-                    else -> return null
-                }
-                params[key] = parsedVal
-            }
+            val params = decodeParameterMap(rawParams) ?: return null
 
             result.add(
                 EditNode(
@@ -261,9 +275,50 @@ object PxeRecipeCodec {
         }
         return result
     }
+
+    internal fun decodeParameterMap(rawParams: Map<*, *>): Map<String, NodeParamValue>? {
+        val params = LinkedHashMap<String, NodeParamValue>(rawParams.size)
+        for ((kAny, vAny) in rawParams) {
+            val key = kAny as? String ?: return null
+            val pObj = vAny as? Map<*, *> ?: return null
+            val type = pObj["type"] as? String ?: return null
+            val rawVal = pObj["v"]
+            val parsedVal: NodeParamValue = when (type) {
+                "float" -> {
+                    val f = (rawVal as? Number)?.toFloat() ?: return null
+                    if (!f.isFinite()) return null
+                    NodeParamValue.FloatValue(f)
+                }
+                "int" -> {
+                    val i = (rawVal as? Number)?.toInt() ?: return null
+                    NodeParamValue.IntValue(i)
+                }
+                "bool" -> {
+                    val b = rawVal as? Boolean ?: return null
+                    NodeParamValue.BoolValue(b)
+                }
+                "string" -> {
+                    val s = rawVal as? String ?: return null
+                    NodeParamValue.StringValue(s)
+                }
+                "floatList" -> {
+                    val list = rawVal as? List<*> ?: return null
+                    val floats = list.map { elem ->
+                        val f = (elem as? Number)?.toFloat() ?: return null
+                        if (!f.isFinite()) return null
+                        f
+                    }
+                    NodeParamValue.FloatListValue(floats)
+                }
+                else -> return null
+            }
+            params[key] = parsedVal
+        }
+        return params
+    }
 }
 
-private object JsonWriter {
+internal object JsonWriter {
     fun write(value: Any?, pretty: Boolean): String {
         val sb = StringBuilder(512)
         appendValue(sb, value, pretty, 0)
@@ -335,7 +390,7 @@ private object JsonWriter {
     }
 }
 
-private class JsonParser(private val src: String) {
+internal class JsonParser(private val src: String) {
     private var pos = 0
 
     fun parseRoot(): Any? {

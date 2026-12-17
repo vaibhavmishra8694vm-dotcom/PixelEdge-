@@ -18,6 +18,7 @@ import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
+import com.example.core.graph.PresetImportConflictStrategy
 import com.example.core.graph.PxeRecipeCodec
 import com.example.core.imaging.AutoToneAnalyzer
 import com.example.core.imaging.AutoWhiteBalanceSuggestion
@@ -28,6 +29,7 @@ import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CropAspectRatio
 import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPhase
 import com.example.core.imaging.ExportPresetProfile
@@ -40,7 +42,9 @@ import com.example.core.imaging.HealStroke
 import com.example.core.imaging.HealingEngine
 import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.HslBand
+import com.example.core.imaging.ActiveLookMetadata
 import com.example.core.imaging.LuminanceHistogram
+import com.example.core.imaging.LookPackCategory
 import com.example.core.imaging.MaskBrushPoint
 import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskCombineMode
@@ -54,11 +58,16 @@ import com.example.core.imaging.PyramidProxyGenerator
 import com.example.core.imaging.SelectiveControlPoint
 import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.core.imaging.SkyZoneSegmentationEngine
+import com.example.core.imaging.StudioLookCatalog
+import com.example.core.imaging.StudioLookEngine
+import com.example.core.imaging.StudioLookPreset
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SubjectSegmentationEngine
 import com.example.core.imaging.SubjectSegmentationResult
 import com.example.core.ml.HardwareProfileInspector
+import com.example.core.storage.PresetDocumentStorage
+import com.example.data.repository.CustomPresetRepository
 import com.example.data.repository.ExportHistoryRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
@@ -93,6 +102,8 @@ class EditorViewModel(
     private val projectDraftRepository: ProjectDraftRepository,
     private val settingsRepository: SettingsRepository,
     private val exportHistoryRepository: ExportHistoryRepository,
+    private val customPresetRepository: CustomPresetRepository,
+    private val presetDocumentStorage: PresetDocumentStorage,
     private val hardwareProfileInspector: HardwareProfileInspector,
     val memoryPressureEvents: SharedFlow<Int>,
     savedStateHandle: SavedStateHandle
@@ -150,7 +161,13 @@ class EditorViewModel(
             maskBrushSettings = stateStore.restoreMaskBrushSettings(),
             activeExportPreset = ExportPresetProfile.matchBuiltIn(stateStore.restoreExportOptions()),
             exportOptions = stateStore.restoreExportOptions(),
-            batchQueuedItems = stateStore.restoreBatchQueuedItems()
+            batchQueuedItems = stateStore.restoreBatchQueuedItems(),
+            historyFilter = stateStore.restoreHistoryFilter(),
+            isLooksMode = stateStore.restoreIsLooksMode(),
+            selectedLookCategory = stateStore.restoreSelectedLookCategory(),
+            isSavePresetDialogVisible = stateStore.restoreIsSavePresetDialogVisible(),
+            isPresetPackDialogVisible = stateStore.restoreIsPresetPackDialogVisible(),
+            selectedPresetImportStrategy = stateStore.restorePresetImportStrategy()
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -164,6 +181,7 @@ class EditorViewModel(
     private var cachedAutoStraightenDeg: Float? = null
     private var cachedSubjectSegmentation: SubjectSegmentationResult? = null
     private var cachedSkySegmentation: SubjectSegmentationResult? = null
+    private var lastAppliedLookPreset: StudioLookPreset? = null
     private var activeProxyBitmap: Bitmap? = null
     private val proxyBitmapLeases = ResourceLeaseManager<Bitmap>(
         isStillValid = { !it.isRecycled && it.width > 0 && it.height > 0 },
@@ -187,12 +205,43 @@ class EditorViewModel(
     private var importRecipeJob: Job? = null
     private var exportJob: Job? = null
     private var batchExportJob: Job? = null
+    private var presetTransferJob: Job? = null
 
     init {
         observeHardwareProfile()
         observeDraftStatus()
         observeExportPreferencesAndHistory()
+        observeCustomPresets()
         loadFullResolutionPreview()
+    }
+
+    private fun observeCustomPresets() {
+        viewModelScope.launch {
+            customPresetRepository.observeCustomPresets().collectLatest { presets ->
+                val pendingManageId = stateStore.restoreManagingCustomPresetId()
+                val restoredManaged = pendingManageId?.let { targetId ->
+                    presets.firstOrNull { it.id == targetId }
+                }
+                if (pendingManageId != null && restoredManaged == null) {
+                    stateStore.saveManagingCustomPresetId(null)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        customPresets = presets,
+                        managingCustomPreset = state.managingCustomPreset
+                            ?.let { current -> presets.firstOrNull { it.id == current.id } }
+                            ?: restoredManaged
+                    )
+                }
+            }
+        }
+        val pendingJson = stateStore.restorePendingPresetImportJson() ?: return
+        viewModelScope.launch {
+            when (val preview = customPresetRepository.previewIncomingJson(pendingJson)) {
+                is AppResult.Success -> _uiState.update { it.copy(pendingPresetImportPreview = preview.data) }
+                is AppResult.Error, AppResult.Loading -> stateStore.savePendingPresetImportJson(null)
+            }
+        }
     }
 
     private fun observeExportPreferencesAndHistory() {
@@ -213,7 +262,7 @@ class EditorViewModel(
             }
         }
         viewModelScope.launch {
-            exportHistoryRepository.observeRecentHistory(limit = 20).collectLatest { history ->
+            exportHistoryRepository.observeRecentHistory(limit = 80).collectLatest { history ->
                 _uiState.update { it.copy(exportHistory = history) }
             }
         }
@@ -402,6 +451,7 @@ class EditorViewModel(
             historyManager.commit(nextGraph, actionLabel = "Add ${kind.displayName}")
             syncHistoryToUiState(scheduleAutoSave = true)
         }
+        exitLooksMode()
         exitMaskMode()
         selectNode(targetId)
         openSheet(EditorActiveSheet.NONE)
@@ -1137,6 +1187,7 @@ class EditorViewModel(
 
         stateStore.saveSelectedNode(targetNode.id, _uiState.value.selectedParamIndex)
         stateStore.saveIsMaskEditingMode(true)
+        stateStore.saveIsLooksMode(false)
         stateStore.saveActiveMaskTool(chosenTool)
         stateStore.saveSelectedMaskComponentId(chosenCompId)
         stateStore.saveActiveSheet(EditorActiveSheet.NONE)
@@ -1149,6 +1200,7 @@ class EditorViewModel(
             state.copy(
                 selectedNodeId = targetNode.id,
                 isMaskEditingMode = true,
+                isLooksMode = false,
                 activeMaskTool = chosenTool,
                 selectedMaskComponentId = chosenCompId,
                 activeSmartMaskTarget = smartTarget ?: state.activeSmartMaskTarget,
@@ -2042,6 +2094,433 @@ class EditorViewModel(
     fun toggleTelemetryHud() = _uiState.update { it.copy(showTelemetryHud = !it.showTelemetryHud) }
     fun dismissExifInspector() = _uiState.update { it.copy(exifInspector = ExifInspectorState.Hidden) }
 
+    // --- Step P7S1: Looks, Film Simulations & Custom Presets ---
+
+    fun toggleLooksMode() {
+        if (_uiState.value.isLooksMode) exitLooksMode() else enterLooksMode()
+    }
+
+    fun enterLooksMode() {
+        stateStore.saveIsMaskEditingMode(false)
+        stateStore.saveIsLooksMode(true)
+        stateStore.saveActiveSheet(EditorActiveSheet.NONE)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        _uiState.update { state ->
+            state.copy(
+                isMaskEditingMode = false,
+                isLooksMode = true,
+                activeSheet = EditorActiveSheet.NONE,
+                interactionMode = EditorInteractionMode.TUNE,
+                gestureOverlay = state.gestureOverlay.copy(
+                    isDragging = false,
+                    axisLock = GestureAxisLock.NONE,
+                    showParamHud = state.historyState.currentGraph.activeLook != null
+                )
+            )
+        }
+    }
+
+    fun exitLooksMode() {
+        if (!_uiState.value.isLooksMode) return
+        stateStore.saveIsLooksMode(false)
+        _uiState.update { state ->
+            state.copy(
+                isLooksMode = false,
+                gestureOverlay = state.gestureOverlay.copy(
+                    isDragging = false,
+                    axisLock = GestureAxisLock.NONE
+                )
+            )
+        }
+    }
+
+    fun selectLookPackCategory(category: LookPackCategory) {
+        stateStore.saveSelectedLookCategory(category)
+        _uiState.update { it.copy(selectedLookCategory = category) }
+    }
+
+    private fun resolveLookPreset(lookId: String): StudioLookPreset? =
+        StudioLookCatalog.findBuiltIn(lookId)
+            ?: _uiState.value.customPresets.firstOrNull { it.id == lookId }
+            ?: lastAppliedLookPreset?.takeIf { it.id == lookId }
+
+    fun applyStudioLook(
+        look: StudioLookPreset,
+        strength: Float = StudioLookEngine.DEFAULT_LOOK_STRENGTH
+    ) {
+        lastAppliedLookPreset = look
+        val current = historyManager.state().currentGraph
+        val next = StudioLookEngine.applyLook(current, look, strength)
+        historyManager.commit(next, actionLabel = "Look: ${look.name}")
+        syncHistoryToUiState(scheduleAutoSave = true)
+        _uiState.update {
+            it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true))
+        }
+    }
+
+    fun adjustActiveLookStrength(strength: Float) {
+        val current = historyManager.state().currentGraph
+        val activeMeta = current.activeLook
+        val resolvedLook = activeMeta?.let { resolveLookPreset(it.lookId) }
+            ?: StudioLookCatalog.filterLooks(
+                category = _uiState.value.selectedLookCategory,
+                customPresets = _uiState.value.customPresets
+            ).firstOrNull()
+            ?: StudioLookCatalog.builtInLooks.firstOrNull()
+            ?: return
+
+        lastAppliedLookPreset = resolvedLook
+        val cleanStrength = StudioLookEngine.clampLookStrength(strength)
+        val next = StudioLookEngine.applyLook(current, resolvedLook, cleanStrength)
+        historyManager.commit(
+            next,
+            actionLabel = "Look Strength: ${resolvedLook.name}",
+            coalesceSameAction = true
+        )
+        syncHistoryToUiState(scheduleAutoSave = true)
+        _uiState.update {
+            it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true))
+        }
+    }
+
+    fun stepLookFromCanvasGesture(menuIndex: Int) {
+        if (menuIndex <= 0) {
+            clearActiveLook(emitMessage = false)
+            return
+        }
+        val visibleLooks = StudioLookCatalog.filterLooks(
+            category = _uiState.value.selectedLookCategory,
+            customPresets = _uiState.value.customPresets
+        )
+        val target = visibleLooks.getOrNull(menuIndex - 1) ?: return
+        applyStudioLook(target)
+    }
+
+    fun clearActiveLook(emitMessage: Boolean = true) {
+        lastAppliedLookPreset = null
+        val current = historyManager.state().currentGraph
+        val next = StudioLookEngine.clearLook(current)
+        if (next != current) {
+            historyManager.commit(next, actionLabel = "Clear Look")
+            syncHistoryToUiState(scheduleAutoSave = true)
+            if (emitMessage) {
+                viewModelScope.launch { _effects.emit(EditorEffect.ShowMessage("Look reset to neutral")) }
+            }
+        }
+    }
+
+    fun openSavePresetDialog() {
+        stateStore.saveIsSavePresetDialogVisible(true)
+        _uiState.update { it.copy(isSavePresetDialogVisible = true) }
+    }
+
+    fun dismissSavePresetDialog() {
+        stateStore.saveIsSavePresetDialogVisible(false)
+        _uiState.update { it.copy(isSavePresetDialogVisible = false) }
+    }
+
+    fun saveCurrentAsCustomPreset(name: String, subtitle: String) {
+        val current = historyManager.state().currentGraph
+        viewModelScope.launch {
+            when (val res = customPresetRepository.createFromGraph(current, name, subtitle)) {
+                is AppResult.Success -> {
+                    val created = res.data
+                    lastAppliedLookPreset = created
+                    val latest = historyManager.state().currentGraph
+                    val attributed = latest.withActiveLook(
+                        ActiveLookMetadata(
+                            lookId = created.id,
+                            lookName = created.name,
+                            strength = 1.0f
+                        )
+                    )
+                    historyManager.commit(attributed, actionLabel = "Save Preset: ${created.name}")
+                    syncHistoryToUiState(scheduleAutoSave = true)
+                    stateStore.saveIsSavePresetDialogVisible(false)
+                    stateStore.saveSelectedLookCategory(LookPackCategory.CUSTOM)
+                    _uiState.update {
+                        it.copy(
+                            isSavePresetDialogVisible = false,
+                            selectedLookCategory = LookPackCategory.CUSTOM
+                        )
+                    }
+                    _effects.emit(EditorEffect.ShowMessage("Saved custom preset \"${created.name}\""))
+                }
+                is AppResult.Error -> {
+                    _effects.emit(EditorEffect.ShowMessage(res.message))
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun openManageCustomPreset(preset: StudioLookPreset) {
+        if (preset.isBuiltIn) return
+        stateStore.saveManagingCustomPresetId(preset.id)
+        _uiState.update { it.copy(managingCustomPreset = preset) }
+    }
+
+    fun dismissManageCustomPreset() {
+        stateStore.saveManagingCustomPresetId(null)
+        _uiState.update { it.copy(managingCustomPreset = null) }
+    }
+
+    fun renameCustomPreset(presetId: String, newName: String) {
+        viewModelScope.launch {
+            when (val res = customPresetRepository.renamePreset(presetId, newName)) {
+                is AppResult.Success -> {
+                    val renamed = res.data
+                    if (lastAppliedLookPreset?.id == presetId) {
+                        lastAppliedLookPreset = renamed
+                    }
+                    val current = historyManager.state().currentGraph
+                    if (current.activeLook?.lookId == presetId) {
+                        historyManager.commit(
+                            current.withActiveLook(
+                                current.activeLook.copy(lookName = renamed.name)
+                            ),
+                            actionLabel = "Rename Preset"
+                        )
+                        syncHistoryToUiState(scheduleAutoSave = true)
+                    }
+                    stateStore.saveManagingCustomPresetId(null)
+                    _uiState.update { it.copy(managingCustomPreset = null) }
+                    _effects.emit(EditorEffect.ShowMessage("Renamed preset to \"${renamed.name}\""))
+                }
+                is AppResult.Error -> _effects.emit(EditorEffect.ShowMessage(res.message))
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun updateCustomPresetFromCurrent(presetId: String) {
+        val current = historyManager.state().currentGraph
+        viewModelScope.launch {
+            when (val res = customPresetRepository.updateFromGraph(presetId, current)) {
+                is AppResult.Success -> {
+                    val updated = res.data
+                    lastAppliedLookPreset = updated
+                    val latest = historyManager.state().currentGraph
+                    historyManager.commit(
+                        latest.withActiveLook(
+                            ActiveLookMetadata(
+                                lookId = updated.id,
+                                lookName = updated.name,
+                                strength = 1.0f
+                            )
+                        ),
+                        actionLabel = "Update Preset: ${updated.name}"
+                    )
+                    syncHistoryToUiState(scheduleAutoSave = true)
+                    stateStore.saveManagingCustomPresetId(null)
+                    _uiState.update { it.copy(managingCustomPreset = null) }
+                    _effects.emit(EditorEffect.ShowMessage("Updated custom preset \"${updated.name}\""))
+                }
+                is AppResult.Error -> _effects.emit(EditorEffect.ShowMessage(res.message))
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun deleteCustomPreset(presetId: String) {
+        val targetName = _uiState.value.customPresets.firstOrNull { it.id == presetId }?.name ?: "Preset"
+        viewModelScope.launch {
+            customPresetRepository.deletePreset(presetId)
+            if (lastAppliedLookPreset?.id == presetId) {
+                lastAppliedLookPreset = null
+            }
+            if (stateStore.restorePendingExportPresetId() == presetId) {
+                stateStore.savePendingExportPresetId(null)
+            }
+            if (stateStore.restoreManagingCustomPresetId() == presetId) {
+                stateStore.saveManagingCustomPresetId(null)
+            }
+            val current = historyManager.state().currentGraph
+            if (current.activeLook?.lookId == presetId) {
+                historyManager.commit(current.withActiveLook(null), actionLabel = "Unlink Deleted Preset")
+                syncHistoryToUiState(scheduleAutoSave = true)
+            }
+            _uiState.update { it.copy(managingCustomPreset = null) }
+            _effects.emit(EditorEffect.ShowMessage("Deleted custom preset \"$targetName\""))
+        }
+    }
+
+    fun openPresetPackDialog() {
+        stateStore.saveIsPresetPackDialogVisible(true)
+        _uiState.update { it.copy(isPresetPackDialogVisible = true) }
+    }
+
+    fun dismissPresetPackDialog() {
+        stateStore.saveIsPresetPackDialogVisible(false)
+        _uiState.update { it.copy(isPresetPackDialogVisible = false) }
+    }
+
+    fun prepareSinglePresetExport(preset: StudioLookPreset) {
+        stateStore.savePendingExportPresetId(preset.id)
+    }
+
+    fun completeSinglePresetExport(destinationUri: Uri) {
+        val presetId = stateStore.restorePendingExportPresetId() ?: return
+        stateStore.savePendingExportPresetId(null)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val res = customPresetRepository.exportSinglePresetJson(presetId)) {
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(EditorEffect.ShowMessage(res.message))
+                }
+                is AppResult.Success -> {
+                    val (fileName, json) = res.data
+                    when (val write = presetDocumentStorage.writeUtf8Text(destinationUri, json)) {
+                        is AppResult.Success -> {
+                            _uiState.update { it.copy(isTransferringPresets = false, managingCustomPreset = null) }
+                            _effects.emit(EditorEffect.ShowMessage("Exported $fileName (${write.data} bytes)"))
+                        }
+                        is AppResult.Error -> {
+                            _uiState.update { it.copy(isTransferringPresets = false) }
+                            _effects.emit(EditorEffect.ShowMessage(write.message))
+                        }
+                        AppResult.Loading -> Unit
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun exportPresetBackupPack(destinationUri: Uri) {
+        if (_uiState.value.isTransferringPresets) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val packRes = customPresetRepository.exportBackupPackJson()) {
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(EditorEffect.ShowMessage(packRes.message))
+                }
+                is AppResult.Success -> {
+                    val (fileName, json) = packRes.data
+                    when (val write = presetDocumentStorage.writeUtf8Text(destinationUri, json)) {
+                        is AppResult.Success -> {
+                            stateStore.saveIsPresetPackDialogVisible(false)
+                            _uiState.update {
+                                it.copy(
+                                    isTransferringPresets = false,
+                                    isPresetPackDialogVisible = false
+                                )
+                            }
+                            _effects.emit(
+                                EditorEffect.ShowMessage(
+                                    "Backed up ${_uiState.value.customPresets.size} preset(s) to $fileName"
+                                )
+                            )
+                        }
+                        is AppResult.Error -> {
+                            _uiState.update { it.copy(isTransferringPresets = false) }
+                            _effects.emit(EditorEffect.ShowMessage(write.message))
+                        }
+                        AppResult.Loading -> Unit
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun inspectPresetPackUri(sourceUri: Uri) {
+        if (_uiState.value.isTransferringPresets) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val readRes = presetDocumentStorage.readUtf8Text(sourceUri)) {
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(EditorEffect.ShowMessage(readRes.message))
+                }
+                is AppResult.Success -> {
+                    val json = readRes.data
+                    when (val previewRes = customPresetRepository.previewIncomingJson(json)) {
+                        is AppResult.Success -> {
+                            stateStore.savePendingPresetImportJson(json)
+                            stateStore.saveIsPresetPackDialogVisible(false)
+                            _uiState.update {
+                                it.copy(
+                                    isTransferringPresets = false,
+                                    isPresetPackDialogVisible = false,
+                                    pendingPresetImportPreview = previewRes.data
+                                )
+                            }
+                        }
+                        is AppResult.Error -> {
+                            _uiState.update { it.copy(isTransferringPresets = false) }
+                            _effects.emit(EditorEffect.ShowMessage(previewRes.message))
+                        }
+                        AppResult.Loading -> Unit
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun selectPresetImportStrategy(strategy: PresetImportConflictStrategy) {
+        stateStore.savePresetImportStrategy(strategy)
+        _uiState.update { it.copy(selectedPresetImportStrategy = strategy) }
+    }
+
+    fun confirmPresetImport() {
+        val json = stateStore.restorePendingPresetImportJson() ?: return
+        val strategy = _uiState.value.selectedPresetImportStrategy
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val res = customPresetRepository.importFromJson(json, strategy)) {
+                is AppResult.Success -> {
+                    val plan = res.data
+                    stateStore.savePendingPresetImportJson(null)
+                    stateStore.saveSelectedLookCategory(LookPackCategory.CUSTOM)
+                    // Refresh cached active preset attribution if an active custom preset was overwritten
+                    val current = historyManager.state().currentGraph
+                    val updatedMatch = current.activeLook?.let { active ->
+                        plan.toUpsert.firstOrNull { it.id == active.lookId }
+                    }
+                    if (updatedMatch != null) {
+                        lastAppliedLookPreset = updatedMatch
+                        historyManager.commit(
+                            StudioLookEngine.applyLook(current, updatedMatch, current.activeLook?.strength ?: 1f),
+                            actionLabel = "Refresh Updated Preset: ${updatedMatch.name}"
+                        )
+                        syncHistoryToUiState(scheduleAutoSave = true)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isTransferringPresets = false,
+                            pendingPresetImportPreview = null,
+                            selectedLookCategory = LookPackCategory.CUSTOM
+                        )
+                    }
+                    _effects.emit(
+                        EditorEffect.ShowMessage(
+                            buildString {
+                                append("Imported ${plan.importedCount} preset(s)")
+                                if (plan.updatedCount > 0) append(", updated ${plan.updatedCount}")
+                                if (plan.renamedCount > 0) append(", renamed ${plan.renamedCount}")
+                                if (plan.skippedCount > 0) append(", skipped ${plan.skippedCount} duplicate(s)")
+                            }
+                        )
+                    )
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(EditorEffect.ShowMessage(res.message))
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun dismissPresetImportPreview() {
+        stateStore.savePendingPresetImportJson(null)
+        _uiState.update { it.copy(pendingPresetImportPreview = null) }
+    }
+
     fun createSnapshot(name: String) {
         val (snapshot, _) = historyManager.createSnapshot(name)
         syncHistoryToUiState(scheduleAutoSave = true)
@@ -2085,7 +2564,7 @@ class EditorViewModel(
 
     fun selectExportPreset(preset: ExportPresetProfile) {
         if (_uiState.value.exportState.isRunning || _uiState.value.batchExportState.isRunning) return
-        val next = preset.toExportOptions()
+        val next = preset.toExportOptions().copy(namingConfig = _uiState.value.exportOptions.namingConfig)
         stateStore.saveExportOptions(next)
         viewModelScope.launch {
             settingsRepository.saveExportPreferences(preset.id, next)
@@ -2189,6 +2668,7 @@ class EditorViewModel(
         }
         val options = state.exportOptions.sanitized()
         val token = batchExportGen.advance()
+        val batchId = "ed_${System.currentTimeMillis() % 1_000_000}_$token"
         batchExportJob?.cancel()
         batchExportJob = viewModelScope.launch {
             try {
@@ -2199,6 +2679,7 @@ class EditorViewModel(
                     items = itemsWithRecipe,
                     options = options,
                     hardwareProfile = hw,
+                    batchId = batchId,
                     onProgress = { progress ->
                         if (batchExportGen.isCurrent(token)) {
                             _uiState.update { it.copy(batchExportState = progress) }
@@ -2207,7 +2688,7 @@ class EditorViewModel(
                     onItemCompleted = { itemResult ->
                         withContext(NonCancellable) {
                             exportHistoryRepository.recordBatchItem(
-                                batchId = "editor_batch",
+                                batchId = batchId,
                                 options = options,
                                 item = itemResult
                             )
@@ -2233,6 +2714,17 @@ class EditorViewModel(
         batchExportJob?.cancel()
         batchExportJob = null
         _effects.tryEmit(EditorEffect.ShowMessage("Batch export cancelled"))
+    }
+
+    fun selectHistoryFilter(filter: ExportHistoryFilter) {
+        stateStore.saveHistoryFilter(filter)
+        _uiState.update { it.copy(historyFilter = filter) }
+    }
+
+    fun deleteExportHistoryEntry(id: Long) {
+        viewModelScope.launch {
+            exportHistoryRepository.deleteEntry(id)
+        }
     }
 
     fun clearExportHistory() {
@@ -2524,6 +3016,7 @@ class EditorViewModel(
         importRecipeJob?.cancel()
         exportJob?.cancel()
         batchExportJob?.cancel()
+        presetTransferJob?.cancel()
         cachedHistogram = null
         cachedAutoWb = null
         cachedAutoStraightenDeg = null
@@ -2550,6 +3043,8 @@ class EditorViewModel(
             projectDraftRepository: ProjectDraftRepository,
             settingsRepository: SettingsRepository,
             exportHistoryRepository: ExportHistoryRepository,
+            customPresetRepository: CustomPresetRepository,
+            presetDocumentStorage: PresetDocumentStorage,
             hardwareProfileInspector: HardwareProfileInspector,
             memoryPressureEvents: SharedFlow<Int>
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
@@ -2563,6 +3058,8 @@ class EditorViewModel(
                     projectDraftRepository = projectDraftRepository,
                     settingsRepository = settingsRepository,
                     exportHistoryRepository = exportHistoryRepository,
+                    customPresetRepository = customPresetRepository,
+                    presetDocumentStorage = presetDocumentStorage,
                     hardwareProfileInspector = hardwareProfileInspector,
                     memoryPressureEvents = memoryPressureEvents,
                     savedStateHandle = extras.createSavedStateHandle()

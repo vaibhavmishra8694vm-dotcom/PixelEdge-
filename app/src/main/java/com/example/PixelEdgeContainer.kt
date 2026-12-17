@@ -20,9 +20,11 @@ import com.example.core.storage.CacheDirectoryManager
 import com.example.core.storage.ExifMetadataReader
 import com.example.core.storage.ExportFileWriter
 import com.example.core.storage.MediaStoreDataSource
+import com.example.core.storage.PresetDocumentStorage
 import com.example.core.storage.SafDocumentHelper
 import com.example.data.local.PixelEdgeDatabase
 import com.example.data.local.SettingsDataStore
+import com.example.data.repository.CustomPresetRepository
 import com.example.data.repository.ExportHistoryRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
@@ -83,6 +85,11 @@ class PixelEdgeContainer(appContext: Context) {
         exportHistoryDao = database.exportHistoryDao(),
         dispatchers = dispatchers
     )
+    val customPresetRepository = CustomPresetRepository(
+        presetDao = database.customPresetDao(),
+        dispatchers = dispatchers
+    )
+    val presetDocumentStorage = PresetDocumentStorage(appContext, dispatchers)
 
     val fullResImageDecoder: ImageDecoderContract = FullResImageDecoder(appContext, dispatchers)
     val pyramidProxyGenerator = PyramidProxyGenerator(appContext, fullResImageDecoder, dispatchers)

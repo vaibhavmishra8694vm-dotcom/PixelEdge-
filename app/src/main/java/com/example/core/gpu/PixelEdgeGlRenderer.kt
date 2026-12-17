@@ -513,6 +513,7 @@ class PixelEdgeGlRenderer(
         program.setInt("uSourceTex", 0)
         program.setInt("uInputTransferId", transform.inputProfile.shaderTransferId)
         program.setMat3("uInputToWorkingMatrix", transform.inputToWorkingMatrix3x3)
+        program.setVec4("uSourceCropUv", 0f, 0f, 1f, 1f)
 
         drawQuad(fboQuadBuffer)
 

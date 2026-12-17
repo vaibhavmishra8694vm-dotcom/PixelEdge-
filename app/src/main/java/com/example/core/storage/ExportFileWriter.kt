@@ -2,6 +2,7 @@ package com.example.core.storage
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -13,7 +14,10 @@ import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.imaging.ExportDestinationMode
 import com.example.core.imaging.ExportFormat
+import com.example.core.imaging.ExportNamingConfig
+import com.example.core.imaging.ExportNamingEngine
 import com.example.core.imaging.ExportOptions
+import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportSuccessResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -21,13 +25,14 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 /**
- * 100% offline image encoder and atomic destination writer for MediaStore (`Pictures/PixelEdge`)
+ * 100% offline image encoder and atomic destination writer for MediaStore (`Pictures/<subfolder>`)
  * and Storage Access Framework (`CreateDocument`) URIs across API 26–35+.
  *
- * Uses `IS_PENDING = 1 -> 0` on API 29+ with automatic row deletion on cancellation/error so
- * aborted exports never leave corrupt or 0-byte ghost entries in the user's Gallery.
+ * Uses `IS_PENDING = 1 -> 0` on API 29+ with automatic row deletion on cancellation/error and
+ * collision-safe file naming so exports never overwrite existing files or leave ghost entries.
  */
 class ExportFileWriter(
     private val context: Context,
@@ -39,7 +44,10 @@ class ExportFileWriter(
         sourceUri: Uri,
         fileName: String,
         options: ExportOptions,
-        startTimeMillis: Long
+        startTimeMillis: Long,
+        sourceDisplayName: String? = null,
+        namingSequence: Int = options.namingConfig.sequenceStart,
+        namingTimestampMillis: Long = startTimeMillis
     ): AppResult<ExportSuccessResult> = withContext(dispatchers.io) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return@withContext AppResult.Error(
@@ -49,32 +57,77 @@ class ExportFileWriter(
         }
 
         val cleanOpts = options.sanitized()
+        val cleanNaming = cleanOpts.namingConfig.sanitized()
+        val relativePath = "${Environment.DIRECTORY_PICTURES}/${cleanNaming.outputSubfolder}"
         val resolver = context.contentResolver
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Images.Media.MIME_TYPE, cleanOpts.format.mimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PixelEdge")
-            put(MediaStore.Images.Media.WIDTH, bitmap.width)
-            put(MediaStore.Images.Media.HEIGHT, bitmap.height)
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
 
         var insertedUri: Uri? = null
         var tempFile: File? = null
         try {
             coroutineContext.ensureActive()
+            val existingNamesLower = queryExistingMediaStoreNames(relativePath)
+            val presetTag = ExportPresetProfile.fromStoredId(cleanOpts.activePresetId)?.shortLabel
+                ?: ExportPresetProfile.matchBuiltIn(cleanOpts)?.shortLabel
+
+            var targetName = if (!sourceDisplayName.isNullOrBlank()) {
+                ExportNamingEngine.resolveCollisionSafeFileName(
+                    sourceDisplayName = sourceDisplayName,
+                    config = cleanNaming,
+                    format = cleanOpts.format,
+                    existingNamesLower = existingNamesLower,
+                    presetShortTag = presetTag,
+                    itemSequence = namingSequence,
+                    timestampMillis = namingTimestampMillis
+                )
+            } else {
+                deduplicateProvidedFileName(fileName, cleanOpts.format, existingNamesLower)
+            }
+
             tempFile = encodeBitmapToTempFile(bitmap, sourceUri, cleanOpts)
             val fileSize = tempFile.length()
 
             coroutineContext.ensureActive()
-            insertedUri = resolver.insert(collection, values)
+            for (attempt in 0..4) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, targetName)
+                    put(MediaStore.Images.Media.MIME_TYPE, cleanOpts.format.mimeType)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Images.Media.WIDTH, bitmap.width)
+                    put(MediaStore.Images.Media.HEIGHT, bitmap.height)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val candidateUri = try {
+                    resolver.insert(collection, values)
+                } catch (_: SQLiteConstraintException) {
+                    null
+                }
+                if (candidateUri != null) {
+                    insertedUri = candidateUri
+                    break
+                }
+                existingNamesLower += targetName.lowercase(Locale.US)
+                targetName = if (!sourceDisplayName.isNullOrBlank()) {
+                    ExportNamingEngine.resolveCollisionSafeFileName(
+                        sourceDisplayName = sourceDisplayName,
+                        config = cleanNaming,
+                        format = cleanOpts.format,
+                        existingNamesLower = existingNamesLower,
+                        presetShortTag = presetTag,
+                        itemSequence = namingSequence,
+                        timestampMillis = namingTimestampMillis
+                    )
+                } else {
+                    deduplicateProvidedFileName(fileName, cleanOpts.format, existingNamesLower)
+                }
+            }
+            val finalUri = insertedUri
                 ?: return@withContext AppResult.Error(
                     message = "Unable to create Gallery media entry.",
                     reason = ErrorReason.IO_FAILURE
                 )
 
-            resolver.openOutputStream(insertedUri)?.use { out ->
+            resolver.openOutputStream(finalUri)?.use { out ->
                 BufferedOutputStream(out, IO_BUFFER_BYTES).use { bos ->
                     tempFile.inputStream().use { input ->
                         val buffer = ByteArray(IO_BUFFER_BYTES)
@@ -93,20 +146,21 @@ class ExportFileWriter(
             val finalizeValues = ContentValues().apply {
                 put(MediaStore.Images.Media.IS_PENDING, 0)
             }
-            resolver.update(insertedUri, finalizeValues, null, null)
+            resolver.update(finalUri, finalizeValues, null, null)
 
             val durationMs = (System.currentTimeMillis() - startTimeMillis).coerceAtLeast(1L)
             AppResult.Success(
                 ExportSuccessResult(
-                    uriString = insertedUri.toString(),
-                    displayName = fileName,
+                    uriString = finalUri.toString(),
+                    displayName = targetName,
                     format = cleanOpts.format,
                     outputWidth = bitmap.width,
                     outputHeight = bitmap.height,
                     fileSizeBytes = fileSize,
                     colorProfile = cleanOpts.colorProfile,
                     durationMs = durationMs,
-                    destinationMode = ExportDestinationMode.MEDIA_STORE_GALLERY
+                    destinationMode = ExportDestinationMode.MEDIA_STORE_GALLERY,
+                    outputSubfolder = cleanNaming.outputSubfolder
                 )
             )
         } catch (ce: CancellationException) {
@@ -187,7 +241,8 @@ class ExportFileWriter(
                     fileSizeBytes = fileSize,
                     colorProfile = cleanOpts.colorProfile,
                     durationMs = durationMs,
-                    destinationMode = ExportDestinationMode.SAF_DOCUMENT
+                    destinationMode = ExportDestinationMode.SAF_DOCUMENT,
+                    outputSubfolder = "SAF Document"
                 )
             )
         } catch (ce: CancellationException) {
@@ -291,6 +346,60 @@ class ExportFileWriter(
         } else {
             Bitmap.CompressFormat.WEBP
         }
+    }
+
+    private fun queryExistingMediaStoreNames(relativePath: String): MutableSet<String> {
+        val result = linkedSetOf<String>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return result
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val projection = arrayOf(
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.RELATIVE_PATH
+        )
+        val selection = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+        val args = arrayOf("$relativePath%")
+        runCatching {
+            context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                val pathIdx = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val rowPath = if (pathIdx >= 0) cursor.getString(pathIdx)?.trimEnd('/') else null
+                    if (rowPath.equals(relativePath, ignoreCase = true) && nameIdx >= 0) {
+                        cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { name ->
+                            result += name.lowercase(Locale.US)
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun deduplicateProvidedFileName(
+        fileName: String,
+        format: ExportFormat,
+        existingNamesLower: MutableSet<String>
+    ): String {
+        val cleanStem = ExportNamingEngine.sanitizeFileStem(fileName, fallback = "PixelEdge_Photo", maxLength = 80)
+        val ext = format.extension
+        val initial = "$cleanStem.$ext"
+        if (initial.lowercase(Locale.US) !in existingNamesLower) {
+            existingNamesLower += initial.lowercase(Locale.US)
+            return initial
+        }
+        var counter = 2
+        while (counter < 10_000) {
+            val candidate = "${cleanStem}_$counter.$ext"
+            val key = candidate.lowercase(Locale.US)
+            if (key !in existingNamesLower) {
+                existingNamesLower += key
+                return candidate
+            }
+            counter++
+        }
+        val fallback = "${cleanStem}_${System.currentTimeMillis()}.$ext"
+        existingNamesLower += fallback.lowercase(Locale.US)
+        return fallback
     }
 
     private fun cleanupPendingMediaStoreEntry(uri: Uri?) {

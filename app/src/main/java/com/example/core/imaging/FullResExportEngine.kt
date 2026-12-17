@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -48,6 +49,24 @@ interface BatchSingleItemExporter {
         hardwareProfile: DeviceHardwareProfile,
         onProgress: (ExportProgressState) -> Unit
     ): AppResult<ExportSuccessResult>
+
+    suspend fun exportPhoto(
+        sourceUriString: String,
+        sourceDisplayName: String,
+        graph: EditGraph,
+        options: ExportOptions,
+        hardwareProfile: DeviceHardwareProfile,
+        itemSequence: Int,
+        timestampMillis: Long,
+        onProgress: (ExportProgressState) -> Unit
+    ): AppResult<ExportSuccessResult> = exportPhoto(
+        sourceUriString = sourceUriString,
+        sourceDisplayName = sourceDisplayName,
+        graph = graph,
+        options = options,
+        hardwareProfile = hardwareProfile,
+        onProgress = onProgress
+    )
 }
 
 /**
@@ -81,6 +100,28 @@ class FullResExportEngine(
         onProgress = onProgress
     )
 
+    override suspend fun exportPhoto(
+        sourceUriString: String,
+        sourceDisplayName: String,
+        graph: EditGraph,
+        options: ExportOptions,
+        hardwareProfile: DeviceHardwareProfile,
+        itemSequence: Int,
+        timestampMillis: Long,
+        onProgress: (ExportProgressState) -> Unit
+    ): AppResult<ExportSuccessResult> = runExportInternal(
+        sourceUri = Uri.parse(sourceUriString),
+        sourceDisplayName = sourceDisplayName,
+        destinationMode = ExportDestinationMode.MEDIA_STORE_GALLERY,
+        safDestinationUri = null,
+        graph = graph,
+        options = options,
+        hardwareProfile = hardwareProfile,
+        itemSequence = itemSequence,
+        namingTimestampMillis = timestampMillis,
+        onProgress = onProgress
+    )
+
     suspend fun exportToMediaStore(
         sourceUri: Uri,
         sourceDisplayName: String,
@@ -96,6 +137,8 @@ class FullResExportEngine(
         graph = graph,
         options = options,
         hardwareProfile = hardwareProfile,
+        itemSequence = options.namingConfig.sequenceStart,
+        namingTimestampMillis = System.currentTimeMillis(),
         onProgress = onProgress
     )
 
@@ -115,6 +158,8 @@ class FullResExportEngine(
         graph = graph,
         options = options,
         hardwareProfile = hardwareProfile,
+        itemSequence = options.namingConfig.sequenceStart,
+        namingTimestampMillis = System.currentTimeMillis(),
         onProgress = onProgress
     )
 
@@ -126,6 +171,8 @@ class FullResExportEngine(
         graph: EditGraph,
         options: ExportOptions,
         hardwareProfile: DeviceHardwareProfile,
+        itemSequence: Int,
+        namingTimestampMillis: Long,
         onProgress: (ExportProgressState) -> Unit
     ): AppResult<ExportSuccessResult> {
         val startTimeMs = System.currentTimeMillis()
@@ -237,7 +284,7 @@ class FullResExportEngine(
                     val outTileUvW = (tile.paddedRect.width / outW).coerceIn(1e-4f, 1f)
                     val outTileUvH = (tile.paddedRect.height / outH).coerceIn(1e-4f, 1f)
 
-                    val (srcOrientedRect, geomSrcWindow) = computeSourceRectAndWindow(
+                    val tileMapping = computeSourceMapping(
                         sourceWidth = sourceInfo.orientedWidth,
                         sourceHeight = sourceInfo.orientedHeight,
                         outWidth = dimPlan.outputWidth,
@@ -255,7 +302,7 @@ class FullResExportEngine(
                     try {
                         srcTileBitmap = withContext(dispatchers.io) {
                             regionSource.decodeOrientedRegion(
-                                orientedRect = srcOrientedRect,
+                                orientedRect = tileMapping.srcRect,
                                 maxTargetDimension = maxTexSize
                             )
                         }
@@ -277,7 +324,8 @@ class FullResExportEngine(
                             compiledPlanOverride = compiledPlan,
                             fullOutputWidth = dimPlan.outputWidth,
                             fullOutputHeight = dimPlan.outputHeight,
-                            geomSourceWindowUv = geomSrcWindow
+                            geomSourceWindowUv = tileMapping.geomSourceWindow,
+                            sourceCropUv = tileMapping.sourceCropUv
                         )
                         when (tileRes) {
                             is AppResult.Success -> {
@@ -323,14 +371,22 @@ class FullResExportEngine(
                 )
             )
 
-            val suggestedName = ExportPlanner.buildSuggestedFileName(sourceDisplayName, cleanOptions.format)
+            val suggestedName = ExportPlanner.buildSuggestedFileName(
+                sourceDisplayName = sourceDisplayName,
+                options = cleanOptions,
+                itemSequence = itemSequence,
+                timestampMillis = namingTimestampMillis
+            )
             val writeResult = when (destinationMode) {
                 ExportDestinationMode.MEDIA_STORE_GALLERY -> exportFileWriter.writeToMediaStore(
                     bitmap = outputBitmap,
                     sourceUri = sourceUri,
                     fileName = suggestedName,
                     options = cleanOptions,
-                    startTimeMillis = startTimeMs
+                    startTimeMillis = startTimeMs,
+                    sourceDisplayName = sourceDisplayName,
+                    namingSequence = itemSequence,
+                    namingTimestampMillis = namingTimestampMillis
                 )
                 ExportDestinationMode.SAF_DOCUMENT -> {
                     val dest = safDestinationUri ?: return AppResult.Error(
@@ -367,7 +423,13 @@ class FullResExportEngine(
         }
     }
 
-    private fun computeSourceRectAndWindow(
+    private data class TileSourceMapping(
+        val srcRect: PixelRect,
+        val geomSourceWindow: GeometrySourceWindowUv,
+        val sourceCropUv: GeometrySourceWindowUv
+    )
+
+    private fun computeSourceMapping(
         sourceWidth: Int,
         sourceHeight: Int,
         outWidth: Int,
@@ -378,25 +440,42 @@ class FullResExportEngine(
         outTileUvWidth: Float,
         outTileUvHeight: Float,
         geomPayload: CompiledGeometryPayload?
-    ): Pair<PixelRect, GeometrySourceWindowUv> {
+    ): TileSourceMapping {
         if (geomPayload == null && outWidth == sourceWidth && outHeight == sourceHeight) {
-            return paddedOutRect to GeometrySourceWindowUv.FULL
+            return TileSourceMapping(
+                srcRect = paddedOutRect,
+                geomSourceWindow = GeometrySourceWindowUv.FULL,
+                sourceCropUv = GeometrySourceWindowUv.FULL
+            )
         }
 
         if (geomPayload == null) {
-            // Uncropped / neutral geometry with scaled export output (e.g. 4K / 2K / 1080p)
-            val l = (outTileUvLeft * sourceWidth).toInt().coerceIn(0, sourceWidth - 1)
-            val t = (outTileUvTop * sourceHeight).toInt().coerceIn(0, sourceHeight - 1)
-            val r = ceil((outTileUvLeft + outTileUvWidth) * sourceWidth.toDouble()).toInt().coerceIn(l + 1, sourceWidth)
-            val b = ceil((outTileUvTop + outTileUvHeight) * sourceHeight.toDouble()).toInt().coerceIn(t + 1, sourceHeight)
+            // Uncropped / neutral geometry with scaled export output (e.g. 4K / 2K / 1080p):
+            // Pad integer decode bounds by 1 source pixel so GL bilinear sampling never clips at edges,
+            // and map exact subpixel tile UVs via uSourceCropUv to eliminate boundary seams.
+            val l = (floor(outTileUvLeft * sourceWidth.toDouble()).toInt() - 1).coerceIn(0, sourceWidth - 1)
+            val t = (floor(outTileUvTop * sourceHeight.toDouble()).toInt() - 1).coerceIn(0, sourceHeight - 1)
+            val r = (ceil((outTileUvLeft + outTileUvWidth) * sourceWidth.toDouble()).toInt() + 1)
+                .coerceIn(l + 1, sourceWidth)
+            val b = (ceil((outTileUvTop + outTileUvHeight) * sourceHeight.toDouble()).toInt() + 1)
+                .coerceIn(t + 1, sourceHeight)
             val srcRect = PixelRect(l, t, r, b)
-            val window = GeometrySourceWindowUv(
-                left = l.toFloat() / sourceWidth.toFloat(),
-                top = t.toFloat() / sourceHeight.toFloat(),
-                width = srcRect.width.toFloat() / sourceWidth.toFloat(),
-                height = srcRect.height.toFloat() / sourceHeight.toFloat()
+
+            val rectLeftUv = l.toDouble() / sourceWidth.toDouble()
+            val rectTopUv = t.toDouble() / sourceHeight.toDouble()
+            val rectWUv = (r - l).toDouble() / sourceWidth.toDouble()
+            val rectHUv = (b - t).toDouble() / sourceHeight.toDouble()
+
+            val cropLeft = ((outTileUvLeft.toDouble() - rectLeftUv) / rectWUv).toFloat().coerceIn(0f, 1f)
+            val cropTop = ((outTileUvTop.toDouble() - rectTopUv) / rectHUv).toFloat().coerceIn(0f, 1f)
+            val cropW = (outTileUvWidth.toDouble() / rectWUv).toFloat().coerceIn(1e-4f, (1f - cropLeft).coerceAtLeast(1e-4f))
+            val cropH = (outTileUvHeight.toDouble() / rectHUv).toFloat().coerceIn(1e-4f, (1f - cropTop).coerceAtLeast(1e-4f))
+
+            return TileSourceMapping(
+                srcRect = srcRect,
+                geomSourceWindow = GeometrySourceWindowUv.FULL,
+                sourceCropUv = GeometrySourceWindowUv(cropLeft, cropTop, cropW, cropH)
             )
-            return srcRect to window
         }
 
         val roiUv = GeometryTransformEngine.computeSourceBoundingUvForOutputTile(
@@ -420,7 +499,11 @@ class FullResExportEngine(
             width = srcRect.width.toFloat() / sourceWidth.toFloat(),
             height = srcRect.height.toFloat() / sourceHeight.toFloat()
         )
-        return srcRect to window
+        return TileSourceMapping(
+            srcRect = srcRect,
+            geomSourceWindow = window,
+            sourceCropUv = GeometrySourceWindowUv.FULL
+        )
     }
 
     private suspend fun hydratePendingMasksForExport(

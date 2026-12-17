@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Checklist
@@ -81,6 +82,7 @@ import com.example.R
 import com.example.core.storage.MediaPermissionHelper
 import com.example.domain.model.MediaPermissionState
 import com.example.ui.editor.BatchExportBottomSheet
+import com.example.ui.editor.ExportHistoryDiagnosticsSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
 import kotlinx.coroutines.flow.collectLatest
@@ -134,7 +136,11 @@ fun GalleryScreen(
         }
     }
 
-    BackHandler(enabled = uiState.isSelectionMode && !uiState.batchExportState.isRunning) {
+    BackHandler(enabled = uiState.isHistorySheetVisible) {
+        viewModel.dismissExportHistorySheet()
+    }
+
+    BackHandler(enabled = uiState.isSelectionMode && !uiState.batchExportState.isRunning && !uiState.isHistorySheetVisible) {
         viewModel.exitSelectionMode()
     }
 
@@ -262,6 +268,16 @@ fun GalleryScreen(
                                             contentDescription = stringResource(R.string.action_sort)
                                         )
                                     }
+                                }
+
+                                IconButton(
+                                    onClick = viewModel::openExportHistorySheet,
+                                    modifier = Modifier.testTag("gallery_export_history_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.History,
+                                        contentDescription = stringResource(R.string.gallery_export_history)
+                                    )
                                 }
 
                                 IconButton(
@@ -463,7 +479,18 @@ fun GalleryScreen(
         onStartBatch = viewModel::startBatchExport,
         onCancelBatch = viewModel::cancelBatchExport,
         onClearHistory = viewModel::clearExportHistory,
+        onOpenDiagnostics = viewModel::openExportHistorySheet,
         onDismiss = viewModel::dismissBatchExportSheet
+    )
+
+    ExportHistoryDiagnosticsSheet(
+        visible = uiState.isHistorySheetVisible,
+        history = uiState.exportHistory,
+        selectedFilter = uiState.historyFilter,
+        onSelectFilter = viewModel::selectHistoryFilter,
+        onDeleteEntry = viewModel::deleteExportHistoryEntry,
+        onClearAll = viewModel::clearExportHistory,
+        onDismiss = viewModel::dismissExportHistorySheet
     )
 }
 

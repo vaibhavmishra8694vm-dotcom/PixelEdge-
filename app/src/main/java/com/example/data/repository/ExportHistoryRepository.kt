@@ -3,9 +3,11 @@ package com.example.data.repository
 import com.example.core.common.DispatcherProvider
 import com.example.core.imaging.BatchExportItemResult
 import com.example.core.imaging.BatchExportItemStatus
+import com.example.core.imaging.ExportDestinationMode
 import com.example.core.imaging.ExportFormat
 import com.example.core.imaging.ExportHistoryRecord
 import com.example.core.imaging.ExportMetadataMode
+import com.example.core.imaging.ExportNamingConfig
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportSuccessResult
@@ -23,7 +25,7 @@ class ExportHistoryRepository(
 ) {
     private val writeMutex = Mutex()
 
-    fun observeRecentHistory(limit: Int = 30): Flow<List<ExportHistoryRecord>> =
+    fun observeRecentHistory(limit: Int = 80): Flow<List<ExportHistoryRecord>> =
         exportHistoryDao.observeRecentHistory(limit).map { rows ->
             rows.map { it.toDomain() }
         }
@@ -36,6 +38,12 @@ class ExportHistoryRepository(
     ) = withContext(dispatchers.io) {
         val cleanOpts = options.sanitized()
         val presetId = cleanOpts.activePresetId ?: ExportPresetProfile.matchBuiltIn(cleanOpts)?.id ?: "custom"
+        val destLabel = if (result.destinationMode == ExportDestinationMode.SAF_DOCUMENT) {
+            "SAF Document"
+        } else {
+            result.outputSubfolder.ifBlank { ExportNamingConfig.DEFAULT_SUBFOLDER }
+        }
+        val diagSummary = "Saved to ${if (result.destinationMode == ExportDestinationMode.SAF_DOCUMENT) "Files (SAF)" else "Pictures/$destLabel"} • ${cleanOpts.effectiveMetadataMode.shortLabel} • ${result.durationMs}ms"
         writeMutex.withLock {
             exportHistoryDao.insertEntry(
                 ExportHistoryEntity(
@@ -52,6 +60,8 @@ class ExportHistoryRepository(
                     fileSizeBytes = result.fileSizeBytes,
                     status = BatchExportItemStatus.SUCCEEDED.name,
                     errorMessage = null,
+                    outputSubfolder = destLabel,
+                    diagnosticSummary = diagSummary,
                     durationMs = result.durationMs,
                     createdAtMillis = System.currentTimeMillis()
                 )
@@ -67,6 +77,7 @@ class ExportHistoryRepository(
     ) = withContext(dispatchers.io) {
         val cleanOpts = options.sanitized()
         val presetId = cleanOpts.activePresetId ?: ExportPresetProfile.matchBuiltIn(cleanOpts)?.id ?: "custom"
+        val folder = cleanOpts.namingConfig.outputSubfolder
         writeMutex.withLock {
             exportHistoryDao.insertEntry(
                 ExportHistoryEntity(
@@ -83,6 +94,8 @@ class ExportHistoryRepository(
                     fileSizeBytes = 0L,
                     status = BatchExportItemStatus.FAILED.name,
                     errorMessage = errorMessage,
+                    outputSubfolder = folder,
+                    diagnosticSummary = "Failed targeting Pictures/$folder (${cleanOpts.format.displayName}): $errorMessage",
                     durationMs = 0L,
                     createdAtMillis = System.currentTimeMillis()
                 )
@@ -97,6 +110,13 @@ class ExportHistoryRepository(
     ) = withContext(dispatchers.io) {
         val cleanOpts = options.sanitized()
         val presetId = cleanOpts.activePresetId ?: ExportPresetProfile.matchBuiltIn(cleanOpts)?.id ?: "custom"
+        val folder = item.outputSubfolder.ifBlank { cleanOpts.namingConfig.outputSubfolder }
+        val diagSummary = when (item.status) {
+            BatchExportItemStatus.SUCCEEDED -> "Batch $batchId • Pictures/$folder • ${item.durationMs}ms"
+            BatchExportItemStatus.CANCELLED -> "Batch $batchId • Cancelled before saving"
+            BatchExportItemStatus.FAILED -> "Batch $batchId • ${item.errorMessage ?: "Export error"}"
+            else -> "Batch $batchId"
+        }
         writeMutex.withLock {
             exportHistoryDao.insertEntry(
                 ExportHistoryEntity(
@@ -113,6 +133,8 @@ class ExportHistoryRepository(
                     fileSizeBytes = item.fileSizeBytes,
                     status = item.status.name,
                     errorMessage = item.errorMessage,
+                    outputSubfolder = folder,
+                    diagnosticSummary = diagSummary,
                     durationMs = item.durationMs,
                     createdAtMillis = System.currentTimeMillis()
                 )
@@ -149,6 +171,8 @@ class ExportHistoryRepository(
         status = runCatching { BatchExportItemStatus.valueOf(status) }
             .getOrDefault(BatchExportItemStatus.SUCCEEDED),
         errorMessage = errorMessage,
+        outputSubfolder = outputSubfolder.ifBlank { ExportNamingConfig.DEFAULT_SUBFOLDER },
+        diagnosticSummary = diagnosticSummary,
         durationMs = durationMs,
         createdAtMillis = createdAtMillis
     )

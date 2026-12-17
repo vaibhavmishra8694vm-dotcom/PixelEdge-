@@ -12,15 +12,17 @@ import com.example.core.common.AppConstants
     entities = [
         ProjectDraftEntity::class,
         ProjectSnapshotEntity::class,
-        ExportHistoryEntity::class
+        ExportHistoryEntity::class,
+        CustomPresetEntity::class
     ],
-    version = 3,
+    version = 5,
     exportSchema = true
 )
 abstract class PixelEdgeDatabase : RoomDatabase() {
     abstract fun projectDraftDao(): ProjectDraftDao
     abstract fun projectSnapshotDao(): ProjectSnapshotDao
     abstract fun exportHistoryDao(): ExportHistoryDao
+    abstract fun customPresetDao(): CustomPresetDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -79,13 +81,45 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `export_history` ADD COLUMN `output_subfolder` TEXT NOT NULL DEFAULT 'PixelEdge'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `export_history` ADD COLUMN `diagnostic_summary` TEXT"
+                )
+            }
+        }
+
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_presets` (
+                        `preset_id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `subtitle` TEXT NOT NULL,
+                        `recipe_json` TEXT NOT NULL,
+                        `created_at_millis` INTEGER NOT NULL,
+                        `updated_at_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`preset_id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_custom_presets_updated_at_millis` ON `custom_presets` (`updated_at_millis`)"
+                )
+            }
+        }
+
         fun build(context: Context): PixelEdgeDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 PixelEdgeDatabase::class.java,
                 AppConstants.DATABASE_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

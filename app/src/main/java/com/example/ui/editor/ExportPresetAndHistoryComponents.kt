@@ -169,7 +169,8 @@ internal fun ExportMetadataModeSelector(
 @Composable
 internal fun ExportHistorySection(
     history: List<ExportHistoryRecord>,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    onOpenDiagnostics: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -216,6 +217,20 @@ internal fun ExportHistorySection(
                             contentDescription = null,
                             tint = Color(0xFF8B93A3),
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                if (onOpenDiagnostics != null) {
+                    TextButton(
+                        onClick = onOpenDiagnostics,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("export_history_diagnostics_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_export_history_diagnostics),
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -282,7 +297,7 @@ internal fun ExportHistorySection(
                                     )
                                     val detail = if (record.status == BatchExportItemStatus.SUCCEEDED) {
                                         "${record.format.displayName} • ${record.outputWidth}×${record.outputHeight} • " +
-                                            "${ExportPlanner.formatEstimatedSize(record.fileSizeBytes)} • ${record.metadataMode.shortLabel}"
+                                            "${ExportPlanner.formatEstimatedSize(record.fileSizeBytes)} • ${record.outputSubfolder}"
                                     } else {
                                         record.errorMessage ?: record.status.name
                                     }

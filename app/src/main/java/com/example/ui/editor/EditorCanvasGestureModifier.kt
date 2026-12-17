@@ -15,6 +15,8 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.IntSize
 import com.example.core.graph.EditNodeId
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.StudioLookCatalog
+import com.example.core.imaging.StudioLookEngine
 
 /**
  * Unified conflict-free pointer gesture modifier for the full-screen darkroom canvas:
@@ -38,7 +40,9 @@ fun Modifier.studioCanvasGestures(
     onSelectParamIndex: (Int) -> Unit,
     onApplyParamValue: (Float) -> Unit,
     onSelectMaskRefinementParam: (Int) -> Unit = {},
-    onApplyMaskRefinementValue: (Float) -> Unit = {}
+    onApplyMaskRefinementValue: (Float) -> Unit = {},
+    onStepLookIndex: (Int) -> Unit = {},
+    onApplyLookStrength: (Float) -> Unit = {}
 ): Modifier = pointerInput(gestureKey) {
     var lastTapTimeMs = 0L
     var lastTapPos = Offset.Zero
@@ -133,6 +137,78 @@ fun Modifier.studioCanvasGestures(
 
             val isRefineSwipeMode = snapshot.isMaskEditingMode && snapshot.activeMaskTool == MaskToolMode.REFINE
             if (snapshot.isMaskEditingMode && !isRefineSwipeMode) continue
+
+            val isLooksSwipeMode = !snapshot.isMaskEditingMode && snapshot.isLooksMode
+            if (isLooksSwipeMode) {
+                val visibleLooks = StudioLookCatalog.filterLooks(
+                    category = snapshot.selectedLookCategory,
+                    customPresets = snapshot.customPresets
+                )
+                val totalLookOptions = visibleLooks.size + 1 // 0 = Original/Neutral, 1..N = Looks
+                val activeLook = snapshot.historyState.currentGraph.activeLook
+
+                if (axisLock == GestureAxisLock.NONE) {
+                    val nextLock = EditorGestureEngine.determineAxisLock(
+                        dx = totalDx,
+                        dy = totalDy,
+                        slopPx = axisSlopPx
+                    )
+                    if (nextLock != GestureAxisLock.NONE) {
+                        axisLock = nextLock
+                        liveParamIndex = if (activeLook == null) {
+                            0
+                        } else {
+                            (visibleLooks.indexOfFirst { it.id == activeLook.lookId }.takeIf { it >= 0 }?.plus(1)) ?: 0
+                        }
+                        verticalAccumDy = 0f
+                        lockedSpec = EditorGestureEngine.LOOK_STRENGTH_SPEC
+                        dragStartValue = activeLook?.strength ?: StudioLookEngine.DEFAULT_LOOK_STRENGTH
+                        lastAppliedValue = dragStartValue
+                        dragStartDx = totalDx
+                        onGestureStarted(axisLock)
+                        change.consume()
+                    }
+                    continue
+                }
+
+                when (axisLock) {
+                    GestureAxisLock.VERTICAL_SELECT -> {
+                        verticalAccumDy += delta.y
+                        val step = EditorGestureEngine.stepVerticalSelection(
+                            currentIndex = liveParamIndex,
+                            paramCount = totalLookOptions,
+                            accumulatedDyPx = verticalAccumDy,
+                            stepThresholdPx = verticalStepPx
+                        )
+                        verticalAccumDy = step.remainingDyPx
+                        if (step.stepped) {
+                            liveParamIndex = step.newIndex
+                            onStepLookIndex(step.newIndex)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        change.consume()
+                    }
+                    GestureAxisLock.HORIZONTAL_ADJUST -> {
+                        val spec = EditorGestureEngine.LOOK_STRENGTH_SPEC
+                        val nextVal = EditorGestureEngine.computeHorizontalValue(
+                            startValue = dragStartValue,
+                            totalDxPx = totalDx - dragStartDx,
+                            canvasWidthPx = size.width.toFloat(),
+                            spec = spec
+                        )
+                        if (EditorGestureEngine.crossedDefaultValue(lastAppliedValue, nextVal, spec) ||
+                            (lastAppliedValue > 0.01f && nextVal <= 0.01f)
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        lastAppliedValue = nextVal
+                        onApplyLookStrength(nextVal)
+                        change.consume()
+                    }
+                    GestureAxisLock.NONE -> Unit
+                }
+                continue
+            }
 
             val graph = snapshot.historyState.currentGraph
             val node = graph.findNode(snapshot.selectedNodeId ?: EditNodeId(""))

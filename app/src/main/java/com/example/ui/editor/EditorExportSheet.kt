@@ -89,6 +89,7 @@ fun EditorExportSheet(
     onOpenBatchPicker: () -> Unit,
     onCancelExport: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!visible) return
@@ -111,8 +112,8 @@ fun EditorExportSheet(
         )
     }
     val estLabel = remember(estBytes) { ExportPlanner.formatEstimatedSize(estBytes) }
-    val suggestedName = remember(displayName, options.format) {
-        ExportPlanner.buildSuggestedFileName(displayName, options.format)
+    val suggestedName = remember(displayName, options) {
+        ExportPlanner.buildSuggestedFileName(displayName, options)
     }
     val controlsEnabled = !exportState.isRunning
 
@@ -294,6 +295,13 @@ fun EditorExportSheet(
                 onSelectMode = { mode -> onUpdateOptions { it.withMetadataMode(mode) } }
             )
 
+            ExportNamingAndFolderSection(
+                sampleDisplayName = displayName,
+                options = options,
+                enabled = controlsEnabled,
+                onUpdateOptions = onUpdateOptions
+            )
+
             AnimatedVisibility(visible = exportState.phase != ExportPhase.IDLE) {
                 ExportStatusCard(
                     state = exportState,
@@ -367,7 +375,8 @@ fun EditorExportSheet(
 
             ExportHistorySection(
                 history = exportHistory,
-                onClearHistory = onClearHistory
+                onClearHistory = onClearHistory,
+                onOpenDiagnostics = onOpenDiagnostics
             )
             Spacer(modifier = Modifier.height(6.dp))
         }

@@ -142,6 +142,8 @@ class BatchExportEngine(
                             graph = resolvedGraph.data,
                             options = cleanOptions,
                             hardwareProfile = hardwareProfile,
+                            itemSequence = cleanOptions.namingConfig.sequenceStart + index,
+                            timestampMillis = startMs,
                             onProgress = { itemProgress ->
                                 onProgress(
                                     BatchExportProgressState(
@@ -172,6 +174,7 @@ class BatchExportEngine(
                                     outputWidth = data.outputWidth,
                                     outputHeight = data.outputHeight,
                                     fileSizeBytes = data.fileSizeBytes,
+                                    outputSubfolder = data.outputSubfolder,
                                     durationMs = data.durationMs
                                 )
                             }

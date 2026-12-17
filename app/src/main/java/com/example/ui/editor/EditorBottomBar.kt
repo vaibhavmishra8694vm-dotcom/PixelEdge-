@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.FilterTiltShift
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,7 +67,9 @@ fun EditorCompactBottomBar(
     viewport: CanvasViewportState,
     showGridOverlay: Boolean,
     showTelemetryHud: Boolean,
+    isLooksMode: Boolean = false,
     onOpenToolHub: () -> Unit,
+    onToggleLooksMode: () -> Unit = {},
     onApplyAuto: () -> Unit,
     onOpenMaskSheet: () -> Unit,
     onOpenLayersSheet: () -> Unit,
@@ -80,6 +83,7 @@ fun EditorCompactBottomBar(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val hasActiveMask = selectedNode?.hasActiveMask == true
+    val activeLook = graph.activeLook
     val activeLayerCount = graph.nodes.count { it.isEnabled && EditorGestureEngine.isNodeEdited(it) }
 
     Column(
@@ -197,6 +201,50 @@ fun EditorCompactBottomBar(
                             },
                             style = MonoBadgeStyle,
                             color = Color(0xFFF3F4F6)
+                        )
+                    }
+                }
+
+                // Looks / Film Simulation quick pill
+                Surface(
+                    onClick = onToggleLooksMode,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isLooksMode || activeLook != null) {
+                        accent.copy(alpha = 0.16f)
+                    } else {
+                        Color(0xD9151922)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLooksMode || activeLook != null) {
+                            accent.copy(alpha = 0.6f)
+                        } else {
+                            Color(0xFF2B3242)
+                        }
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("editor_quick_looks_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = stringResource(R.string.editor_looks_action),
+                            tint = if (isLooksMode || activeLook != null) accent else Color(0xFFD1D5DB),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = activeLook?.let {
+                                "${it.lookName} ${(it.strength * 100f).roundToInt()}%"
+                            } ?: stringResource(R.string.editor_looks_action),
+                            style = MonoBadgeStyle,
+                            color = Color(0xFFF3F4F6),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

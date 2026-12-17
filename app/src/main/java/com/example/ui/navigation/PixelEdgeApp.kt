@@ -82,6 +82,8 @@ fun PixelEdgeApp(
                     projectDraftRepository = container.projectDraftRepository,
                     settingsRepository = container.settingsRepository,
                     exportHistoryRepository = container.exportHistoryRepository,
+                    customPresetRepository = container.customPresetRepository,
+                    presetDocumentStorage = container.presetDocumentStorage,
                     hardwareProfileInspector = container.hardwareProfileInspector,
                     memoryPressureEvents = container.memoryPressureEvents
                 )
@@ -104,6 +106,8 @@ fun PixelEdgeApp(
                     settingsRepository = container.settingsRepository,
                     mediaRepository = container.mediaRepository,
                     projectDraftRepository = container.projectDraftRepository,
+                    customPresetRepository = container.customPresetRepository,
+                    presetDocumentStorage = container.presetDocumentStorage,
                     hardwareProfileInspector = container.hardwareProfileInspector
                 )
             )

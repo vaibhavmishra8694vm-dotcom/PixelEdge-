@@ -58,7 +58,10 @@ class EditGraphHistoryManager(
         actionLabel: String,
         coalesceSameAction: Boolean = false
     ): EditHistoryState {
-        if (newGraph.nodes == current.nodes && newGraph.sourceUri == current.sourceUri) {
+        if (newGraph.nodes == current.nodes &&
+            newGraph.sourceUri == current.sourceUri &&
+            newGraph.activeLook == current.activeLook
+        ) {
             return state()
         }
         val shouldCoalesce = coalesceSameAction &&

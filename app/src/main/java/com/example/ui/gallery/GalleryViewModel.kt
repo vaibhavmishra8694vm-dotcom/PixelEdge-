@@ -18,6 +18,7 @@ import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.BatchExportRecipeMode
+import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.ml.HardwareProfileInspector
@@ -81,6 +82,10 @@ class GalleryViewModel(
             selectedPhotoUris = savedStateHandle.get<ArrayList<String>>(KEY_SELECTED_URIS)?.toSet()
                 ?: emptySet(),
             isBatchSheetVisible = savedStateHandle[KEY_BATCH_SHEET_VISIBLE] ?: false,
+            isHistorySheetVisible = savedStateHandle[KEY_HISTORY_SHEET_VISIBLE] ?: false,
+            historyFilter = savedStateHandle.get<String>(KEY_HISTORY_FILTER)
+                ?.let { raw -> runCatching { ExportHistoryFilter.valueOf(raw) }.getOrNull() }
+                ?: ExportHistoryFilter.ALL,
             batchRecipeMode = BatchExportRecipeMode.fromStoredName(savedStateHandle[KEY_BATCH_RECIPE_MODE]),
             batchRecipeLabel = savedStateHandle[KEY_BATCH_RECIPE_LABEL]
         )
@@ -146,7 +151,7 @@ class GalleryViewModel(
 
     private fun observeExportHistory() {
         viewModelScope.launch {
-            exportHistoryRepository.observeRecentHistory(limit = 25).collectLatest { history ->
+            exportHistoryRepository.observeRecentHistory(limit = 80).collectLatest { history ->
                 _uiState.update { it.copy(exportHistory = history) }
             }
         }
@@ -449,7 +454,7 @@ class GalleryViewModel(
 
     fun selectExportPreset(preset: ExportPresetProfile) {
         if (_uiState.value.batchExportState.isRunning) return
-        val nextOpts = preset.toExportOptions()
+        val nextOpts = preset.toExportOptions().copy(namingConfig = _uiState.value.exportOptions.namingConfig)
         _uiState.update { it.copy(activePreset = preset, exportOptions = nextOpts) }
         viewModelScope.launch {
             settingsRepository.saveExportPreferences(preset.id, nextOpts)
@@ -493,6 +498,7 @@ class GalleryViewModel(
 
         val options = state.exportOptions.sanitized()
         val token = batchGen.advance()
+        val batchId = "gal_${System.currentTimeMillis() % 1_000_000}_$token"
         batchJob?.cancel()
         batchJob = viewModelScope.launch {
             try {
@@ -503,6 +509,7 @@ class GalleryViewModel(
                     items = queuedItems,
                     options = options,
                     hardwareProfile = hw,
+                    batchId = batchId,
                     defaultGraphProvider = { input ->
                         val draft = projectDraftRepository.getDraftByUri(input.sourceUriString)
                         val decoded = draft?.graphJson?.let { raw ->
@@ -518,7 +525,7 @@ class GalleryViewModel(
                     onItemCompleted = { itemResult ->
                         withContext(NonCancellable) {
                             exportHistoryRepository.recordBatchItem(
-                                batchId = "gal_$token",
+                                batchId = batchId,
                                 options = options,
                                 item = itemResult
                             )
@@ -544,6 +551,27 @@ class GalleryViewModel(
         batchJob?.cancel()
         batchJob = null
         _effects.tryEmit(GalleryEffect.ShowMessage("Batch export cancelled"))
+    }
+
+    fun openExportHistorySheet() {
+        savedStateHandle[KEY_HISTORY_SHEET_VISIBLE] = true
+        _uiState.update { it.copy(isHistorySheetVisible = true) }
+    }
+
+    fun dismissExportHistorySheet() {
+        savedStateHandle[KEY_HISTORY_SHEET_VISIBLE] = false
+        _uiState.update { it.copy(isHistorySheetVisible = false) }
+    }
+
+    fun selectHistoryFilter(filter: ExportHistoryFilter) {
+        savedStateHandle[KEY_HISTORY_FILTER] = filter.name
+        _uiState.update { it.copy(historyFilter = filter) }
+    }
+
+    fun deleteExportHistoryEntry(id: Long) {
+        viewModelScope.launch {
+            exportHistoryRepository.deleteEntry(id)
+        }
     }
 
     fun clearExportHistory() {
@@ -656,6 +684,8 @@ class GalleryViewModel(
         private const val KEY_SELECTION_MODE = "gallery_selection_mode"
         private const val KEY_SELECTED_URIS = "gallery_selected_uris"
         private const val KEY_BATCH_SHEET_VISIBLE = "gallery_batch_sheet_visible"
+        private const val KEY_HISTORY_SHEET_VISIBLE = "gallery_history_sheet_visible"
+        private const val KEY_HISTORY_FILTER = "gallery_history_filter"
         private const val KEY_BATCH_RECIPE_MODE = "gallery_batch_recipe_mode"
         private const val KEY_BATCH_RECIPE_LABEL = "gallery_batch_recipe_label"
         private const val KEY_BATCH_RECIPE_JSON = "gallery_batch_recipe_json"

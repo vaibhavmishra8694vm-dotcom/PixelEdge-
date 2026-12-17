@@ -254,7 +254,8 @@ class OffscreenTileRenderer(
             compiledPlanOverride: CompiledGpuGraphPlan? = null,
             fullOutputWidth: Int = tileSpec.paddedRect.right.coerceAtLeast(sourceBitmap.width),
             fullOutputHeight: Int = tileSpec.paddedRect.bottom.coerceAtLeast(sourceBitmap.height),
-            geomSourceWindowUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL
+            geomSourceWindowUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL,
+            sourceCropUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL
         ): AppResult<Bitmap> {
             if (closed) {
                 return AppResult.Error("Offscreen GPU session already closed.", reason = ErrorReason.IO_FAILURE)
@@ -287,17 +288,29 @@ class OffscreenTileRenderer(
                 GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, sourceBitmap, 0)
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
+                val compiledPlan = compiledPlanOverride ?: compileGraphPlan(
+                    editGraph = editGraph,
+                    fullImageWidth = fullOutputWidth,
+                    fullImageHeight = fullOutputHeight
+                )
+                val activeNodes = compiledPlan.activeNodes
+                val hasActiveGeomNode = activeNodes.any {
+                    it.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
+                }
+                val linearFboW = if (hasActiveGeomNode) srcW else outTileW
+                val linearFboH = if (hasActiveGeomNode) srcH else outTileH
+
                 val srcLinearFbo = fboPool.acquireOrCreate(
                     key = KEY_SRC_LINEAR,
-                    width = srcW,
-                    height = srcH,
+                    width = linearFboW,
+                    height = linearFboH,
                     preferHalfFloat16Bit = preferHalfFloat16Bit,
                     protectedKeys = setOf(KEY_SRC_LINEAR)
                 ) ?: return AppResult.Error("Failed to create source linear tile FBO.", reason = ErrorReason.IO_FAILURE)
 
                 // Pass 1: Source Tile -> Linear Scene-Referred FBO (GL_RGBA16F)
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, srcLinearFbo.fboId)
-                GLES30.glViewport(0, 0, srcW, srcH)
+                GLES30.glViewport(0, 0, linearFboW, linearFboH)
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                 pass1.use()
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -305,14 +318,19 @@ class OffscreenTileRenderer(
                 pass1.setInt("uSourceTex", 0)
                 pass1.setInt("uInputTransferId", transform.inputProfile.shaderTransferId)
                 pass1.setMat3("uInputToWorkingMatrix", transform.inputToWorkingMatrix3x3)
+                if (hasActiveGeomNode) {
+                    pass1.setVec4("uSourceCropUv", 0f, 0f, 1f, 1f)
+                } else {
+                    pass1.setVec4(
+                        "uSourceCropUv",
+                        sourceCropUv.left,
+                        sourceCropUv.top,
+                        sourceCropUv.width.coerceAtLeast(1e-4f),
+                        sourceCropUv.height.coerceAtLeast(1e-4f)
+                    )
+                }
                 drawQuad(quad)
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-
-                val compiledPlan = compiledPlanOverride ?: compileGraphPlan(
-                    editGraph = editGraph,
-                    fullImageWidth = fullOutputWidth,
-                    fullImageHeight = fullOutputHeight
-                )
 
                 val fullW = fullOutputWidth.coerceAtLeast(outTileW).toFloat()
                 val fullH = fullOutputHeight.coerceAtLeast(outTileH).toFloat()
@@ -323,7 +341,6 @@ class OffscreenTileRenderer(
                 val fullAspect = fullW / fullH.coerceAtLeast(1f)
 
                 var currentFbo = srcLinearFbo
-                val activeNodes = compiledPlan.activeNodes
                 if (activeNodes.isNotEmpty()) {
                     val pingA = fboPool.acquireOrCreate(
                         key = KEY_PING_A,

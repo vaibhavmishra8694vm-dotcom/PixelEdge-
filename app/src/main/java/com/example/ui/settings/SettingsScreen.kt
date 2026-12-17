@@ -1,5 +1,7 @@
 package com.example.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +27,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -60,8 +65,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.common.UriFileHelper
 import com.example.core.gpu.TilePyramidScheduler
+import com.example.core.graph.StudioLookPackCodec
 import com.example.core.imaging.ColorSpaceManager
 import com.example.core.ml.DeviceHardwareProfile
+import com.example.ui.editor.PresetImportConflictDialog
 import com.example.ui.gallery.SortOrderBottomSheet
 import com.example.ui.gallery.labelResId
 import com.example.ui.theme.LocalStudioSpacing
@@ -79,6 +86,14 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortSheet by remember { mutableStateOf(false) }
     val spacing = LocalStudioSpacing.current
+
+    val importPresetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.inspectPresetFileUri(uri) }
+
+    val backupPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) viewModel.backupAllPresetsToUri(uri) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
@@ -275,6 +290,69 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsSectionCard(title = stringResource(R.string.settings_section_presets)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_presets_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_presets_count_summary,
+                                uiState.customPresetCount,
+                                StudioLookPackCodec.CURRENT_PACK_VERSION
+                            ),
+                            style = MonoSpecStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("settings_presets_summary_text")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    importPresetLauncher.launch(
+                                        arrayOf("application/json", "application/octet-stream", "*/*")
+                                    )
+                                },
+                                enabled = !uiState.isTransferringPresets,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_import_presets_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_presets_import))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    backupPackLauncher.launch("PixelEdge_Presets_Backup.pxpack.json")
+                                },
+                                enabled = uiState.customPresetCount > 0 && !uiState.isTransferringPresets,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_export_presets_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_presets_backup))
+                            }
+                        }
+                    }
+                }
+
                 HardwareInfoCard(
                     profile = uiState.hardwareProfile,
                     isProbing = uiState.isProbingHardware,
@@ -293,6 +371,14 @@ fun SettingsScreen(
             onDismiss = { showSortSheet = false }
         )
     }
+
+    PresetImportConflictDialog(
+        preview = uiState.pendingPresetImportPreview,
+        selectedStrategy = uiState.selectedImportStrategy,
+        onSelectStrategy = viewModel::selectImportStrategy,
+        onConfirmImport = viewModel::confirmPresetImport,
+        onDismiss = viewModel::cancelPresetImport
+    )
 }
 
 @Composable

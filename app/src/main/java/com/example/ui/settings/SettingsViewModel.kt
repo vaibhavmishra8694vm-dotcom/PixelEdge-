@@ -1,10 +1,19 @@
 package com.example.ui.settings
 
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import com.example.core.common.AppResult
+import com.example.core.graph.PresetImportConflictStrategy
+import com.example.core.graph.PresetImportPreview
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.core.ml.HardwareProfileInspector
+import com.example.core.storage.PresetDocumentStorage
+import com.example.data.repository.CustomPresetRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
@@ -25,6 +34,10 @@ data class SettingsUiState(
     val cacheSizeBytes: Long = 0L,
     val isClearingCache: Boolean = false,
     val savedDraftCount: Int = 0,
+    val customPresetCount: Int = 0,
+    val isTransferringPresets: Boolean = false,
+    val pendingPresetImportPreview: PresetImportPreview? = null,
+    val selectedImportStrategy: PresetImportConflictStrategy = PresetImportConflictStrategy.KEEP_BOTH_RENAME,
     val hardwareProfile: DeviceHardwareProfile? = null,
     val isProbingHardware: Boolean = false
 )
@@ -37,10 +50,25 @@ class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val mediaRepository: MediaRepository,
     private val projectDraftRepository: ProjectDraftRepository,
-    private val hardwareProfileInspector: HardwareProfileInspector
+    private val customPresetRepository: CustomPresetRepository,
+    private val presetDocumentStorage: PresetDocumentStorage,
+    private val hardwareProfileInspector: HardwareProfileInspector,
+    private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SettingsUiState())
+    private var pendingImportJson: String?
+        get() = savedStateHandle.get<String>(KEY_PENDING_IMPORT_JSON)
+        set(value) {
+            savedStateHandle[KEY_PENDING_IMPORT_JSON] = value
+        }
+
+    private val _uiState = MutableStateFlow(
+        SettingsUiState(
+            selectedImportStrategy = PresetImportConflictStrategy.fromStoredName(
+                savedStateHandle.get<String>(KEY_IMPORT_STRATEGY)
+            )
+        )
+    )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<SettingsEffect>(extraBufferCapacity = 4)
@@ -58,12 +86,28 @@ class SettingsViewModel(
             }
         }
         viewModelScope.launch {
+            customPresetRepository.observePresetCount().collectLatest { count ->
+                _uiState.update { it.copy(customPresetCount = count) }
+            }
+        }
+        viewModelScope.launch {
             hardwareProfileInspector.profile.collectLatest { hw ->
                 _uiState.update { it.copy(hardwareProfile = hw) }
             }
         }
+        restorePendingImportPreviewIfAny()
         refreshCacheSize()
         ensureHardwareProfile()
+    }
+
+    private fun restorePendingImportPreviewIfAny() {
+        val raw = pendingImportJson ?: return
+        viewModelScope.launch {
+            when (val res = customPresetRepository.previewIncomingJson(raw)) {
+                is AppResult.Success -> _uiState.update { it.copy(pendingPresetImportPreview = res.data) }
+                is AppResult.Error, AppResult.Loading -> pendingImportJson = null
+            }
+        }
     }
 
     fun updateSortOrder(sortOrder: GallerySortOrder) {
@@ -94,6 +138,116 @@ class SettingsViewModel(
         }
     }
 
+    fun backupAllPresetsToUri(destinationUri: Uri) {
+        if (_uiState.value.isTransferringPresets) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val packRes = customPresetRepository.exportBackupPackJson()) {
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(SettingsEffect.ShowMessage(packRes.message))
+                }
+                is AppResult.Success -> {
+                    val (_, json) = packRes.data
+                    when (val writeRes = presetDocumentStorage.writeUtf8Text(destinationUri, json)) {
+                        is AppResult.Success -> {
+                            _uiState.update { it.copy(isTransferringPresets = false) }
+                            _effects.emit(
+                                SettingsEffect.ShowMessage(
+                                    "Backed up ${_uiState.value.customPresetCount} preset(s) (${writeRes.data} bytes)"
+                                )
+                            )
+                        }
+                        is AppResult.Error -> {
+                            _uiState.update { it.copy(isTransferringPresets = false) }
+                            _effects.emit(SettingsEffect.ShowMessage(writeRes.message))
+                        }
+                        AppResult.Loading -> Unit
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun inspectPresetFileUri(sourceUri: Uri) {
+        if (_uiState.value.isTransferringPresets) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val readRes = presetDocumentStorage.readUtf8Text(sourceUri)) {
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(SettingsEffect.ShowMessage(readRes.message))
+                }
+                is AppResult.Success -> {
+                    val json = readRes.data
+                    when (val previewRes = customPresetRepository.previewIncomingJson(json)) {
+                        is AppResult.Success -> {
+                            pendingImportJson = json
+                            _uiState.update {
+                                it.copy(
+                                    isTransferringPresets = false,
+                                    pendingPresetImportPreview = previewRes.data
+                                )
+                            }
+                        }
+                        is AppResult.Error -> {
+                            _uiState.update { it.copy(isTransferringPresets = false) }
+                            _effects.emit(SettingsEffect.ShowMessage(previewRes.message))
+                        }
+                        AppResult.Loading -> Unit
+                    }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun selectImportStrategy(strategy: PresetImportConflictStrategy) {
+        savedStateHandle[KEY_IMPORT_STRATEGY] = strategy.name
+        _uiState.update { it.copy(selectedImportStrategy = strategy) }
+    }
+
+    fun confirmPresetImport() {
+        val json = pendingImportJson ?: return
+        val strategy = _uiState.value.selectedImportStrategy
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringPresets = true) }
+            when (val res = customPresetRepository.importFromJson(json, strategy)) {
+                is AppResult.Success -> {
+                    val plan = res.data
+                    pendingImportJson = null
+                    _uiState.update {
+                        it.copy(
+                            isTransferringPresets = false,
+                            pendingPresetImportPreview = null
+                        )
+                    }
+                    _effects.emit(
+                        SettingsEffect.ShowMessage(
+                            buildString {
+                                append("Preset import: ${plan.importedCount} added")
+                                if (plan.updatedCount > 0) append(", ${plan.updatedCount} updated")
+                                if (plan.renamedCount > 0) append(", ${plan.renamedCount} renamed")
+                                if (plan.skippedCount > 0) append(", ${plan.skippedCount} skipped")
+                            }
+                        )
+                    )
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringPresets = false) }
+                    _effects.emit(SettingsEffect.ShowMessage(res.message))
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun cancelPresetImport() {
+        pendingImportJson = null
+        _uiState.update { it.copy(pendingPresetImportPreview = null) }
+    }
+
     fun refreshHardwareProbe() {
         viewModelScope.launch {
             _uiState.update { it.copy(isProbingHardware = true) }
@@ -113,19 +267,27 @@ class SettingsViewModel(
     }
 
     companion object {
+        private const val KEY_PENDING_IMPORT_JSON = "settings_pending_preset_import_json"
+        private const val KEY_IMPORT_STRATEGY = "settings_preset_import_strategy"
+
         fun provideFactory(
             settingsRepository: SettingsRepository,
             mediaRepository: MediaRepository,
             projectDraftRepository: ProjectDraftRepository,
+            customPresetRepository: CustomPresetRepository,
+            presetDocumentStorage: PresetDocumentStorage,
             hardwareProfileInspector: HardwareProfileInspector
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 return SettingsViewModel(
                     settingsRepository = settingsRepository,
                     mediaRepository = mediaRepository,
                     projectDraftRepository = projectDraftRepository,
-                    hardwareProfileInspector = hardwareProfileInspector
+                    customPresetRepository = customPresetRepository,
+                    presetDocumentStorage = presetDocumentStorage,
+                    hardwareProfileInspector = hardwareProfileInspector,
+                    savedStateHandle = extras.createSavedStateHandle()
                 ) as T
             }
         }

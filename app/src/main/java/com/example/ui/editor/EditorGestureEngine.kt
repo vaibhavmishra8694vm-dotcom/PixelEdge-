@@ -83,6 +83,15 @@ object EditorGestureEngine {
     const val HORIZONTAL_SWEEP_FRACTION = 0.82f
     const val PARAM_KEY_OPACITY = "__node_opacity__"
 
+    val LOOK_STRENGTH_SPEC = AdjustableParamSpec(
+        key = "lookStrength",
+        label = "Look Strength",
+        min = 0f,
+        max = 1.5f,
+        defaultValue = 1.0f,
+        format = ParamValueFormat.UNSIGNED_PERCENT
+    )
+
     fun isNodeEdited(node: EditNode): Boolean {
         val baseline = EditGraph.defaultNodeForKind(node.kind, node.id)
         return node.parameters != baseline.parameters ||

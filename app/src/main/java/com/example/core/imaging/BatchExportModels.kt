@@ -45,6 +45,7 @@ data class BatchExportItemResult(
     val outputWidth: Int = 0,
     val outputHeight: Int = 0,
     val fileSizeBytes: Long = 0L,
+    val outputSubfolder: String = ExportNamingConfig.DEFAULT_SUBFOLDER,
     val durationMs: Long = 0L,
     val errorMessage: String? = null
 )
@@ -114,6 +115,8 @@ data class ExportHistoryRecord(
     val fileSizeBytes: Long,
     val status: BatchExportItemStatus,
     val errorMessage: String? = null,
+    val outputSubfolder: String = ExportNamingConfig.DEFAULT_SUBFOLDER,
+    val diagnosticSummary: String? = null,
     val durationMs: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis()
 )

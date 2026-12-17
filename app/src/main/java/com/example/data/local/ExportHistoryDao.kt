@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.Flow
 interface ExportHistoryDao {
 
     @Query("SELECT * FROM export_history ORDER BY created_at_millis DESC LIMIT :limit")
-    fun observeRecentHistory(limit: Int = 40): Flow<List<ExportHistoryEntity>>
+    fun observeRecentHistory(limit: Int = 80): Flow<List<ExportHistoryEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEntry(entry: ExportHistoryEntity): Long

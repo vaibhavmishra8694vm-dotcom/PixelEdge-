@@ -216,7 +216,8 @@ data class ExportOptions(
         ExportMetadataMode.STRIP_ALL
     },
     val use16BitPipeline: Boolean = true,
-    val activePresetId: String? = null
+    val activePresetId: String? = null,
+    val namingConfig: ExportNamingConfig = ExportNamingConfig()
 ) {
     val effectiveMetadataMode: ExportMetadataMode
         get() = if (!preserveExif && metadataMode == ExportMetadataMode.PRESERVE_ESSENTIAL) {
@@ -229,6 +230,10 @@ data class ExportOptions(
         metadataMode = mode,
         preserveExif = mode != ExportMetadataMode.STRIP_ALL
     ).withAutoMatchedPreset()
+
+    fun withNamingConfig(transform: (ExportNamingConfig) -> ExportNamingConfig): ExportOptions = copy(
+        namingConfig = transform(namingConfig).sanitized()
+    )
 
     fun withManualMutation(transform: (ExportOptions) -> ExportOptions): ExportOptions =
         transform(this).sanitized().withAutoMatchedPreset()
@@ -244,7 +249,8 @@ data class ExportOptions(
         return copy(
             quality = quality.coerceIn(MIN_QUALITY, MAX_QUALITY),
             metadataMode = effMode,
-            preserveExif = effMode != ExportMetadataMode.STRIP_ALL
+            preserveExif = effMode != ExportMetadataMode.STRIP_ALL,
+            namingConfig = namingConfig.sanitized()
         )
     }
 
@@ -277,7 +283,8 @@ data class ExportSuccessResult(
     val fileSizeBytes: Long,
     val colorProfile: ExportColorProfileOption,
     val durationMs: Long,
-    val destinationMode: ExportDestinationMode
+    val destinationMode: ExportDestinationMode,
+    val outputSubfolder: String = ExportNamingConfig.DEFAULT_SUBFOLDER
 )
 
 enum class ExportPhase {
@@ -413,19 +420,28 @@ object ExportPlanner {
     fun buildSuggestedFileName(
         sourceDisplayName: String,
         format: ExportFormat
+    ): String = buildSuggestedFileName(
+        sourceDisplayName = sourceDisplayName,
+        options = ExportOptions(format = format)
+    )
+
+    fun buildSuggestedFileName(
+        sourceDisplayName: String,
+        options: ExportOptions,
+        itemSequence: Int = options.namingConfig.sequenceStart,
+        timestampMillis: Long = System.currentTimeMillis()
     ): String {
-        val stripped = sourceDisplayName
-            .substringBeforeLast('.')
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .trim('_', '.')
-            .ifBlank { "PixelEdge_Photo" }
-            .take(48)
-        val base = if (stripped.endsWith("_PixelEdge", ignoreCase = true)) {
-            stripped
-        } else {
-            "${stripped}_PixelEdge"
-        }
-        return "$base.${format.extension}"
+        val presetTag = ExportPresetProfile.fromStoredId(options.activePresetId)?.shortLabel
+            ?: ExportPresetProfile.matchBuiltIn(options)?.shortLabel
+        return ExportNamingEngine.resolveCollisionSafeFileName(
+            sourceDisplayName = sourceDisplayName,
+            config = options.namingConfig,
+            format = options.format,
+            existingNamesLower = null,
+            presetShortTag = presetTag,
+            itemSequence = itemSequence,
+            timestampMillis = timestampMillis
+        )
     }
 }
 

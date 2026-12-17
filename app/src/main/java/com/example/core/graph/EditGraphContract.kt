@@ -1,5 +1,6 @@
 package com.example.core.graph
 
+import com.example.core.imaging.ActiveLookMetadata
 import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.NodeMaskStack
 import java.util.UUID
@@ -113,7 +114,8 @@ data class EditGraph(
     val graphId: String = UUID.randomUUID().toString(),
     val sourceUri: String,
     val nodes: List<EditNode> = emptyList(),
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val activeLook: ActiveLookMetadata? = null
 ) {
     fun findNode(nodeId: EditNodeId): EditNode? = nodes.firstOrNull { it.id == nodeId }
 
@@ -187,9 +189,16 @@ data class EditGraph(
             defaultNodeForKind(kind = node.kind, id = node.id)
         }
 
+    fun withActiveLook(look: ActiveLookMetadata?): EditGraph =
+        copy(
+            activeLook = look?.sanitized(),
+            updatedAtMillis = System.currentTimeMillis()
+        )
+
     fun resetAll(): EditGraph =
         copy(
             nodes = nodes.map { defaultNodeForKind(kind = it.kind, id = it.id) },
+            activeLook = null,
             updatedAtMillis = System.currentTimeMillis()
         )
 

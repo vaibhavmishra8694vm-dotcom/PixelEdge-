@@ -250,7 +250,9 @@ fun EditorToolHubSheet(
     visible: Boolean,
     graph: EditGraph,
     selectedNode: EditNode?,
+    isLooksActive: Boolean = false,
     onSelectTool: (EditNodeKind) -> Unit,
+    onOpenLooks: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!visible) return
@@ -259,6 +261,12 @@ fun EditorToolHubSheet(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val filteredTools = remember(selectedCategory, searchQuery) {
         StudioToolCatalog.filter(selectedCategory, searchQuery)
+    }
+    val showLooksTile = remember(selectedCategory, searchQuery) {
+        val catOk = selectedCategory == ToolHubCategory.ALL || selectedCategory == ToolHubCategory.STYLE
+        val q = searchQuery.trim().lowercase(Locale.US)
+        val queryOk = q.isEmpty() || "looks & film style packs presets portra cinestill".contains(q)
+        catOk && queryOk
     }
 
     ModalBottomSheet(
@@ -350,7 +358,7 @@ fun EditorToolHubSheet(
                 }
             }
 
-            if (filteredTools.isEmpty()) {
+            if (filteredTools.isEmpty() && !showLooksTile) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -373,6 +381,18 @@ fun EditorToolHubSheet(
                         .fillMaxWidth()
                         .heightIn(min = 180.dp, max = 340.dp)
                 ) {
+                    if (showLooksTile) {
+                        item(key = "tool_hub_looks_pack") {
+                            LooksHubShortcutTile(
+                                isActive = isLooksActive,
+                                hasAppliedLook = graph.activeLook != null,
+                                onClick = {
+                                    onOpenLooks()
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
                     items(filteredTools, key = { it.kind.name }) { tool ->
                         val existingNode = graph.nodes.firstOrNull { it.kind == tool.kind }
                         val isActive = selectedNode?.kind == tool.kind
@@ -392,6 +412,71 @@ fun EditorToolHubSheet(
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun LooksHubShortcutTile(
+    isActive: Boolean,
+    hasAppliedLook: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val bgColor = if (isActive) accent.copy(alpha = 0.22f) else Color(0xFF171B24)
+    val borderColor = if (isActive) accent else Color(0xFF282F3D)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("tool_hub_item_looks")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 14.dp)
+        ) {
+            if (hasAppliedLook) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = stringResource(R.string.editor_looks_title),
+                    tint = if (isActive || hasAppliedLook) accent else Color(0xFFF3F4F6),
+                    modifier = Modifier.size(26.dp)
+                )
+                Text(
+                    text = stringResource(R.string.editor_looks_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFF3F4F6),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.editor_looks_tool_subtitle),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF8B94A6),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

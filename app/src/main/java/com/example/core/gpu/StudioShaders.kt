@@ -38,6 +38,7 @@ object StudioShaders {
         uniform sampler2D uSourceTex;
         uniform int uInputTransferId; // 0 = sRGB/P3, 1 = Adobe RGB, 2 = Linear
         uniform mat3 uInputToWorkingMatrix;
+        uniform vec4 uSourceCropUv; // (left, top, width, height) in source texture UV space
 
         vec3 srgbToLinear(vec3 c) {
             vec3 x = max(c, vec3(0.0));
@@ -53,7 +54,8 @@ object StudioShaders {
         }
 
         void main() {
-            vec4 sampleColor = texture(uSourceTex, vTexCoord);
+            vec2 srcUv = uSourceCropUv.xy + vTexCoord * uSourceCropUv.zw;
+            vec4 sampleColor = texture(uSourceTex, srcUv);
             vec3 linearIn;
             if (uInputTransferId == 0) {
                 linearIn = srgbToLinear(sampleColor.rgb);
@@ -537,14 +539,16 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
                 return (vec3(1.0) - 2.0 * t) * b * b + 2.0 * t * b;
             }
             if (mode == 5) {
-                float baseL = max(luma(base), 0.0001);
+                float baseL = max(luma(base), 0.0005);
                 float topL = max(luma(top), 0.0);
-                return base * (topL / baseL);
+                float ratio = clamp(topL / baseL, 0.0, 8.0);
+                return base * ratio;
             }
             if (mode == 6) {
                 float baseL = max(luma(base), 0.0);
-                float topL = max(luma(top), 0.0001);
-                return top * (baseL / topL);
+                float topL = max(luma(top), 0.0005);
+                float ratio = clamp(baseL / topL, 0.0, 8.0);
+                return top * ratio;
             }
             return top;
         }

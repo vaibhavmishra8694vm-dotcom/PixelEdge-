@@ -3,6 +3,7 @@ package com.example.ui.gallery
 import com.example.core.common.AppConstants
 import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.BatchExportRecipeMode
+import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportHistoryRecord
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
@@ -44,6 +45,8 @@ data class GalleryUiState(
     val isSelectionMode: Boolean = false,
     val selectedPhotoUris: Set<String> = emptySet(),
     val isBatchSheetVisible: Boolean = false,
+    val isHistorySheetVisible: Boolean = false,
+    val historyFilter: ExportHistoryFilter = ExportHistoryFilter.ALL,
     val hardwareSupports16Bit: Boolean = true,
     val batchRecipeMode: BatchExportRecipeMode = BatchExportRecipeMode.PHOTO_SAVED_DRAFT_OR_DEFAULT,
     val batchRecipeLabel: String? = null,

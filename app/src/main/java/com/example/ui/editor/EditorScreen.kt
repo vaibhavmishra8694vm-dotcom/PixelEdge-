@@ -72,6 +72,8 @@ import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.StudioLookCatalog
+import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.ui.gallery.ExifInspectorBottomSheet
@@ -130,6 +132,18 @@ fun EditorScreen(
         }
     }
 
+    val importPresetPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.inspectPresetPackUri(uri) }
+
+    val backupPresetPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) viewModel.exportPresetBackupPack(uri) }
+
+    val exportSinglePresetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) viewModel.completeSinglePresetExport(uri) }
+
     LaunchedEffect(Unit) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
@@ -144,7 +158,9 @@ fun EditorScreen(
         uiState.selectedNodeId,
         uiState.selectedParamIndex,
         uiState.activeMaskTool,
-        uiState.activeMaskRefinementParamIndex
+        uiState.activeMaskRefinementParamIndex,
+        uiState.historyState.currentGraph.activeLook?.lookId,
+        uiState.historyState.currentGraph.activeLook?.strength
     ) {
         if (uiState.gestureOverlay.showParamHud && !uiState.gestureOverlay.isDragging) {
             delay(2000L)
@@ -154,6 +170,10 @@ fun EditorScreen(
 
     BackHandler(enabled = uiState.isMaskEditingMode) {
         viewModel.exitMaskMode()
+    }
+
+    BackHandler(enabled = !uiState.isMaskEditingMode && uiState.isLooksMode) {
+        viewModel.exitLooksMode()
     }
 
     val readyState = uiState.canvasState as? EditorCanvasState.Ready
@@ -168,15 +188,18 @@ fun EditorScreen(
         selectedNode != null &&
         !uiState.historyState.showBeforeOriginal
     val showInteractiveCropOverlay = !uiState.isMaskEditingMode &&
+        !uiState.isLooksMode &&
         isCropNodeSelected &&
         selectedNode?.isEnabled == true &&
         uiState.showCropFrameOverlay &&
         !uiState.historyState.showBeforeOriginal
     val showInteractiveHealOverlay = !uiState.isMaskEditingMode &&
+        !uiState.isLooksMode &&
         isHealNodeSelected &&
         selectedNode?.isEnabled == true &&
         !uiState.historyState.showBeforeOriginal
     val showInteractiveSelectiveOverlay = !uiState.isMaskEditingMode &&
+        !uiState.isLooksMode &&
         isSelectiveNodeSelected &&
         selectedNode?.isEnabled == true &&
         !uiState.historyState.showBeforeOriginal
@@ -296,7 +319,9 @@ fun EditorScreen(
                             onSelectParamIndex = viewModel::selectParameterIndex,
                             onApplyParamValue = viewModel::applyActiveParameterValue,
                             onSelectMaskRefinementParam = viewModel::selectMaskRefinementParam,
-                            onApplyMaskRefinementValue = viewModel::applyActiveMaskRefinementValue
+                            onApplyMaskRefinementValue = viewModel::applyActiveMaskRefinementValue,
+                            onStepLookIndex = viewModel::stepLookFromCanvasGesture,
+                            onApplyLookStrength = viewModel::adjustActiveLookStrength
                         )
                         .testTag("editor_preview_canvas"),
                     contentAlignment = Alignment.Center
@@ -478,6 +503,25 @@ fun EditorScreen(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
+                    } else if (!uiState.isMaskEditingMode && uiState.isLooksMode) {
+                        val activeLook = currentGraph.activeLook
+                        AnimatedVisibility(
+                            visible = activeLook != null &&
+                                (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging),
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            if (activeLook != null) {
+                                EditorFloatingLookPill(
+                                    lookName = activeLook.lookName,
+                                    strength = activeLook.strength,
+                                    isDragging = uiState.gestureOverlay.isDragging,
+                                    onResetStrength = {
+                                        viewModel.adjustActiveLookStrength(StudioLookEngine.DEFAULT_LOOK_STRENGTH)
+                                    }
+                                )
+                            }
+                        }
                     } else if ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) && selectedNode != null && activeSpec != null) {
                         val activeVal = EditorGestureEngine.readParamValue(
                             node = selectedNode,
@@ -505,8 +549,28 @@ fun EditorScreen(
                     }
                 }
 
-                // Center Snapseed vertical parameter selector overlay (ONLY while dragging vertically)
-                if (selectedNode != null && activeParams.isNotEmpty()) {
+                // Center Snapseed vertical selector overlay (vertical Look switcher OR parameter switcher)
+                if (!uiState.isMaskEditingMode && uiState.isLooksMode) {
+                    val visibleLooks = remember(uiState.selectedLookCategory, uiState.customPresets) {
+                        StudioLookCatalog.filterLooks(
+                            customPresets = uiState.customPresets,
+                            category = uiState.selectedLookCategory
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = uiState.gestureOverlay.isDragging &&
+                            uiState.gestureOverlay.axisLock == GestureAxisLock.VERTICAL_SELECT,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        EditorVerticalLookSelectorOverlay(
+                            packTitle = uiState.selectedLookCategory.label,
+                            looks = visibleLooks,
+                            selectedLookId = currentGraph.activeLook?.lookId
+                        )
+                    }
+                } else if (selectedNode != null && activeParams.isNotEmpty()) {
                     AnimatedVisibility(
                         visible = uiState.gestureOverlay.isDragging &&
                             uiState.gestureOverlay.axisLock == GestureAxisLock.VERTICAL_SELECT,
@@ -532,7 +596,7 @@ fun EditorScreen(
                     verticalArrangement = Arrangement.Bottom,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.CURVE) {
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.CURVE) {
                         AnimatedVisibility(
                             visible = uiState.showCurveMiniGraph && !uiState.gestureOverlay.isDragging,
                             enter = fadeIn(),
@@ -570,7 +634,7 @@ fun EditorScreen(
 
                     AnimatedVisibility(
                         visible = !uiState.gestureOverlay.isDragging &&
-                            (uiState.isMaskEditingMode || !uiState.gestureOverlay.hasInteractedWithGesture) &&
+                            (uiState.isMaskEditingMode || uiState.isLooksMode || !uiState.gestureOverlay.hasInteractedWithGesture) &&
                             !uiState.showTelemetryHud,
                         enter = fadeIn(),
                         exit = fadeOut()
@@ -596,6 +660,7 @@ fun EditorScreen(
                                     MaskToolMode.SKY -> stringResource(R.string.editor_mask_hint_sky)
                                     MaskToolMode.REFINE -> stringResource(R.string.editor_mask_hint_refine)
                                 }
+                                uiState.isLooksMode -> stringResource(R.string.editor_looks_hint)
                                 isHealNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
                                     stringResource(R.string.editor_heal_hint)
                                 isSelectiveNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
@@ -615,7 +680,7 @@ fun EditorScreen(
                         }
                     }
 
-                    if (!uiState.isMaskEditingMode && selectedNode != null &&
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
                         (selectedNode.kind == EditNodeKind.COLOR_GRADE_LUT ||
                             selectedNode.kind == EditNodeKind.HSL_MIXER)
                     ) {
@@ -635,7 +700,7 @@ fun EditorScreen(
                         }
                     }
 
-                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.CROP_TRANSFORM) {
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.CROP_TRANSFORM) {
                         val geomParams = GeometryTransformParams.fromNode(selectedNode)
                         AnimatedVisibility(
                             visible = !uiState.gestureOverlay.isDragging,
@@ -657,7 +722,7 @@ fun EditorScreen(
                         }
                     }
 
-                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.HEAL_RETOUCH) {
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.HEAL_RETOUCH) {
                         val healParams = HealingNodeParams.fromNode(selectedNode)
                         AnimatedVisibility(
                             visible = !uiState.gestureOverlay.isDragging,
@@ -678,7 +743,7 @@ fun EditorScreen(
                         }
                     }
 
-                    if (!uiState.isMaskEditingMode && selectedNode != null && selectedNode.kind == EditNodeKind.SELECTIVE_POINTS) {
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.SELECTIVE_POINTS) {
                         val selectiveParams = SelectivePointsNodeParams.fromNode(selectedNode)
                         AnimatedVisibility(
                             visible = !uiState.gestureOverlay.isDragging,
@@ -734,6 +799,27 @@ fun EditorScreen(
                             onDone = viewModel::exitMaskMode
                         )
                     } else {
+                        AnimatedVisibility(
+                            visible = uiState.isLooksMode && !uiState.gestureOverlay.isDragging,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            EditorLooksStrip(
+                                activeLook = currentGraph.activeLook,
+                                selectedCategory = uiState.selectedLookCategory,
+                                customPresets = uiState.customPresets,
+                                canSaveCustomPreset = currentGraph.hasActiveAdjustments() || currentGraph.activeLook != null,
+                                onSelectCategory = viewModel::selectLookPackCategory,
+                                onApplyLook = viewModel::applyStudioLook,
+                                onStrengthChange = viewModel::adjustActiveLookStrength,
+                                onClearLook = { viewModel.clearActiveLook() },
+                                onOpenSavePreset = viewModel::openSavePresetDialog,
+                                onOpenPackManager = viewModel::openPresetPackDialog,
+                                onManageCustomPreset = viewModel::openManageCustomPreset,
+                                onDone = viewModel::exitLooksMode
+                            )
+                        }
+
                         EditorCompactBottomBar(
                             graph = currentGraph,
                             selectedNode = selectedNode,
@@ -743,7 +829,9 @@ fun EditorScreen(
                             viewport = uiState.viewport,
                             showGridOverlay = uiState.showGridOverlay,
                             showTelemetryHud = uiState.showTelemetryHud,
+                            isLooksMode = uiState.isLooksMode,
                             onOpenToolHub = { viewModel.openSheet(EditorActiveSheet.TOOL_HUB) },
+                            onToggleLooksMode = viewModel::toggleLooksMode,
                             onApplyAuto = viewModel::applyAutoToActiveNode,
                             onOpenMaskSheet = { viewModel.enterMaskMode() },
                             onOpenLayersSheet = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
@@ -787,7 +875,9 @@ fun EditorScreen(
         visible = uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
         graph = currentGraph,
         selectedNode = selectedNode,
+        isLooksActive = uiState.isLooksMode,
         onSelectTool = viewModel::selectToolFromHub,
+        onOpenLooks = viewModel::enterLooksMode,
         onDismiss = viewModel::dismissSheet
     )
 
@@ -857,6 +947,7 @@ fun EditorScreen(
         },
         onCancelExport = viewModel::cancelExport,
         onClearHistory = viewModel::clearExportHistory,
+        onOpenDiagnostics = { viewModel.openSheet(EditorActiveSheet.HISTORY) },
         onDismiss = viewModel::dismissSheet
     )
 
@@ -874,6 +965,17 @@ fun EditorScreen(
         onStartBatch = viewModel::startBatchApplyExport,
         onCancelBatch = viewModel::cancelBatchExport,
         onClearHistory = viewModel::clearExportHistory,
+        onOpenDiagnostics = { viewModel.openSheet(EditorActiveSheet.HISTORY) },
+        onDismiss = viewModel::dismissSheet
+    )
+
+    ExportHistoryDiagnosticsSheet(
+        visible = uiState.activeSheet == EditorActiveSheet.HISTORY,
+        history = uiState.exportHistory,
+        selectedFilter = uiState.historyFilter,
+        onSelectFilter = viewModel::selectHistoryFilter,
+        onDeleteEntry = viewModel::deleteExportHistoryEntry,
+        onClearAll = viewModel::clearExportHistory,
         onDismiss = viewModel::dismissSheet
     )
 
@@ -890,6 +992,52 @@ fun EditorScreen(
         state = uiState.exifInspector,
         onOpenInEditor = { viewModel.dismissExifInspector() },
         onDismiss = viewModel::dismissExifInspector
+    )
+
+    SaveCustomPresetDialog(
+        visible = uiState.isSavePresetDialogVisible,
+        graph = currentGraph,
+        onSave = viewModel::saveCurrentAsCustomPreset,
+        onDismiss = viewModel::dismissSavePresetDialog
+    )
+
+    ManageCustomPresetDialog(
+        preset = uiState.managingCustomPreset,
+        onRename = viewModel::renameCustomPreset,
+        onUpdateFromCurrent = viewModel::updateCustomPresetFromCurrent,
+        onExportPreset = { preset ->
+            viewModel.prepareSinglePresetExport(preset)
+            val stem = preset.name.trim()
+                .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+                .trim('_')
+                .take(40)
+                .ifBlank { "pixeledge_preset" }
+            exportSinglePresetLauncher.launch("${stem}.pxlook.json")
+        },
+        onDelete = viewModel::deleteCustomPreset,
+        onDismiss = viewModel::dismissManageCustomPreset
+    )
+
+    PresetPackManagerDialog(
+        visible = uiState.isPresetPackDialogVisible,
+        customPresetCount = uiState.customPresets.size,
+        onImportPack = {
+            importPresetPackLauncher.launch(
+                arrayOf("application/json", "application/octet-stream", "*/*")
+            )
+        },
+        onBackupAll = {
+            backupPresetPackLauncher.launch("PixelEdge_Presets_Backup.pxpack.json")
+        },
+        onDismiss = viewModel::dismissPresetPackDialog
+    )
+
+    PresetImportConflictDialog(
+        preview = uiState.pendingPresetImportPreview,
+        selectedStrategy = uiState.selectedPresetImportStrategy,
+        onSelectStrategy = viewModel::selectPresetImportStrategy,
+        onConfirmImport = viewModel::confirmPresetImport,
+        onDismiss = viewModel::dismissPresetImportPreview
     )
 }
 

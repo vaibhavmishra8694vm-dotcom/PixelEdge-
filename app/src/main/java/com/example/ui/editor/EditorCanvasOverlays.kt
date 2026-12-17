@@ -417,3 +417,193 @@ fun EditorVerticalParamSelectorOverlay(
         }
     }
 }
+
+/**
+ * Floating top-center Look Strength HUD pill displayed when scrubbing Look intensity (0%–150%)
+ * over the full-screen canvas.
+ */
+@Composable
+fun EditorFloatingLookPill(
+    lookName: String,
+    strength: Float,
+    isDragging: Boolean,
+    onResetStrength: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val clamped = com.example.core.imaging.StudioLookEngine.clampLookStrength(strength)
+    val normPos = (clamped / com.example.core.imaging.StudioLookEngine.MAX_LOOK_STRENGTH).coerceIn(0f, 1f)
+    val normDefault = (1.0f / com.example.core.imaging.StudioLookEngine.MAX_LOOK_STRENGTH).coerceIn(0f, 1f)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isDragging) Color(0xE011141A) else Color(0xCC11141A),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isDragging) accent.copy(alpha = 0.72f) else Color(0xFF2D3443)
+        ),
+        modifier = modifier
+            .widthIn(min = 216.dp, max = 320.dp)
+            .testTag("editor_active_look_pill")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = lookName.uppercase(),
+                    style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color(0xFFF3F4F6),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = com.example.core.imaging.StudioLookEngine.formatStrengthPercent(clamped),
+                        style = MonoSpecStyle.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                        modifier = Modifier.testTag("editor_active_look_strength_value")
+                    )
+                    if (kotlin.math.abs(clamped - 1.0f) > 0.02f && !isDragging) {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        IconButton(
+                            onClick = onResetStrength,
+                            modifier = Modifier.testTag("editor_reset_look_strength_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestartAlt,
+                                contentDescription = stringResource(R.string.editor_looks_reset),
+                                tint = Color(0xFF9AA2B1),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+            ) {
+                val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(
+                    color = Color(0xFF2B3240),
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = trackRadius
+                )
+                val fillW = (normPos * size.width).coerceAtLeast(1f)
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset.Zero,
+                    size = Size(fillW, size.height),
+                    cornerRadius = trackRadius
+                )
+                val anchorX = normDefault * size.width
+                drawCircle(
+                    color = Color(0xFFE5E7EB),
+                    radius = size.height * 0.72f,
+                    center = Offset(anchorX, size.height / 2f)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Centered floating vertical Look switcher displayed during vertical swipe gestures in Looks mode.
+ */
+@Composable
+fun EditorVerticalLookSelectorOverlay(
+    packTitle: String,
+    looks: List<com.example.core.imaging.StudioLookPreset>,
+    selectedLookId: String?,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val totalItems = looks.size + 1 // Index 0 = Original / Neutral
+    val activeIdx = if (selectedLookId == null) {
+        0
+    } else {
+        (looks.indexOfFirst { it.id == selectedLookId }.takeIf { it >= 0 }?.plus(1)) ?: 0
+    }
+    val visibleIndices = if (totalItems <= 7) {
+        (0 until totalItems).toList()
+    } else {
+        val start = (activeIdx - 3).coerceIn(0, (totalItems - 7).coerceAtLeast(0))
+        val end = (start + 6).coerceAtMost(totalItems - 1)
+        (start..end).toList()
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xDC0E1117),
+        border = BorderStroke(1.dp, Color(0xFF333B4D)),
+        modifier = modifier
+            .widthIn(min = 232.dp, max = 290.dp)
+            .testTag("editor_vertical_look_menu")
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = packTitle.uppercase(),
+                style = MonoBadgeStyle,
+                color = Color(0xFF8B95A8),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+            visibleIndices.forEach { idx ->
+                val isSelected = idx == activeIdx
+                val itemName = if (idx == 0) {
+                    stringResource(R.string.editor_looks_none)
+                } else {
+                    looks[idx - 1].name
+                }
+                val itemTag = if (idx == 0) {
+                    "NEUTRAL"
+                } else {
+                    val look = looks[idx - 1]
+                    if (look.isBuiltIn) look.category.label.uppercase() else "CUSTOM"
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
+                    border = if (isSelected) BorderStroke(1.dp, accent.copy(alpha = 0.75f)) else null
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = itemName,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (isSelected) Color(0xFFF9FAFB) else Color(0xFF9AA2B1),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = itemTag,
+                            style = MonoBadgeStyle,
+                            color = if (isSelected) accent else Color(0xFF7D8596)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
