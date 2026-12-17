@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.graph.DraftRecoverySource
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNode
 import com.example.core.imaging.CurveChannel
@@ -72,6 +74,7 @@ fun EditorFloatingTopBar(
     historyState: EditHistoryState,
     hasReadyImage: Boolean,
     isDraftPinned: Boolean,
+    draftSaveStatus: DraftAutoSaveStatus = DraftAutoSaveStatus.IDLE,
     onNavigateBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -134,6 +137,36 @@ fun EditorFloatingTopBar(
                             contentDescription = stringResource(R.string.editor_redo),
                             tint = if (historyState.canRedo) Color(0xFFF3F4F6) else Color(0xFF525A69)
                         )
+                    }
+                    if (draftSaveStatus == DraftAutoSaveStatus.PENDING ||
+                        draftSaveStatus == DraftAutoSaveStatus.SAVED
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0x6611141A),
+                            border = BorderStroke(1.dp, Color(0xFF282E3B)),
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .testTag("editor_draft_status_pill")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (draftSaveStatus == DraftAutoSaveStatus.PENDING) {
+                                        R.string.editor_draft_status_saving
+                                    } else {
+                                        R.string.editor_draft_status_saved
+                                    }
+                                ),
+                                style = MonoBadgeStyle,
+                                color = if (draftSaveStatus == DraftAutoSaveStatus.PENDING) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    Color(0xFF9AA2B1)
+                                },
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -211,6 +244,72 @@ fun EditorFloatingTopBar(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact dismissible banner surfacing restored .pxe draft or recovered unsaved session state
+ * with 1-tap undoable Revert and Dismiss controls.
+ */
+@Composable
+fun EditorDraftRecoveryPill(
+    recoveryBanner: DraftRecoveryBannerState,
+    onRevertOriginal: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val labelRes = when (recoveryBanner.source) {
+        DraftRecoverySource.PROCESS_DEATH_SESSION,
+        DraftRecoverySource.CONFLICT_NEWEST_SESSION -> R.string.editor_session_recovered_banner
+        DraftRecoverySource.SAVED_ROOM_DRAFT,
+        DraftRecoverySource.NONE -> R.string.editor_draft_restored_banner
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xD911141A),
+        border = BorderStroke(1.dp, Color(0xFF2D3443)),
+        modifier = modifier
+            .widthIn(max = 360.dp)
+            .testTag("editor_draft_recovery_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = stringResource(labelRes, recoveryBanner.editedNodeCount.coerceAtLeast(1)),
+                style = MonoBadgeStyle,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            TextButton(
+                onClick = onRevertOriginal,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("editor_revert_draft_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_draft_revert_original),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFF3F4F6)
+                )
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("editor_dismiss_recovery_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_draft_dismiss),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF9AA2B1)
+                )
             }
         }
     }

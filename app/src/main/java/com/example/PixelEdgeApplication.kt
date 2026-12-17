@@ -16,6 +16,7 @@ class PixelEdgeApplication : Application(), ImageLoaderFactory {
         container = PixelEdgeContainer(applicationContext)
         container.appScope.launch {
             container.hardwareProfileInspector.ensureProbed()
+            container.mediaRepository.pruneStaleTempFilesOnStartup()
         }
     }
 

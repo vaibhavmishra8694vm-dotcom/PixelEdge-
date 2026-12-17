@@ -36,10 +36,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,6 +66,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.graph.EditNodeId
@@ -95,6 +99,22 @@ fun EditorScreen(
     val view = LocalView.current
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val navigateBackWithFlush = remember(viewModel, onNavigateBack) {
+        {
+            viewModel.flushPendingDraftSave()
+            onNavigateBack()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.flushPendingDraftSave()
+    }
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.flushPendingDraftSave()
+        }
+    }
 
     // Ensure crisp light system-bar icons while over the darkroom full-screen canvas
     DisposableEffect(view) {
@@ -144,6 +164,10 @@ fun EditorScreen(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> if (uri != null) viewModel.completeSinglePresetExport(uri) }
 
+    val relinkPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.relinkCurrentProjectUri(uri) }
+
     LaunchedEffect(Unit) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
@@ -168,11 +192,15 @@ fun EditorScreen(
         }
     }
 
-    BackHandler(enabled = uiState.isMaskEditingMode) {
+    BackHandler(enabled = uiState.isComparingSnapshot) {
+        viewModel.clearSnapshotComparison()
+    }
+
+    BackHandler(enabled = !uiState.isComparingSnapshot && uiState.isMaskEditingMode) {
         viewModel.exitMaskMode()
     }
 
-    BackHandler(enabled = !uiState.isMaskEditingMode && uiState.isLooksMode) {
+    BackHandler(enabled = !uiState.isComparingSnapshot && !uiState.isMaskEditingMode && uiState.isLooksMode) {
         viewModel.exitLooksMode()
     }
 
@@ -287,13 +315,37 @@ fun EditorScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(spacing.lg))
-                    Button(
-                        onClick = onNavigateBack,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("editor_error_back_button")
+                    val hasSavedProject = uiState.isDraftPinned || uiState.historyState.snapshots.isNotEmpty()
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.sm)
                     ) {
-                        Text(stringResource(R.string.editor_error_back))
+                        Button(
+                            onClick = navigateBackWithFlush,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("editor_error_back_button")
+                        ) {
+                            Text(stringResource(R.string.editor_error_back))
+                        }
+                        if (hasSavedProject) {
+                            OutlinedButton(
+                                onClick = { relinkPhotoLauncher.launch(arrayOf("image/*")) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("editor_error_relink_button")
+                            ) {
+                                Text(stringResource(R.string.editor_error_relink_photo))
+                            }
+                            TextButton(
+                                onClick = { exportPxeLauncher.launch("recovered_recipe.pxe") },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("editor_error_export_pxe_button")
+                            ) {
+                                Text(stringResource(R.string.editor_error_export_pxe))
+                            }
+                        }
                     }
                 }
             }
@@ -330,13 +382,14 @@ fun EditorScreen(
                         bitmap = state.bitmap,
                         displayName = state.displayName,
                         colorTransform = state.colorTransform,
-                        editGraph = uiState.historyState.currentGraph,
+                        editGraph = uiState.activeCanvasGraph,
                         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
                         applyCropWindow = !showInteractiveCropOverlay,
                         maskOverlayNodeId = selectedNode?.id,
                         showMaskOverlay = uiState.isMaskEditingMode &&
                             uiState.showMaskOverlay &&
-                            !uiState.historyState.showBeforeOriginal,
+                            !uiState.historyState.showBeforeOriginal &&
+                            !uiState.isComparingSnapshot,
                         budget = state.budget,
                         supportsGlEs3 = supportsGlEs3,
                         scale = uiState.viewport.scale,
@@ -503,48 +556,106 @@ fun EditorScreen(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
-                    } else if (!uiState.isMaskEditingMode && uiState.isLooksMode) {
-                        val activeLook = currentGraph.activeLook
-                        AnimatedVisibility(
-                            visible = activeLook != null &&
-                                (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging),
-                            enter = fadeIn(),
-                            exit = fadeOut()
+                    } else if (uiState.isComparingSnapshot) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+                            modifier = Modifier.testTag("editor_comparing_snapshot_badge")
                         ) {
-                            if (activeLook != null) {
-                                EditorFloatingLookPill(
-                                    lookName = activeLook.lookName,
-                                    strength = activeLook.strength,
-                                    isDragging = uiState.gestureOverlay.isDragging,
-                                    onResetStrength = {
-                                        viewModel.adjustActiveLookStrength(StudioLookEngine.DEFAULT_LOOK_STRENGTH)
-                                    }
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.editor_snapshot_comparing_badge,
+                                        uiState.comparingSnapshotName ?: "Snapshot"
+                                    ),
+                                    style = MonoBadgeStyle,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1
                                 )
+                                TextButton(
+                                    onClick = viewModel::clearSnapshotComparison,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("editor_exit_compare_snapshot_button")
+                                ) {
+                                    Text(stringResource(R.string.editor_snapshot_exit_compare))
+                                }
                             }
                         }
-                    } else if ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) && selectedNode != null && activeSpec != null) {
-                        val activeVal = EditorGestureEngine.readParamValue(
-                            node = selectedNode,
-                            spec = activeSpec,
-                            curveChannel = uiState.selectedCurveChannel,
-                            selectivePointIndex = uiState.selectedSelectivePointIndex
-                        )
-                        AnimatedVisibility(
-                            visible = uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging,
-                            enter = fadeIn(),
-                            exit = fadeOut()
+                    } else {
+                        val showParamOrLookPill = (!uiState.isMaskEditingMode && uiState.isLooksMode &&
+                            currentGraph.activeLook != null &&
+                            (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging)) ||
+                            ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) &&
+                                selectedNode != null &&
+                                activeSpec != null &&
+                                (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging))
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            EditorFloatingParamPill(
-                                node = selectedNode,
-                                spec = activeSpec,
-                                value = activeVal,
-                                isDragging = uiState.gestureOverlay.isDragging,
-                                onResetParam = if (isMaskRefineSwipeMode) {
-                                    viewModel::resetActiveMaskRefinement
-                                } else {
-                                    viewModel::resetActiveParameter
+                            if (!uiState.isMaskEditingMode && uiState.isLooksMode) {
+                                val activeLook = currentGraph.activeLook
+                                AnimatedVisibility(
+                                    visible = activeLook != null &&
+                                        (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging),
+                                    enter = fadeIn(),
+                                    exit = fadeOut()
+                                ) {
+                                    if (activeLook != null) {
+                                        EditorFloatingLookPill(
+                                            lookName = activeLook.lookName,
+                                            strength = activeLook.strength,
+                                            isDragging = uiState.gestureOverlay.isDragging,
+                                            onResetStrength = {
+                                                viewModel.adjustActiveLookStrength(StudioLookEngine.DEFAULT_LOOK_STRENGTH)
+                                            }
+                                        )
+                                    }
                                 }
-                            )
+                            } else if ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) && selectedNode != null && activeSpec != null) {
+                                val activeVal = EditorGestureEngine.readParamValue(
+                                    node = selectedNode,
+                                    spec = activeSpec,
+                                    curveChannel = uiState.selectedCurveChannel,
+                                    selectivePointIndex = uiState.selectedSelectivePointIndex
+                                )
+                                AnimatedVisibility(
+                                    visible = uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging,
+                                    enter = fadeIn(),
+                                    exit = fadeOut()
+                                ) {
+                                    EditorFloatingParamPill(
+                                        node = selectedNode,
+                                        spec = activeSpec,
+                                        value = activeVal,
+                                        isDragging = uiState.gestureOverlay.isDragging,
+                                        onResetParam = if (isMaskRefineSwipeMode) {
+                                            viewModel::resetActiveMaskRefinement
+                                        } else {
+                                            viewModel::resetActiveParameter
+                                        }
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = uiState.recoveryBanner.visible && !showParamOrLookPill,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                EditorDraftRecoveryPill(
+                                    recoveryBanner = uiState.recoveryBanner,
+                                    onRevertOriginal = viewModel::revertRecoveredDraftToOriginal,
+                                    onDismiss = viewModel::dismissRecoveryBanner
+                                )
+                            }
                         }
                     }
                 }
@@ -851,7 +962,8 @@ fun EditorScreen(
             historyState = uiState.historyState,
             hasReadyImage = readyState != null,
             isDraftPinned = uiState.isDraftPinned,
-            onNavigateBack = onNavigateBack,
+            draftSaveStatus = uiState.draftSaveStatus,
+            onNavigateBack = navigateBackWithFlush,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
             onHoldCompareChanged = viewModel::setHoldBeforeAfter,
@@ -982,9 +1094,22 @@ fun EditorScreen(
     EditorSnapshotsBottomSheet(
         visible = uiState.activeSheet == EditorActiveSheet.SNAPSHOTS,
         snapshots = uiState.historyState.snapshots,
+        currentGraph = currentGraph,
+        comparingSnapshotId = uiState.comparingSnapshotId,
         onCreateSnapshot = viewModel::createSnapshot,
+        onRenameSnapshot = viewModel::renameSnapshot,
+        onCompareSnapshot = viewModel::compareSnapshot,
+        onClearComparison = viewModel::clearSnapshotComparison,
         onRestoreSnapshot = viewModel::restoreSnapshot,
         onDeleteSnapshot = viewModel::deleteSnapshot,
+        onExportRecipe = {
+            val baseName = readyState?.displayName?.substringBeforeLast('.')?.ifBlank { "pixeledge_edit" }
+                ?: "pixeledge_edit"
+            exportPxeLauncher.launch("$baseName.pxe")
+        },
+        onImportRecipe = {
+            importPxeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+        },
         onDismiss = viewModel::dismissSheet
     )
 

@@ -75,6 +75,8 @@ import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 import kotlinx.coroutines.flow.collectLatest
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -244,48 +246,132 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsSectionCard(title = stringResource(R.string.settings_section_storage)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_cache_size),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${UriFileHelper.formatFileSize(uiState.cacheSizeBytes)} • ${uiState.savedDraftCount} pinned draft(s)",
-                                style = MonoSpecStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("settings_cache_size_text")
+                SettingsSectionCard(
+                    title = stringResource(R.string.settings_section_storage),
+                    trailing = {
+                        IconButton(
+                            onClick = viewModel::refreshCacheSize,
+                            enabled = !uiState.isClearingCache,
+                            modifier = Modifier.testTag("settings_refresh_storage_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.action_refresh),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        OutlinedButton(
-                            onClick = viewModel::clearCache,
-                            enabled = !uiState.isClearingCache,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_clear_cache_button")
+                    }
+                ) {
+                    val report = uiState.storageReport
+                    val cleanDateText = remember(uiState.lastCleanedMillis) {
+                        if (uiState.lastCleanedMillis > 0L) {
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                .format(Date(uiState.lastCleanedMillis))
+                        } else {
+                            null
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_cache_size),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "${UriFileHelper.formatFileSize(report.totalReclaimableBytes)} • ${report.totalReclaimableFileCount} file(s)",
+                                    style = MonoSpecStyle,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("settings_cache_size_text")
+                                )
+                            }
                             if (uiState.isClearingCache) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.dp
                                 )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                        HardwareSpecRow(
+                            label = stringResource(R.string.settings_storage_thumbnails),
+                            value = "${UriFileHelper.formatFileSize(report.thumbnailCacheBytes)} (${report.thumbnailFileCount})"
+                        )
+                        HardwareSpecRow(
+                            label = stringResource(R.string.settings_storage_scratch),
+                            value = "${UriFileHelper.formatFileSize(report.decodeScratchBytes)} (${report.decodeScratchFileCount})"
+                        )
+                        HardwareSpecRow(
+                            label = stringResource(R.string.settings_storage_orphaned),
+                            value = "${UriFileHelper.formatFileSize(report.orphanedTempBytes)} (${report.orphanedTempFileCount})"
+                        )
+                        HardwareSpecRow(
+                            label = stringResource(R.string.settings_storage_projects_db),
+                            value = "${UriFileHelper.formatFileSize(report.databaseBytes)} • ${uiState.savedDraftCount} draft(s)",
+                            isLast = true
+                        )
+
+                        Text(
+                            text = if (cleanDateText != null) {
+                                stringResource(R.string.settings_storage_last_cleaned, cleanDateText)
                             } else {
+                                stringResource(R.string.settings_storage_never_cleaned)
+                            },
+                            style = MonoBadgeStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("settings_storage_last_cleaned_text")
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_storage_protected_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = viewModel::clearTempAndScratch,
+                                enabled = !uiState.isClearingCache,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_clear_temp_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_clear_temp_only),
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::clearCache,
+                                enabled = !uiState.isClearingCache,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_clear_cache_button")
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_clear_cache),
+                                    maxLines = 1
+                                )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.settings_clear_cache))
                         }
                     }
                 }

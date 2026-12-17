@@ -89,3 +89,38 @@ data class ProjectDraft(
     val graphJson: String,
     val updatedAtMillis: Long
 )
+
+enum class GalleryLibraryFilter(val key: String) {
+    ALL("all"),
+    FAVORITES("favorites"),
+    EDITED_PXE("edited_pxe");
+
+    companion object {
+        fun fromKey(key: String?): GalleryLibraryFilter =
+            entries.firstOrNull { it.key == key } ?: ALL
+    }
+}
+
+data class PhotoLibraryLinkInfo(
+    val photoUri: String,
+    val isFavorite: Boolean = false,
+    val hasPxeDraft: Boolean = false,
+    val draftUpdatedAtMillis: Long = 0L,
+    val activeNodeCount: Int = 0,
+    val editedNodeCount: Int = 0,
+    val activeLookName: String? = null,
+    val snapshotCount: Int = 0
+) {
+    val hasProjectLink: Boolean
+        get() = hasPxeDraft || snapshotCount > 0
+}
+
+data class PxeProjectSummary(
+    val draft: ProjectDraft,
+    val snapshotCount: Int,
+    val isFavorite: Boolean,
+    val activeNodeCount: Int,
+    val editedNodeCount: Int,
+    val activeLookName: String?,
+    val isInDeviceLibrary: Boolean
+)

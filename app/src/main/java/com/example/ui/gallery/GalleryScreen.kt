@@ -136,11 +136,26 @@ fun GalleryScreen(
         }
     }
 
-    BackHandler(enabled = uiState.isHistorySheetVisible) {
+    val relinkDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        viewModel.completeRelinkWithPickedUri(uri)
+    }
+
+    BackHandler(enabled = uiState.isProjectsSheetVisible) {
+        viewModel.dismissProjectsSheet()
+    }
+
+    BackHandler(enabled = uiState.isHistorySheetVisible && !uiState.isProjectsSheetVisible) {
         viewModel.dismissExportHistorySheet()
     }
 
-    BackHandler(enabled = uiState.isSelectionMode && !uiState.batchExportState.isRunning && !uiState.isHistorySheetVisible) {
+    BackHandler(
+        enabled = uiState.isSelectionMode &&
+            !uiState.batchExportState.isRunning &&
+            !uiState.isHistorySheetVisible &&
+            !uiState.isProjectsSheetVisible
+    ) {
         viewModel.exitSelectionMode()
     }
 
@@ -385,6 +400,13 @@ fun GalleryScreen(
                 )
             }
 
+            GalleryLibraryFilterBar(
+                selectedFilter = uiState.libraryFilter,
+                counts = uiState.libraryCounts,
+                onSelectFilter = viewModel::selectLibraryFilter,
+                onOpenProjectsSheet = viewModel::openProjectsSheet
+            )
+
             when {
                 uiState.isLoading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -419,6 +441,7 @@ fun GalleryScreen(
                         uiState = uiState,
                         onPhotoClick = viewModel::onPhotoClicked,
                         onPhotoLongClick = viewModel::inspectPhotoExif,
+                        onToggleFavorite = viewModel::toggleFavorite,
                         onScrollChanged = viewModel::saveScrollPosition
                     )
                 }
@@ -492,6 +515,32 @@ fun GalleryScreen(
         onClearAll = viewModel::clearExportHistory,
         onDismiss = viewModel::dismissExportHistorySheet
     )
+
+    GalleryPxeProjectsBottomSheet(
+        visible = uiState.isProjectsSheetVisible,
+        projects = uiState.projectSummaries,
+        projectHealthByUri = uiState.projectHealthByUri,
+        relinkCandidateByUri = uiState.relinkCandidateByUri,
+        integrityAuditReport = uiState.integrityAuditReport,
+        isAuditingProjects = uiState.isAuditingProjects,
+        searchQuery = uiState.projectSearchQuery,
+        onlyFavorites = uiState.projectOnlyFavorites,
+        reclaimableCacheBytes = uiState.reclaimableCacheBytes,
+        isCleaningCache = uiState.isCleaningCache,
+        onSearchQueryChanged = viewModel::updateProjectSearchQuery,
+        onToggleOnlyFavorites = viewModel::toggleProjectOnlyFavorites,
+        onVerifyIntegrity = { viewModel.verifyAndRepairProjects(silent = false) },
+        onCleanTempCache = viewModel::cleanTempCacheFromProjectsSheet,
+        onOpenProject = viewModel::openPxeProject,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onRelinkPickedFile = { oldUri ->
+            viewModel.startRelinkProject(oldUri)
+            relinkDocumentLauncher.launch(arrayOf("image/*"))
+        },
+        onRelinkSuggested = viewModel::relinkProjectToCandidate,
+        onDeleteProject = viewModel::deletePxeProject,
+        onDismiss = viewModel::dismissProjectsSheet
+    )
 }
 
 @Composable
@@ -499,6 +548,7 @@ private fun GalleryPhotoContent(
     uiState: GalleryUiState,
     onPhotoClick: (com.example.domain.model.PhotoAsset) -> Unit,
     onPhotoLongClick: (com.example.domain.model.PhotoAsset) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onScrollChanged: (Int, Int) -> Unit
 ) {
     val spacing = LocalStudioSpacing.current
@@ -548,7 +598,10 @@ private fun GalleryPhotoContent(
                         onClick = { onPhotoClick(photo) },
                         onLongClick = { onPhotoLongClick(photo) },
                         isSelectionMode = uiState.isSelectionMode,
-                        isSelected = photo.uriString in uiState.selectedPhotoUris
+                        isSelected = photo.uriString in uiState.selectedPhotoUris,
+                        isFavorite = photo.uriString in uiState.favoriteUris,
+                        linkInfo = uiState.projectLinksByUri[photo.uriString],
+                        onToggleFavorite = { onToggleFavorite(photo.uriString) }
                     )
                 }
             }
@@ -586,7 +639,10 @@ private fun GalleryPhotoContent(
                     onClick = { onPhotoClick(photo) },
                     onLongClick = { onPhotoLongClick(photo) },
                     isSelectionMode = uiState.isSelectionMode,
-                    isSelected = photo.uriString in uiState.selectedPhotoUris
+                    isSelected = photo.uriString in uiState.selectedPhotoUris,
+                    isFavorite = photo.uriString in uiState.favoriteUris,
+                    linkInfo = uiState.projectLinksByUri[photo.uriString],
+                    onToggleFavorite = { onToggleFavorite(photo.uriString) }
                 )
             }
         }

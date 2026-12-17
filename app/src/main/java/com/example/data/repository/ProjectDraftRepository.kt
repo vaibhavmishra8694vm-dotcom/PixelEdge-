@@ -7,34 +7,49 @@ import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditSnapshot
+import com.example.core.graph.PxeIntegrityAuditReport
+import com.example.core.graph.PxeIntegrityEngine
+import com.example.core.graph.PxeIntegrityIssue
+import com.example.core.graph.PxeIntegrityIssueType
+import com.example.core.graph.PxeProjectHealth
 import com.example.core.graph.PxeRecipeCodec
 import com.example.core.graph.PxeRecipeDocument
+import com.example.data.local.FavoritePhotoDao
+import com.example.data.local.FavoritePhotoEntity
 import com.example.data.local.ProjectDraftDao
 import com.example.data.local.ProjectDraftEntity
 import com.example.data.local.ProjectSnapshotDao
 import com.example.data.local.ProjectSnapshotEntity
+import com.example.domain.model.PhotoAsset
 import com.example.domain.model.ProjectDraft
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Off-main-thread repository managing Room drafts, named snapshots, and SAF `.pxe` recipe I/O.
- * Uses serialized mutexes, monotonic write tokens, and payload deduplication to prevent stale or
- * duplicate Room writes under rapid slider/mask edits.
+ * Off-main-thread repository managing Room drafts, named snapshots, photo favorites,
+ * and SAF `.pxe` recipe I/O. Uses serialized mutexes, monotonic write tokens, and payload
+ * deduplication to prevent stale or duplicate Room writes.
  */
 class ProjectDraftRepository(
     private val appContext: Context,
     private val draftDao: ProjectDraftDao,
     private val snapshotDao: ProjectSnapshotDao,
+    private val favoriteDao: FavoritePhotoDao,
     private val dispatchers: DispatcherProvider
 ) {
     private val draftWriteMutex = Mutex()
     private val snapshotWriteMutex = Mutex()
-    private val latestDraftGenByUri = HashMap<String, Long>()
-    private val lastPersistedGraphJsonByUri = HashMap<String, String>()
+    private val favoriteWriteMutex = Mutex()
+    private val writeGuard = DraftAndSnapshotWriteGuard()
+    private val backgroundFlushScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+
     fun observeAllDrafts(): Flow<List<ProjectDraft>> =
         draftDao.observeAllDrafts().map { list -> list.map { it.toDomain() } }
 
@@ -43,13 +58,67 @@ class ProjectDraftRepository(
 
     fun observeDraftCount(): Flow<Int> = draftDao.observeDraftCount()
 
+    fun observeFavoriteUris(): Flow<Set<String>> =
+        favoriteDao.observeFavoriteUris().map { it.toSet() }
+
+    fun observeIsFavorite(photoUri: String): Flow<Boolean> =
+        favoriteDao.observeIsFavorite(photoUri)
+
+    fun observeSnapshotCountsByUri(): Flow<Map<String, Int>> =
+        snapshotDao.observeSnapshotCountsByUri().map { rows ->
+            rows.associate { it.photoUri to it.snapshotCount }
+        }
+
+    fun observeSnapshotsForPhoto(photoUri: String): Flow<List<EditSnapshot>> =
+        snapshotDao.observeSnapshotsForPhoto(photoUri).map { entities ->
+            val decoded = entities.mapNotNull { it.toDomainOrNull(photoUri) }
+            PxeIntegrityEngine.deduplicateSnapshotIds(decoded).first
+        }
+
+    suspend fun toggleFavorite(photoUri: String): Boolean = withContext(dispatchers.io) {
+        favoriteWriteMutex.withLock {
+            val currentlyFav = favoriteDao.isFavorite(photoUri)
+            if (currentlyFav) {
+                favoriteDao.deleteFavorite(photoUri)
+                false
+            } else {
+                favoriteDao.upsertFavorite(
+                    FavoritePhotoEntity(
+                        photoUri = photoUri,
+                        starredAtMillis = System.currentTimeMillis()
+                    )
+                )
+                true
+            }
+        }
+    }
+
+    suspend fun setFavorite(photoUri: String, favorite: Boolean) = withContext(dispatchers.io) {
+        favoriteWriteMutex.withLock {
+            if (favorite) {
+                favoriteDao.upsertFavorite(
+                    FavoritePhotoEntity(
+                        photoUri = photoUri,
+                        starredAtMillis = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                favoriteDao.deleteFavorite(photoUri)
+            }
+        }
+    }
+
+    suspend fun getAllDraftsSnapshot(): List<ProjectDraft> = withContext(dispatchers.io) {
+        draftDao.getAllDrafts().map { it.toDomain() }
+    }
+
     suspend fun getDraftByUri(photoUri: String): ProjectDraft? = withContext(dispatchers.io) {
         draftDao.getDraftByUri(photoUri)?.toDomain()
     }
 
     suspend fun saveDraft(draft: ProjectDraft): Long = withContext(dispatchers.io) {
         draftWriteMutex.withLock {
-            lastPersistedGraphJsonByUri[draft.photoUri] = draft.graphJson
+            writeGuard.markDraftPersisted(draft.photoUri, draft.graphJson)
             draftDao.upsertDraft(draft.toEntity())
         }
     }
@@ -60,48 +129,355 @@ class ProjectDraftRepository(
         isCurrentGeneration: (Long) -> Boolean = { true }
     ): Boolean = withContext(dispatchers.io) {
         draftWriteMutex.withLock {
-            if (!isCurrentGeneration(generation)) return@withLock false
-            val highestSeen = latestDraftGenByUri[draft.photoUri] ?: 0L
-            if (generation < highestSeen) return@withLock false
-            latestDraftGenByUri[draft.photoUri] = generation
-            if (lastPersistedGraphJsonByUri[draft.photoUri] == draft.graphJson) {
+            if (!writeGuard.shouldWriteDraftIfLatest(draft.photoUri, draft.graphJson, generation, isCurrentGeneration)) {
                 return@withLock false
             }
-            draftDao.upsertDraft(draft.toEntity())
-            lastPersistedGraphJsonByUri[draft.photoUri] = draft.graphJson
+            withContext(NonCancellable) {
+                draftDao.upsertDraft(draft.toEntity())
+            }
             true
+        }
+    }
+
+    /**
+     * Flushes a draft asynchronously on an application-independent IO scope (for lifecycle exit /
+     * back-navigation flush), still guarded by monotonic token & payload deduplication.
+     */
+    fun flushDraftAsync(
+        draft: ProjectDraft,
+        generation: Long,
+        isCurrentGeneration: (Long) -> Boolean = { true }
+    ) {
+        backgroundFlushScope.launch {
+            saveDraftIfLatest(draft, generation, isCurrentGeneration)
         }
     }
 
     suspend fun deleteDraftByUri(photoUri: String) = withContext(dispatchers.io) {
         draftWriteMutex.withLock {
-            latestDraftGenByUri.remove(photoUri)
-            lastPersistedGraphJsonByUri.remove(photoUri)
+            writeGuard.clearDraft(photoUri)
             draftDao.deleteDraftByUri(photoUri)
         }
     }
 
-    suspend fun getSnapshotsForPhoto(photoUri: String): List<EditSnapshot> = withContext(dispatchers.io) {
-        snapshotDao.getSnapshotsForPhoto(photoUri).mapNotNull { entity ->
-            when (val decoded = PxeRecipeCodec.decode(entity.recipeJson)) {
-                is AppResult.Success -> EditSnapshot(
-                    id = entity.snapshotId,
-                    name = entity.name,
-                    createdAtMillis = entity.createdAtMillis,
-                    graph = decoded.data.graph
-                )
-                else -> null
+    suspend fun deleteProjectAndSnapshots(photoUri: String) = withContext(dispatchers.io) {
+        draftWriteMutex.withLock {
+            snapshotWriteMutex.withLock {
+                writeGuard.clearDraft(photoUri)
+                val existingSnaps = snapshotDao.getSnapshotsForPhoto(photoUri)
+                existingSnaps.forEach { writeGuard.clearSnapshot(it.snapshotId) }
+                snapshotDao.deleteSnapshotsForPhoto(photoUri)
+                draftDao.deleteDraftByUri(photoUri)
             }
         }
     }
 
-    suspend fun saveSnapshot(photoUri: String, snapshot: EditSnapshot) = withContext(dispatchers.io) {
+    suspend fun getSnapshotsForPhoto(photoUri: String): List<EditSnapshot> = withContext(dispatchers.io) {
+        val decoded = snapshotDao.getSnapshotsForPhoto(photoUri).mapNotNull { it.toDomainOrNull(photoUri) }
+        PxeIntegrityEngine.deduplicateSnapshotIds(decoded).first
+    }
+
+    /**
+     * Verifies offline integrity across all Room `.pxe` drafts, named snapshots, and source URIs.
+     * Repairs partial/corrupt drafts when recoverable, synthesizes missing parent drafts for
+     * orphaned snapshot groups, and ensures unique snapshot IDs without wiping user work.
+     */
+    suspend fun auditAndRepairIntegrity(
+        knownLibraryUris: Set<String>,
+        uriReadableCheck: (String) -> Boolean
+    ): Pair<PxeIntegrityAuditReport, Map<String, PxeProjectHealth>> = withContext(dispatchers.io) {
+        draftWriteMutex.withLock {
+            snapshotWriteMutex.withLock {
+                val now = System.currentTimeMillis()
+                val allDrafts = draftDao.getAllDrafts().toMutableList()
+                val allSnapshots = snapshotDao.getAllSnapshots()
+                val issues = mutableListOf<PxeIntegrityIssue>()
+                val healthByUri = LinkedHashMap<String, PxeProjectHealth>()
+
+                var repairedCount = 0
+                var corruptDraftCount = 0
+                var missingSourceCount = 0
+                var dupSnapshotIdCount = 0
+                var orphanGroupCount = 0
+
+                // 1. Check and repair snapshots per photo URI (and recover orphaned snapshot groups)
+                val snapshotsByUri = allSnapshots.groupBy { it.photoUri }
+                val draftUriSet = allDrafts.map { it.photoUri }.toHashSet()
+
+                for ((uri, entities) in snapshotsByUri) {
+                    val decoded = mutableListOf<EditSnapshot>()
+                    var droppedCorruptSnap = 0
+                    for (entity in entities) {
+                        val snap = entity.toDomainOrNull(uri)
+                        if (snap != null) {
+                            decoded.add(snap)
+                        } else {
+                            droppedCorruptSnap++
+                        }
+                    }
+                    if (droppedCorruptSnap > 0) {
+                        issues.add(
+                            PxeIntegrityIssue(
+                                photoUri = uri,
+                                type = PxeIntegrityIssueType.CORRUPT_SNAPSHOT_ENTRY,
+                                detail = "$droppedCorruptSnap snapshot entry unreadable",
+                                autoRepaired = false
+                            )
+                        )
+                    }
+                    val (deduped, dupFixed) = PxeIntegrityEngine.deduplicateSnapshotIds(decoded)
+                    if (dupFixed > 0) {
+                        dupSnapshotIdCount += dupFixed
+                        withContext(NonCancellable) {
+                            entities.forEach { writeGuard.clearSnapshot(it.snapshotId) }
+                            snapshotDao.deleteSnapshotsForPhoto(uri)
+                            deduped.forEach { snap ->
+                                val json = PxeRecipeCodec.encode(snap.graph, emptyList(), pretty = false)
+                                writeGuard.markSnapshotRenamed(snap.id, snap.name, json)
+                                snapshotDao.upsertSnapshot(
+                                    ProjectSnapshotEntity(
+                                        snapshotId = snap.id,
+                                        photoUri = uri,
+                                        name = snap.name,
+                                        recipeJson = json,
+                                        createdAtMillis = snap.createdAtMillis
+                                    )
+                                )
+                            }
+                        }
+                        repairedCount += dupFixed
+                        issues.add(
+                            PxeIntegrityIssue(
+                                photoUri = uri,
+                                type = PxeIntegrityIssueType.DUPLICATE_SNAPSHOT_ID,
+                                detail = "Repaired $dupFixed colliding snapshot ID(s)",
+                                autoRepaired = true
+                            )
+                        )
+                    }
+
+                    if (uri !in draftUriSet && deduped.isNotEmpty()) {
+                        orphanGroupCount++
+                        val synthesized = PxeIntegrityEngine.synthesizeDraftFromOrphanSnapshots(
+                            photoUri = uri,
+                            snapshots = deduped
+                        )
+                        if (synthesized != null) {
+                            withContext(NonCancellable) {
+                                writeGuard.markDraftPersisted(synthesized.photoUri, synthesized.graphJson)
+                                draftDao.upsertDraft(synthesized.toEntity())
+                            }
+                            allDrafts.add(synthesized.toEntity())
+                            draftUriSet.add(uri)
+                            healthByUri[uri] = PxeProjectHealth.REPAIRED_DRAFT
+                            repairedCount++
+                            issues.add(
+                                PxeIntegrityIssue(
+                                    photoUri = uri,
+                                    type = PxeIntegrityIssueType.ORPHAN_SNAPSHOT_GROUP,
+                                    detail = "Restored parent .pxe draft from ${deduped.size} orphan snapshot(s)",
+                                    autoRepaired = true
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // 2. Validate every draft's .pxe recipe JSON and source URI reachability
+                var healthyCount = 0
+                for (draftEntity in allDrafts) {
+                    val uri = draftEntity.photoUri
+                    val safeDecode = PxeIntegrityEngine.decodeWithIntegrityRecovery(
+                        rawJson = draftEntity.graphJson,
+                        fallbackSourceUri = uri
+                    )
+                    var draftHealth = healthByUri[uri] ?: PxeProjectHealth.HEALTHY
+
+                    if (safeDecode.document == null) {
+                        // Try rescuing from snapshots if the draft JSON is unrecoverable
+                        val snapFallback = snapshotsByUri[uri]
+                            ?.mapNotNull { it.toDomainOrNull(uri) }
+                            ?.let { PxeIntegrityEngine.synthesizeDraftFromOrphanSnapshots(uri, it, draftEntity.displayName) }
+                        if (snapFallback != null) {
+                            withContext(NonCancellable) {
+                                writeGuard.markDraftPersisted(uri, snapFallback.graphJson)
+                                draftDao.upsertDraft(
+                                    draftEntity.copy(
+                                        graphJson = snapFallback.graphJson,
+                                        updatedAtMillis = maxOf(draftEntity.updatedAtMillis, snapFallback.updatedAtMillis)
+                                    )
+                                )
+                            }
+                            draftHealth = PxeProjectHealth.REPAIRED_DRAFT
+                            repairedCount++
+                            issues.add(
+                                PxeIntegrityIssue(
+                                    photoUri = uri,
+                                    type = PxeIntegrityIssueType.CORRUPT_DRAFT_JSON,
+                                    detail = "Rebuilt corrupted draft from saved snapshot",
+                                    autoRepaired = true
+                                )
+                            )
+                        } else {
+                            corruptDraftCount++
+                            draftHealth = PxeProjectHealth.CORRUPT_DRAFT
+                            issues.add(
+                                PxeIntegrityIssue(
+                                    photoUri = uri,
+                                    type = PxeIntegrityIssueType.CORRUPT_DRAFT_JSON,
+                                    detail = safeDecode.errorMessage ?: "Corrupt .pxe draft",
+                                    autoRepaired = false
+                                )
+                            )
+                        }
+                    } else if (safeDecode.recoveredPartialDraft) {
+                        val repairedJson = safeDecode.document.graph.copy(sourceUri = uri).toCompactJson()
+                        withContext(NonCancellable) {
+                            writeGuard.markDraftPersisted(uri, repairedJson)
+                            draftDao.upsertDraft(draftEntity.copy(graphJson = repairedJson))
+                        }
+                        draftHealth = PxeProjectHealth.REPAIRED_DRAFT
+                        repairedCount++
+                        issues.add(
+                            PxeIntegrityIssue(
+                                photoUri = uri,
+                                type = PxeIntegrityIssueType.CORRUPT_DRAFT_JSON,
+                                detail = "Salvaged valid edit layers from partial draft",
+                                autoRepaired = true
+                            )
+                        )
+                    }
+
+                    val sourceAvailable = uri in knownLibraryUris || uriReadableCheck(uri)
+                    if (!sourceAvailable) {
+                        missingSourceCount++
+                        if (draftHealth != PxeProjectHealth.CORRUPT_DRAFT) {
+                            draftHealth = PxeProjectHealth.MISSING_SOURCE
+                        }
+                        issues.add(
+                            PxeIntegrityIssue(
+                                photoUri = uri,
+                                type = PxeIntegrityIssueType.MISSING_SOURCE_URI,
+                                detail = "${draftEntity.displayName} is missing or moved",
+                                autoRepaired = false
+                            )
+                        )
+                    } else if (draftHealth == PxeProjectHealth.HEALTHY) {
+                        healthyCount++
+                    }
+                    healthByUri[uri] = draftHealth
+                }
+
+                val report = PxeIntegrityAuditReport(
+                    totalProjects = allDrafts.size,
+                    healthyCount = healthyCount,
+                    missingSourceCount = missingSourceCount,
+                    corruptDraftCount = corruptDraftCount,
+                    duplicateSnapshotIdCount = dupSnapshotIdCount,
+                    orphanSnapshotGroupCount = orphanGroupCount,
+                    repairedCount = repairedCount,
+                    issues = issues,
+                    lastAuditedAtMillis = now
+                )
+                report to healthByUri
+            }
+        }
+    }
+
+    /**
+     * Migrates a `.pxe` project draft, all named snapshots, and favorite flag atomically
+     * from an unreachable/moved source URI to [targetPhoto].
+     */
+    suspend fun relinkProject(
+        oldUri: String,
+        targetPhoto: PhotoAsset
+    ): AppResult<Int> = withContext(dispatchers.io) {
+        val newUri = targetPhoto.uriString
+        if (oldUri.isBlank() || newUri.isBlank()) {
+            return@withContext AppResult.Error("Invalid URI for project relink.")
+        }
+        draftWriteMutex.withLock {
+            snapshotWriteMutex.withLock {
+                favoriteWriteMutex.withLock {
+                    withContext(NonCancellable) {
+                        val existingDraft = draftDao.getDraftByUri(oldUri)
+                        val existingSnaps = snapshotDao.getSnapshotsForPhoto(oldUri)
+                        val now = System.currentTimeMillis()
+                        var migratedCount = 0
+
+                        if (existingDraft != null) {
+                            val rewrittenJson = PxeIntegrityEngine.rewriteGraphSourceUri(
+                                graphJson = existingDraft.graphJson,
+                                newSourceUri = newUri
+                            ) ?: EditGraph.defaultStudioGraph(newUri).toCompactJson()
+
+                            writeGuard.clearDraft(oldUri)
+                            writeGuard.markDraftPersisted(newUri, rewrittenJson)
+
+                            draftDao.upsertDraft(
+                                ProjectDraftEntity(
+                                    photoUri = newUri,
+                                    displayName = targetPhoto.displayName,
+                                    formatName = targetPhoto.format.name,
+                                    width = targetPhoto.width.takeIf { it > 0 } ?: existingDraft.width,
+                                    height = targetPhoto.height.takeIf { it > 0 } ?: existingDraft.height,
+                                    graphJson = rewrittenJson,
+                                    updatedAtMillis = now
+                                )
+                            )
+                            if (oldUri != newUri) {
+                                draftDao.deleteDraftByUri(oldUri)
+                            }
+                            migratedCount++
+                        }
+
+                        if (existingSnaps.isNotEmpty() && oldUri != newUri) {
+                            snapshotDao.rebindPhotoUri(oldUri, newUri)
+                            existingSnaps.forEach { snapEntity ->
+                                val rewrittenSnap = PxeIntegrityEngine.rewriteGraphSourceUri(
+                                    graphJson = snapEntity.recipeJson,
+                                    newSourceUri = newUri
+                                )
+                                if (rewrittenSnap != null) {
+                                    writeGuard.markSnapshotRenamed(snapEntity.snapshotId, snapEntity.name, rewrittenSnap)
+                                    snapshotDao.upsertSnapshot(
+                                        snapEntity.copy(
+                                            photoUri = newUri,
+                                            recipeJson = rewrittenSnap
+                                        )
+                                    )
+                                }
+                            }
+                            migratedCount += existingSnaps.size
+                        }
+
+                        if (oldUri != newUri && favoriteDao.isFavorite(oldUri)) {
+                            favoriteDao.upsertFavorite(
+                                FavoritePhotoEntity(
+                                    photoUri = newUri,
+                                    starredAtMillis = now
+                                )
+                            )
+                            favoriteDao.deleteFavorite(oldUri)
+                        }
+
+                        AppResult.Success(migratedCount)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun saveSnapshot(photoUri: String, snapshot: EditSnapshot): Boolean = withContext(dispatchers.io) {
         snapshotWriteMutex.withLock {
             val recipeJson = PxeRecipeCodec.encode(
                 graph = snapshot.graph,
                 snapshots = emptyList(),
                 pretty = false
             )
+            if (!writeGuard.shouldWriteSnapshot(snapshot.id, snapshot.name, recipeJson)) {
+                return@withLock false
+            }
             snapshotDao.upsertSnapshot(
                 ProjectSnapshotEntity(
                     snapshotId = snapshot.id,
@@ -111,11 +487,25 @@ class ProjectDraftRepository(
                     createdAtMillis = snapshot.createdAtMillis
                 )
             )
+            true
+        }
+    }
+
+    suspend fun renameSnapshot(snapshotId: String, newName: String): Boolean = withContext(dispatchers.io) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return@withContext false
+        snapshotWriteMutex.withLock {
+            val existing = snapshotDao.getSnapshotById(snapshotId) ?: return@withLock false
+            if (existing.name == trimmed) return@withLock false
+            snapshotDao.renameSnapshot(snapshotId, trimmed)
+            writeGuard.markSnapshotRenamed(snapshotId, trimmed, existing.recipeJson)
+            true
         }
     }
 
     suspend fun deleteSnapshot(snapshotId: String) = withContext(dispatchers.io) {
         snapshotWriteMutex.withLock {
+            writeGuard.clearSnapshot(snapshotId)
             snapshotDao.deleteSnapshotById(snapshotId)
         }
     }
@@ -165,6 +555,17 @@ class ProjectDraftRepository(
                 )
             }
         }
+
+    private fun ProjectSnapshotEntity.toDomainOrNull(fallbackUri: String = photoUri): EditSnapshot? {
+        val safe = PxeIntegrityEngine.decodeWithIntegrityRecovery(recipeJson, fallbackSourceUri = fallbackUri)
+        val graph = safe.document?.graph ?: return null
+        return EditSnapshot(
+            id = snapshotId,
+            name = name,
+            createdAtMillis = createdAtMillis,
+            graph = graph.copy(sourceUri = fallbackUri)
+        )
+    }
 
     private fun ProjectDraftEntity.toDomain() = ProjectDraft(
         id = id,

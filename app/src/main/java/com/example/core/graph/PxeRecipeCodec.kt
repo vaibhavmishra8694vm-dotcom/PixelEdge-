@@ -152,6 +152,7 @@ object PxeRecipeCodec {
             null
         }
 
+        val dedupedSnapshots = PxeIntegrityEngine.deduplicateSnapshotIds(snapshots).first
         val graph = EditGraph(
             schemaVersion = schemaVersion,
             graphId = graphId,
@@ -160,7 +161,7 @@ object PxeRecipeCodec {
             updatedAtMillis = updatedAt,
             activeLook = activeLook
         )
-        return AppResult.Success(PxeRecipeDocument(schemaVersion, graph, snapshots))
+        return AppResult.Success(PxeRecipeDocument(schemaVersion, graph, dedupedSnapshots))
     }
 
     private fun encodeActiveLook(look: ActiveLookMetadata): Map<String, Any?> {
@@ -172,7 +173,7 @@ object PxeRecipeCodec {
         )
     }
 
-    private fun decodeActiveLook(raw: Any?): ActiveLookMetadata? {
+    internal fun decodeActiveLook(raw: Any?): ActiveLookMetadata? {
         val map = raw as? Map<*, *> ?: return null
         val lookId = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
         val lookName = (map["name"] as? String)?.takeIf { it.isNotBlank() } ?: return null
@@ -230,50 +231,53 @@ object PxeRecipeCodec {
         val result = ArrayList<EditNode>(rawList.size)
         for (item in rawList) {
             val map = item as? Map<*, *> ?: return null
-            val idStr = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-            val kindStr = map["kind"] as? String ?: return null
-            val kind = runCatching { EditNodeKind.valueOf(kindStr) }.getOrNull() ?: return null
-            val label = (map["label"] as? String)?.takeIf { it.isNotBlank() } ?: kind.displayName
-            val isEnabled = map["isEnabled"] as? Boolean ?: return null
-            val opacityNum = (map["opacity"] as? Number)?.toDouble() ?: return null
-            if (!opacityNum.isFinite()) return null
-            val blendStr = map["blendMode"] as? String ?: BlendMode.NORMAL.name
-            val blendMode = runCatching { BlendMode.valueOf(blendStr) }.getOrNull() ?: return null
-
-            val maskRef = (map["maskRef"] as? Map<*, *>)?.let { m ->
-                val maskId = (m["maskId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-                val inverted = m["inverted"] as? Boolean ?: false
-                val feather = (m["featherPx"] as? Number)?.toFloat() ?: 0f
-                if (!feather.isFinite()) return null
-                MaskReference(maskId = maskId, inverted = inverted, featherPx = feather)
-            }
-
-            val rawMaskStack = map["maskStack"]
-            val maskStack = if (rawMaskStack != null) {
-                val msMap = rawMaskStack as? Map<*, *> ?: return null
-                PxeMaskCodec.decodeMaskStack(msMap) ?: return null
-            } else {
-                null
-            }
-
-            val rawParams = map["parameters"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
-            val params = decodeParameterMap(rawParams) ?: return null
-
-            result.add(
-                EditNode(
-                    id = EditNodeId(idStr),
-                    kind = kind,
-                    label = label,
-                    isEnabled = isEnabled,
-                    opacity = opacityNum.toFloat().coerceIn(0f, 1f),
-                    blendMode = blendMode,
-                    maskRef = maskRef,
-                    maskStack = maskStack,
-                    parameters = params
-                )
-            )
+            val node = decodeSingleNodeMap(map) ?: return null
+            result.add(node)
         }
         return result
+    }
+
+    internal fun decodeSingleNodeMap(map: Map<*, *>): EditNode? {
+        val idStr = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val kindStr = map["kind"] as? String ?: return null
+        val kind = runCatching { EditNodeKind.valueOf(kindStr) }.getOrNull() ?: return null
+        val label = (map["label"] as? String)?.takeIf { it.isNotBlank() } ?: kind.displayName
+        val isEnabled = map["isEnabled"] as? Boolean ?: return null
+        val opacityNum = (map["opacity"] as? Number)?.toDouble() ?: return null
+        if (!opacityNum.isFinite()) return null
+        val blendStr = map["blendMode"] as? String ?: BlendMode.NORMAL.name
+        val blendMode = runCatching { BlendMode.valueOf(blendStr) }.getOrNull() ?: return null
+
+        val maskRef = (map["maskRef"] as? Map<*, *>)?.let { m ->
+            val maskId = (m["maskId"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+            val inverted = m["inverted"] as? Boolean ?: false
+            val feather = (m["featherPx"] as? Number)?.toFloat() ?: 0f
+            if (!feather.isFinite()) return null
+            MaskReference(maskId = maskId, inverted = inverted, featherPx = feather)
+        }
+
+        val rawMaskStack = map["maskStack"]
+        val maskStack = if (rawMaskStack != null) {
+            val msMap = rawMaskStack as? Map<*, *> ?: return null
+            PxeMaskCodec.decodeMaskStack(msMap) ?: return null
+        } else {
+            null
+        }
+
+        val rawParams = map["parameters"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
+        val params = decodeParameterMap(rawParams) ?: return null
+
+        return EditNode(
+            id = EditNodeId(idStr),
+            kind = kind,
+            label = label,
+            isEnabled = isEnabled,
+            opacity = opacityNum.toFloat().coerceIn(0f, 1f),
+            blendMode = blendMode,
+            maskRef = maskRef,
+            maskStack = maskStack,
+            parameters = params
+        )
     }
 
     internal fun decodeParameterMap(rawParams: Map<*, *>): Map<String, NodeParamValue>? {

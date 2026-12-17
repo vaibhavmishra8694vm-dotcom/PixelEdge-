@@ -1,17 +1,23 @@
 package com.example.ui.gallery
 
 import com.example.core.common.AppConstants
+import com.example.core.graph.PxeIntegrityAuditReport
+import com.example.core.graph.PxeProjectHealth
 import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.BatchExportRecipeMode
 import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportHistoryRecord
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
+import com.example.data.repository.GalleryLibraryCounts
 import com.example.domain.model.AlbumFolder
 import com.example.domain.model.ExifSummary
+import com.example.domain.model.GalleryLibraryFilter
 import com.example.domain.model.GallerySortOrder
 import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
+import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.domain.model.PxeProjectSummary
 
 enum class GalleryViewMode {
     GRID,
@@ -32,6 +38,20 @@ data class GalleryUiState(
     val storageUnavailable: Boolean = false,
     val albums: List<AlbumFolder> = emptyList(),
     val selectedAlbumId: String = AppConstants.ALBUM_ALL_ID,
+    val libraryFilter: GalleryLibraryFilter = GalleryLibraryFilter.ALL,
+    val libraryCounts: GalleryLibraryCounts = GalleryLibraryCounts(),
+    val favoriteUris: Set<String> = emptySet(),
+    val projectLinksByUri: Map<String, PhotoLibraryLinkInfo> = emptyMap(),
+    val projectSummaries: List<PxeProjectSummary> = emptyList(),
+    val projectHealthByUri: Map<String, PxeProjectHealth> = emptyMap(),
+    val relinkCandidateByUri: Map<String, PhotoAsset> = emptyMap(),
+    val integrityAuditReport: PxeIntegrityAuditReport = PxeIntegrityAuditReport(),
+    val isAuditingProjects: Boolean = false,
+    val isProjectsSheetVisible: Boolean = false,
+    val projectSearchQuery: String = "",
+    val projectOnlyFavorites: Boolean = false,
+    val reclaimableCacheBytes: Long = 0L,
+    val isCleaningCache: Boolean = false,
     val displayedPhotos: List<PhotoAsset> = emptyList(),
     val totalLibraryCount: Int = 0,
     val searchQuery: String = "",

@@ -31,7 +31,7 @@ class EditGraphHistoryManager(
 ) {
     private val undoStack = ArrayDeque<HistoryEntry>()
     private val redoStack = ArrayDeque<HistoryEntry>()
-    private val snapshotList = initialSnapshots.toMutableList()
+    private val snapshotList = PxeIntegrityEngine.deduplicateSnapshotIds(initialSnapshots).first.toMutableList()
 
     private var current: EditGraph = initialGraph
     private var showOriginal: Boolean = initialShowBeforeOriginal
@@ -114,13 +114,40 @@ class EditGraphHistoryManager(
 
     fun createSnapshot(name: String): Pair<EditSnapshot, EditHistoryState> {
         val trimmed = name.trim().ifEmpty { "Snapshot ${snapshotList.size + 1}" }
+        val baseId = "snap_${System.currentTimeMillis()}"
+        var uniqueId = baseId
+        var suffix = 2
+        val existingIds = snapshotList.map { it.id }.toSet()
+        while (uniqueId in existingIds) {
+            uniqueId = "${baseId}_$suffix"
+            suffix++
+        }
         val snapshot = EditSnapshot(
+            id = uniqueId,
             name = trimmed,
             createdAtMillis = System.currentTimeMillis(),
             graph = current
         )
         snapshotList.add(0, snapshot)
         return snapshot to state()
+    }
+
+    fun findSnapshot(snapshotId: String): EditSnapshot? =
+        snapshotList.firstOrNull { it.id == snapshotId }
+
+    fun findSnapshotMatchingCurrent(): EditSnapshot? =
+        snapshotList.firstOrNull { SnapshotComparisonEngine.hasEquivalentGraph(it.graph, current) }
+
+    fun renameSnapshot(snapshotId: String, newName: String): Pair<EditSnapshot?, EditHistoryState> {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return null to state()
+        val idx = snapshotList.indexOfFirst { it.id == snapshotId }
+        if (idx < 0) return null to state()
+        val existing = snapshotList[idx]
+        if (existing.name == trimmed) return existing to state()
+        val updated = existing.copy(name = trimmed)
+        snapshotList[idx] = updated
+        return updated to state()
     }
 
     fun restoreSnapshot(snapshotId: String): EditHistoryState {
@@ -135,7 +162,19 @@ class EditGraphHistoryManager(
 
     fun replaceSnapshots(snapshots: List<EditSnapshot>): EditHistoryState {
         snapshotList.clear()
-        snapshotList.addAll(snapshots)
+        snapshotList.addAll(PxeIntegrityEngine.deduplicateSnapshotIds(snapshots).first)
+        return state()
+    }
+
+    fun replaceBaselineFromRecovery(
+        recoveredGraph: EditGraph,
+        actionLabel: String = "Recovered Draft"
+    ): EditHistoryState {
+        undoStack.clear()
+        redoStack.clear()
+        current = recoveredGraph
+        showOriginal = false
+        lastAction = actionLabel
         return state()
     }
 
@@ -146,9 +185,9 @@ class EditGraphHistoryManager(
         val mergedGraph = importedGraph.copy(sourceUri = current.sourceUri)
         val nextState = commit(mergedGraph, "Import .pxe Recipe")
         if (importedSnapshots.isNotEmpty()) {
-            val existingIds = snapshotList.map { it.id }.toSet()
-            val newOnes = importedSnapshots.filterNot { it.id in existingIds }
-            snapshotList.addAll(0, newOnes)
+            val combined = PxeIntegrityEngine.deduplicateSnapshotIds(importedSnapshots + snapshotList).first
+            snapshotList.clear()
+            snapshotList.addAll(combined)
             return state()
         }
         return nextState

@@ -12,6 +12,7 @@ class SettingsRepository(
 ) {
     val settings: Flow<AppSettings> = settingsDataStore.settingsFlow
     val exportPreferences: Flow<ExportPreferences> = settingsDataStore.exportPreferencesFlow
+    val lastCacheCleanedMillis: Flow<Long> = settingsDataStore.lastCacheCleanedMillisFlow
 
     suspend fun updateSortOrder(sortOrder: GallerySortOrder) {
         settingsDataStore.setSortOrder(sortOrder)
@@ -23,5 +24,9 @@ class SettingsRepository(
 
     suspend fun saveExportPreferences(presetId: String?, options: ExportOptions) {
         settingsDataStore.saveExportPreferences(presetId, options)
+    }
+
+    suspend fun updateLastCacheCleanedMillis(timestampMillis: Long) {
+        settingsDataStore.setLastCacheCleanedMillis(timestampMillis)
     }
 }

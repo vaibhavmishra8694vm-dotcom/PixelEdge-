@@ -12,7 +12,9 @@ import com.example.core.graph.PresetImportConflictStrategy
 import com.example.core.graph.PresetImportPreview
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.core.ml.HardwareProfileInspector
+import com.example.core.storage.CacheCleanupScope
 import com.example.core.storage.PresetDocumentStorage
+import com.example.core.storage.StorageCacheReport
 import com.example.data.repository.CustomPresetRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
@@ -31,7 +33,8 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val cacheSizeBytes: Long = 0L,
+    val storageReport: StorageCacheReport = StorageCacheReport(),
+    val lastCleanedMillis: Long = 0L,
     val isClearingCache: Boolean = false,
     val savedDraftCount: Int = 0,
     val customPresetCount: Int = 0,
@@ -40,7 +43,10 @@ data class SettingsUiState(
     val selectedImportStrategy: PresetImportConflictStrategy = PresetImportConflictStrategy.KEEP_BOTH_RENAME,
     val hardwareProfile: DeviceHardwareProfile? = null,
     val isProbingHardware: Boolean = false
-)
+) {
+    val cacheSizeBytes: Long
+        get() = storageReport.totalReclaimableBytes
+}
 
 sealed interface SettingsEffect {
     data class ShowMessage(val message: String) : SettingsEffect
@@ -91,6 +97,16 @@ class SettingsViewModel(
             }
         }
         viewModelScope.launch {
+            settingsRepository.lastCacheCleanedMillis.collectLatest { ts ->
+                _uiState.update { state ->
+                    state.copy(
+                        lastCleanedMillis = ts,
+                        storageReport = state.storageReport.copy(lastCleanedMillis = ts)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             hardwareProfileInspector.profile.collectLatest { hw ->
                 _uiState.update { it.copy(hardwareProfile = hw) }
             }
@@ -124,17 +140,35 @@ class SettingsViewModel(
 
     fun refreshCacheSize() {
         viewModelScope.launch {
-            val size = mediaRepository.getCacheSizeBytes()
-            _uiState.update { it.copy(cacheSizeBytes = size) }
+            val report = mediaRepository.getStorageCacheReport(_uiState.value.lastCleanedMillis)
+            _uiState.update { it.copy(storageReport = report) }
         }
     }
 
-    fun clearCache() {
+    fun clearTempAndScratch() = clearCacheWithScope(CacheCleanupScope.TEMP_AND_SCRATCH_ONLY)
+
+    fun clearCache() = clearCacheWithScope(CacheCleanupScope.ALL_RECLAIMABLE)
+
+    private fun clearCacheWithScope(scope: CacheCleanupScope) {
+        if (_uiState.value.isClearingCache) return
         viewModelScope.launch {
             _uiState.update { it.copy(isClearingCache = true) }
-            val remaining = mediaRepository.clearCaches()
-            _uiState.update { it.copy(cacheSizeBytes = remaining, isClearingCache = false) }
-            _effects.emit(SettingsEffect.ShowMessage("Local cache cleared"))
+            val now = System.currentTimeMillis()
+            val result = mediaRepository.clearStorageCaches(scope = scope, cleanedAtMillis = now)
+            settingsRepository.updateLastCacheCleanedMillis(now)
+            _uiState.update {
+                it.copy(
+                    storageReport = result.reportAfterCleanup,
+                    lastCleanedMillis = now,
+                    isClearingCache = false
+                )
+            }
+            val msg = if (result.removedFileCount > 0) {
+                "Cleaned ${result.removedFileCount} temp/cache file(s) • ${com.example.core.common.UriFileHelper.formatFileSize(result.reclaimedBytes)} freed"
+            } else {
+                "Local caches already clean"
+            }
+            _effects.emit(SettingsEffect.ShowMessage(msg))
         }
     }
 

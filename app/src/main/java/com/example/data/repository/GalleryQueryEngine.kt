@@ -1,10 +1,24 @@
 package com.example.data.repository
 
 import com.example.core.common.AppConstants
+import com.example.core.graph.EditGraph
+import com.example.core.graph.EditNode
+import com.example.core.graph.PxeIntegrityEngine
 import com.example.domain.model.AlbumFolder
+import com.example.domain.model.GalleryLibraryFilter
 import com.example.domain.model.GallerySortOrder
 import com.example.domain.model.PhotoAsset
+import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.domain.model.ProjectDraft
+import com.example.domain.model.PxeProjectSummary
 import java.util.Locale
+
+data class GalleryLibraryCounts(
+    val allCount: Int = 0,
+    val favoritesCount: Int = 0,
+    val editedCount: Int = 0,
+    val projectsCount: Int = 0
+)
 
 object GalleryQueryEngine {
 
@@ -46,30 +60,133 @@ object GalleryQueryEngine {
         selectedAlbumId: String,
         searchQuery: String,
         sortOrder: GallerySortOrder,
-        cameraModelCache: Map<String, String> = emptyMap()
+        cameraModelCache: Map<String, String> = emptyMap(),
+        libraryFilter: GalleryLibraryFilter = GalleryLibraryFilter.ALL,
+        favoriteUris: Set<String> = emptySet(),
+        projectLinkedUris: Set<String> = emptySet()
     ): List<PhotoAsset> {
-        val albumFiltered = when (selectedAlbumId) {
-            AppConstants.ALBUM_ALL_ID -> photos
-            AppConstants.ALBUM_CAMERA_ID -> photos.filter { isCameraPhoto(it) }
-            AppConstants.ALBUM_RAW_ID -> photos.filter { it.isRaw }
-            else -> photos.filter { it.bucketId == selectedAlbumId }
-        }
-
         val trimmedQuery = searchQuery.trim()
-        val searchFiltered = if (trimmedQuery.isEmpty()) {
-            albumFiltered
-        } else {
-            val needle = trimmedQuery.lowercase(Locale.ROOT)
-            albumFiltered.filter { photo ->
-                val resolvedModel = photo.cameraModel ?: cameraModelCache[photo.uriString]
-                photo.displayName.lowercase(Locale.ROOT).contains(needle) ||
-                    photo.format.displayLabel.lowercase(Locale.ROOT).contains(needle) ||
-                    (photo.format.badgeLabel?.lowercase(Locale.ROOT)?.contains(needle) == true) ||
-                    (resolvedModel?.lowercase(Locale.ROOT)?.contains(needle) == true)
+        val hasQuery = trimmedQuery.isNotEmpty()
+        val filtered = ArrayList<PhotoAsset>(photos.size)
+
+        for (i in 0 until photos.size) {
+            val photo = photos[i]
+            val matchesAlbum = when (selectedAlbumId) {
+                AppConstants.ALBUM_ALL_ID -> true
+                AppConstants.ALBUM_CAMERA_ID -> isCameraPhoto(photo)
+                AppConstants.ALBUM_RAW_ID -> photo.isRaw
+                else -> photo.bucketId == selectedAlbumId
             }
+            if (!matchesAlbum) continue
+
+            val matchesLibraryFilter = when (libraryFilter) {
+                GalleryLibraryFilter.ALL -> true
+                GalleryLibraryFilter.FAVORITES -> photo.uriString in favoriteUris
+                GalleryLibraryFilter.EDITED_PXE -> photo.uriString in projectLinkedUris
+            }
+            if (!matchesLibraryFilter) continue
+
+            if (hasQuery) {
+                val resolvedModel = photo.cameraModel ?: cameraModelCache[photo.uriString]
+                val matchesQuery = photo.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                    photo.format.displayLabel.contains(trimmedQuery, ignoreCase = true) ||
+                    (photo.format.badgeLabel?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                    (resolvedModel?.contains(trimmedQuery, ignoreCase = true) == true)
+                if (!matchesQuery) continue
+            }
+
+            filtered.add(photo)
         }
 
-        return sortPhotos(searchFiltered, sortOrder)
+        return sortPhotos(filtered, sortOrder)
+    }
+
+    fun buildLibraryLinksByUri(
+        drafts: List<ProjectDraft>,
+        snapshotCountsByUri: Map<String, Int>,
+        favoriteUris: Set<String>
+    ): Map<String, PhotoLibraryLinkInfo> {
+        val draftMap = drafts.associateBy { it.photoUri }
+        val allUris = LinkedHashSet<String>(drafts.size + snapshotCountsByUri.size + favoriteUris.size).apply {
+            addAll(draftMap.keys)
+            addAll(snapshotCountsByUri.keys)
+            addAll(favoriteUris)
+        }
+        val result = LinkedHashMap<String, PhotoLibraryLinkInfo>(allUris.size)
+        for (uri in allUris) {
+            val draft = draftMap[uri]
+            val decoded = draft?.graphJson?.let { raw ->
+                PxeIntegrityEngine.decodeWithIntegrityRecovery(raw, uri).document?.graph
+            }
+            val editedNodes = decoded?.nodes?.count { it.isEnabled && hasNodeEdits(it) } ?: 0
+            val activeNodes = decoded?.nodes?.count { it.isEnabled } ?: 0
+            val snapCount = snapshotCountsByUri[uri] ?: 0
+            result[uri] = PhotoLibraryLinkInfo(
+                photoUri = uri,
+                isFavorite = uri in favoriteUris,
+                hasPxeDraft = draft != null,
+                draftUpdatedAtMillis = draft?.updatedAtMillis ?: 0L,
+                activeNodeCount = activeNodes,
+                editedNodeCount = editedNodes,
+                activeLookName = decoded?.activeLook?.lookName,
+                snapshotCount = snapCount
+            )
+        }
+        return result
+    }
+
+    fun buildPxeProjectSummaries(
+        drafts: List<ProjectDraft>,
+        linksByUri: Map<String, PhotoLibraryLinkInfo>,
+        deviceLibraryUris: Set<String>,
+        searchQuery: String = "",
+        onlyFavorites: Boolean = false
+    ): List<PxeProjectSummary> {
+        val trimmed = searchQuery.trim()
+        val hasQuery = trimmed.isNotEmpty()
+        val summaries = ArrayList<PxeProjectSummary>(drafts.size)
+        for (i in 0 until drafts.size) {
+            val draft = drafts[i]
+            val link = linksByUri[draft.photoUri]
+            val isFav = link?.isFavorite == true
+            if (onlyFavorites && !isFav) continue
+            val activeLookName = link?.activeLookName
+            if (hasQuery) {
+                val matches = draft.displayName.contains(trimmed, ignoreCase = true) ||
+                    draft.formatName.contains(trimmed, ignoreCase = true) ||
+                    (activeLookName?.contains(trimmed, ignoreCase = true) == true)
+                if (!matches) continue
+            }
+            summaries.add(
+                PxeProjectSummary(
+                    draft = draft,
+                    snapshotCount = link?.snapshotCount ?: 0,
+                    isFavorite = isFav,
+                    activeNodeCount = link?.activeNodeCount ?: 0,
+                    editedNodeCount = link?.editedNodeCount ?: 0,
+                    activeLookName = activeLookName,
+                    isInDeviceLibrary = draft.photoUri in deviceLibraryUris
+                )
+            )
+        }
+        summaries.sortByDescending { it.draft.updatedAtMillis }
+        return summaries
+    }
+
+    fun computeLibraryCounts(
+        photos: List<PhotoAsset>,
+        favoriteUris: Set<String>,
+        projectLinkedUris: Set<String>,
+        totalProjectsCount: Int
+    ): GalleryLibraryCounts {
+        val favCount = photos.count { it.uriString in favoriteUris }
+        val editedCount = photos.count { it.uriString in projectLinkedUris }
+        return GalleryLibraryCounts(
+            allCount = photos.size,
+            favoritesCount = favCount,
+            editedCount = editedCount,
+            projectsCount = totalProjectsCount
+        )
     }
 
     fun sortPhotos(
@@ -93,11 +210,11 @@ object GalleryQueryEngine {
                 .thenByDescending { it.dateModifiedSeconds }
         )
         GallerySortOrder.NAME_ASC -> photos.sortedWith(
-            compareBy<PhotoAsset> { it.displayName.lowercase(Locale.ROOT) }
+            compareBy<PhotoAsset, String>(String.CASE_INSENSITIVE_ORDER) { it.displayName }
                 .thenByDescending { it.dateModifiedSeconds }
         )
         GallerySortOrder.NAME_DESC -> photos.sortedWith(
-            compareByDescending<PhotoAsset> { it.displayName.lowercase(Locale.ROOT) }
+            compareByDescending<PhotoAsset, String>(String.CASE_INSENSITIVE_ORDER) { it.displayName }
                 .thenByDescending { it.dateModifiedSeconds }
         )
     }
@@ -106,5 +223,20 @@ object GalleryQueryEngine {
         val bucketMatch = photo.bucketDisplayName.equals("Camera", ignoreCase = true)
         val pathMatch = photo.relativePath?.contains("DCIM/Camera", ignoreCase = true) == true
         return bucketMatch || pathMatch
+    }
+
+    private val baselineNodesByKind: Map<com.example.core.graph.EditNodeKind, EditNode> by lazy {
+        com.example.core.graph.EditNodeKind.entries.associateWith { kind ->
+            EditGraph.defaultNodeForKind(kind, com.example.core.graph.EditNodeId("baseline_${kind.name}"))
+        }
+    }
+
+    private fun hasNodeEdits(node: EditNode): Boolean {
+        val baseline = baselineNodesByKind[node.kind]
+            ?: EditGraph.defaultNodeForKind(node.kind, node.id)
+        return node.parameters != baseline.parameters ||
+            node.blendMode != baseline.blendMode ||
+            kotlin.math.abs(node.clampedOpacity - 1f) > 0.001f ||
+            node.hasActiveMask
     }
 }

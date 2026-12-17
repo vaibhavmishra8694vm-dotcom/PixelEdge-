@@ -79,6 +79,7 @@ class PixelEdgeContainer(appContext: Context) {
         appContext = appContext,
         draftDao = database.projectDraftDao(),
         snapshotDao = database.projectSnapshotDao(),
+        favoriteDao = database.favoritePhotoDao(),
         dispatchers = dispatchers
     )
     val exportHistoryRepository = ExportHistoryRepository(

@@ -5,6 +5,7 @@ import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.ImagePyramidPlan
 import com.example.core.gpu.TileGridPlan
 import com.example.core.gpu.TileMemoryBudget
+import com.example.core.graph.DraftRecoverySource
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNodeId
@@ -86,6 +87,20 @@ data class ActiveGestureOverlayState(
     val hasInteractedWithGesture: Boolean = false
 )
 
+enum class DraftAutoSaveStatus {
+    IDLE,
+    PENDING,
+    SAVED,
+    RESTORED
+}
+
+data class DraftRecoveryBannerState(
+    val visible: Boolean = false,
+    val source: DraftRecoverySource = DraftRecoverySource.NONE,
+    val recoveredAtMillis: Long = 0L,
+    val editedNodeCount: Int = 0
+)
+
 sealed interface EditorCanvasState {
     data object Loading : EditorCanvasState
 
@@ -161,8 +176,24 @@ data class EditorUiState(
     val isPresetPackDialogVisible: Boolean = false,
     val pendingPresetImportPreview: PresetImportPreview? = null,
     val selectedPresetImportStrategy: PresetImportConflictStrategy = PresetImportConflictStrategy.KEEP_BOTH_RENAME,
-    val isTransferringPresets: Boolean = false
-)
+    val isTransferringPresets: Boolean = false,
+    val comparingSnapshotId: String? = null,
+    val comparingSnapshotName: String? = null,
+    val isFavorite: Boolean = false,
+    val draftSaveStatus: DraftAutoSaveStatus = DraftAutoSaveStatus.IDLE,
+    val lastSavedDraftAtMillis: Long = 0L,
+    val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState()
+) {
+    val activeCanvasGraph: EditGraph
+        get() = comparingSnapshotId?.let { targetId ->
+            historyState.snapshots.firstOrNull { it.id == targetId }?.graph
+                ?.copy(sourceUri = historyState.currentGraph.sourceUri)
+        } ?: historyState.currentGraph
+
+    val isComparingSnapshot: Boolean
+        get() = comparingSnapshotId != null &&
+            historyState.snapshots.any { it.id == comparingSnapshotId }
+}
 
 sealed interface EditorEffect {
     data class ShowMessage(val message: String) : EditorEffect

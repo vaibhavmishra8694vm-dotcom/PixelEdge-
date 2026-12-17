@@ -13,9 +13,10 @@ import com.example.core.common.AppConstants
         ProjectDraftEntity::class,
         ProjectSnapshotEntity::class,
         ExportHistoryEntity::class,
-        CustomPresetEntity::class
+        CustomPresetEntity::class,
+        FavoritePhotoEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class PixelEdgeDatabase : RoomDatabase() {
@@ -23,6 +24,7 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
     abstract fun projectSnapshotDao(): ProjectSnapshotDao
     abstract fun exportHistoryDao(): ExportHistoryDao
     abstract fun customPresetDao(): CustomPresetDao
+    abstract fun favoritePhotoDao(): FavoritePhotoDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -113,13 +115,36 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `favorite_photos` (
+                        `photo_uri` TEXT NOT NULL,
+                        `starred_at_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`photo_uri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_favorite_photos_starred_at_millis` ON `favorite_photos` (`starred_at_millis`)"
+                )
+            }
+        }
+
         fun build(context: Context): PixelEdgeDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 PixelEdgeDatabase::class.java,
                 AppConstants.DATABASE_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6
+                )
                 .build()
     }
 }

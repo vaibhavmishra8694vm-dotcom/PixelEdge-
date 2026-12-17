@@ -24,12 +24,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RawOn
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -69,6 +72,7 @@ import com.example.domain.model.GallerySortOrder
 import com.example.domain.model.ImageFormat
 import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
+import com.example.domain.model.PhotoLibraryLinkInfo
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
@@ -228,7 +232,10 @@ fun PhotoGridTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     isSelectionMode: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    isFavorite: Boolean = false,
+    linkInfo: PhotoLibraryLinkInfo? = null,
+    onToggleFavorite: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val imageRequest = remember(photo.uriString, photo.dateModifiedSeconds) {
@@ -303,6 +310,57 @@ fun PhotoGridTile(
                     .padding(5.dp)
             )
         }
+
+        if (linkInfo?.hasProjectLink == true) {
+            val label = if (linkInfo.snapshotCount > 0) {
+                "${stringResource(R.string.gallery_badge_pxe)} ${linkInfo.snapshotCount}S"
+            } else {
+                stringResource(R.string.gallery_badge_pxe)
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(5.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                    .testTag("photo_pxe_badge_${photo.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MonoBadgeStyle,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    maxLines = 1
+                )
+            }
+        }
+
+        if (!isSelectionMode && onToggleFavorite != null) {
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .testTag("photo_favorite_${photo.id}")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x990D1016)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = stringResource(
+                            if (isFavorite) R.string.gallery_favorite_remove else R.string.gallery_favorite_add
+                        ),
+                        tint = if (isFavorite) Color(0xFFF43F5E) else Color(0xFFF3F4F6),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -314,7 +372,10 @@ fun PhotoListRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     isSelectionMode: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    isFavorite: Boolean = false,
+    linkInfo: PhotoLibraryLinkInfo? = null,
+    onToggleFavorite: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val spacing = LocalStudioSpacing.current
@@ -400,13 +461,34 @@ fun PhotoListRow(
                 } else {
                     ""
                 }
+                val pxeSuffix = if (linkInfo?.hasProjectLink == true) {
+                    val snaps = if (linkInfo.snapshotCount > 0) " (${linkInfo.snapshotCount}S)" else ""
+                    " • ${stringResource(R.string.gallery_badge_pxe)}$snaps"
+                } else {
+                    ""
+                }
                 Text(
-                    text = "$dims${UriFileHelper.formatFileSize(photo.sizeBytes)} • ${photo.bucketDisplayName}",
+                    text = "$dims${UriFileHelper.formatFileSize(photo.sizeBytes)} • ${photo.bucketDisplayName}$pxeSuffix",
                     style = MonoSpecStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (!isSelectionMode && onToggleFavorite != null) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("photo_list_favorite_${photo.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = stringResource(
+                            if (isFavorite) R.string.gallery_favorite_remove else R.string.gallery_favorite_add
+                        ),
+                        tint = if (isFavorite) Color(0xFFF43F5E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             val badge = photo.format.badgeLabel ?: photo.format.displayLabel
             FormatBadge(format = photo.format, label = badge)

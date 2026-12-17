@@ -3,10 +3,13 @@ package com.example.data.repository
 import android.net.Uri
 import coil.ImageLoader
 import com.example.core.common.AppResult
+import com.example.core.storage.CacheCleanupResult
+import com.example.core.storage.CacheCleanupScope
 import com.example.core.storage.CacheDirectoryManager
 import com.example.core.storage.ExifMetadataReader
 import com.example.core.storage.MediaStoreDataSource
 import com.example.core.storage.SafDocumentHelper
+import com.example.core.storage.StorageCacheReport
 import com.example.domain.model.ExifSummary
 import com.example.domain.model.PhotoAsset
 import kotlinx.coroutines.flow.Flow
@@ -55,5 +58,23 @@ class MediaRepository(
 
     suspend fun getCacheSizeBytes(): Long = cacheDirectoryManager.calculateTotalCacheSizeBytes()
 
+    suspend fun getStorageCacheReport(lastCleanedMillis: Long = 0L): StorageCacheReport =
+        cacheDirectoryManager.inspectStorageReport(lastCleanedMillis)
+
     suspend fun clearCaches(): Long = cacheDirectoryManager.clearAllCaches(thumbnailImageLoader)
+
+    suspend fun clearStorageCaches(
+        scope: CacheCleanupScope,
+        cleanedAtMillis: Long = System.currentTimeMillis()
+    ): CacheCleanupResult = cacheDirectoryManager.clearReclaimableCaches(
+        scope = scope,
+        imageLoader = thumbnailImageLoader,
+        cleanedAtMillis = cleanedAtMillis
+    )
+
+    suspend fun pruneStaleTempFilesOnStartup(): Int =
+        cacheDirectoryManager.pruneStaleTempFilesOnStartup()
+
+    fun isUriReadable(uriString: String): Boolean =
+        safDocumentHelper.isUriReadable(uriString)
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.common.AppConstants
@@ -48,6 +49,7 @@ class SettingsDataStore(
         val EXPORT_NAMING_SUFFIX = stringPreferencesKey("export_naming_suffix")
         val EXPORT_NAMING_INCLUDE_SEQ = booleanPreferencesKey("export_naming_include_seq")
         val EXPORT_OUTPUT_SUBFOLDER = stringPreferencesKey("export_output_subfolder")
+        val LAST_CACHE_CLEANED_MILLIS = longPreferencesKey("last_cache_cleaned_millis")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -67,6 +69,16 @@ class SettingsDataStore(
                 gridColumns = cols
             )
         }
+
+    val lastCacheCleanedMillisFlow: Flow<Long> = context.pixelEdgeDataStore.data
+        .catch { ex ->
+            if (ex is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw ex
+            }
+        }
+        .map { prefs -> prefs[Keys.LAST_CACHE_CLEANED_MILLIS] ?: 0L }
 
     val exportPreferencesFlow: Flow<ExportPreferences> = context.pixelEdgeDataStore.data
         .catch { ex ->
@@ -143,6 +155,12 @@ class SettingsDataStore(
             prefs[Keys.EXPORT_NAMING_SUFFIX] = naming.suffix
             prefs[Keys.EXPORT_NAMING_INCLUDE_SEQ] = naming.includeSequence
             prefs[Keys.EXPORT_OUTPUT_SUBFOLDER] = naming.outputSubfolder
+        }
+    }
+
+    suspend fun setLastCacheCleanedMillis(timestampMillis: Long) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.LAST_CACHE_CLEANED_MILLIS] = timestampMillis.coerceAtLeast(0L)
         }
     }
 }

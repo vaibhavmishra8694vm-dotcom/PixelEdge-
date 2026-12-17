@@ -18,33 +18,99 @@ class CacheDirectoryManager(
     val decodeScratchDir: File
         get() = File(context.cacheDir, AppConstants.DECODE_SCRATCH_CACHE_DIR).apply { mkdirs() }
 
+    suspend fun inspectStorageReport(lastCleanedMillis: Long = 0L): StorageCacheReport =
+        withContext(dispatchers.io) {
+            inspectReportSync(lastCleanedMillis)
+        }
+
     suspend fun calculateTotalCacheSizeBytes(): Long = withContext(dispatchers.io) {
-        directorySize(thumbnailCacheDir) + directorySize(decodeScratchDir)
+        inspectReportSync(lastCleanedMillis = 0L).totalReclaimableBytes
     }
 
-    suspend fun clearAllCaches(imageLoader: ImageLoader? = null): Long = withContext(dispatchers.io) {
-        imageLoader?.memoryCache?.clear()
-        runCatching { imageLoader?.diskCache?.clear() }
-        deleteChildren(thumbnailCacheDir)
-        deleteChildren(decodeScratchDir)
-        calculateTotalCacheSizeBytes()
+    suspend fun clearAllCaches(imageLoader: ImageLoader? = null): Long =
+        clearReclaimableCaches(
+            scope = CacheCleanupScope.ALL_RECLAIMABLE,
+            imageLoader = imageLoader,
+            cleanedAtMillis = System.currentTimeMillis()
+        ).reportAfterCleanup.totalReclaimableBytes
+
+    suspend fun clearReclaimableCaches(
+        scope: CacheCleanupScope,
+        imageLoader: ImageLoader? = null,
+        cleanedAtMillis: Long = System.currentTimeMillis()
+    ): CacheCleanupResult = withContext(dispatchers.io) {
+        val before = inspectReportSync(lastCleanedMillis = cleanedAtMillis)
+        var removedCount = 0
+        var skippedProtected = 0
+
+        if (scope == CacheCleanupScope.THUMBNAILS_ONLY || scope == CacheCleanupScope.ALL_RECLAIMABLE) {
+            imageLoader?.memoryCache?.clear()
+            runCatching { imageLoader?.diskCache?.clear() }
+            val (r, s) = CacheSafetyPolicy.cleanChildrenSafely(thumbnailCacheDir, context.cacheDir)
+            removedCount += r
+            skippedProtected += s
+        }
+
+        if (scope == CacheCleanupScope.TEMP_AND_SCRATCH_ONLY || scope == CacheCleanupScope.ALL_RECLAIMABLE) {
+            val (rScratch, sScratch) = CacheSafetyPolicy.cleanChildrenSafely(decodeScratchDir, context.cacheDir)
+            val (rOrphan, sOrphan) = CacheSafetyPolicy.cleanOrphanedRootTempFiles(
+                cacheRootDir = context.cacheDir,
+                excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir),
+                minAgeMillis = 0L
+            )
+            removedCount += rScratch + rOrphan
+            skippedProtected += sScratch + sOrphan
+        }
+
+        val after = inspectReportSync(lastCleanedMillis = cleanedAtMillis)
+        val reclaimed = (before.totalReclaimableBytes - after.totalReclaimableBytes).coerceAtLeast(0L)
+        CacheCleanupResult(
+            reportAfterCleanup = after,
+            reclaimedBytes = reclaimed,
+            removedFileCount = removedCount,
+            skippedProtectedCount = skippedProtected
+        )
     }
 
-    private fun directorySize(dir: File): Long {
-        if (!dir.exists()) return 0L
-        var total = 0L
-        dir.walkTopDown().forEach { file ->
-            if (file.isFile) {
-                total += file.length()
+    suspend fun pruneStaleTempFilesOnStartup(
+        maxAgeMillis: Long = CacheSafetyPolicy.DEFAULT_STALE_TEMP_AGE_MS
+    ): Int = withContext(dispatchers.io) {
+        val now = System.currentTimeMillis()
+        val (rOrphan, _) = CacheSafetyPolicy.cleanOrphanedRootTempFiles(
+            cacheRootDir = context.cacheDir,
+            excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir),
+            minAgeMillis = maxAgeMillis,
+            nowMillis = now
+        )
+        var rScratch = 0
+        if (decodeScratchDir.exists() && decodeScratchDir.isDirectory) {
+            decodeScratchDir.listFiles()?.forEach { child ->
+                if (CacheSafetyPolicy.isInsideAllowedRoot(child, context.cacheDir) &&
+                    !CacheSafetyPolicy.isProtectedPath(child)
+                ) {
+                    val age = (now - child.lastModified()).coerceAtLeast(0L)
+                    if (age >= maxAgeMillis && runCatching { child.deleteRecursively() }.getOrDefault(false)) {
+                        rScratch++
+                    }
+                }
             }
         }
-        return total
+        rOrphan + rScratch
     }
 
-    private fun deleteChildren(dir: File) {
-        if (!dir.exists()) return
-        dir.listFiles()?.forEach { child ->
-            runCatching { child.deleteRecursively() }
-        }
+    private fun inspectReportSync(lastCleanedMillis: Long): StorageCacheReport {
+        val mainDb = context.getDatabasePath(AppConstants.DATABASE_NAME)
+        val dbFiles = listOf(
+            mainDb,
+            File("${mainDb.path}-wal"),
+            File("${mainDb.path}-shm")
+        )
+        return CacheSafetyPolicy.inspectCacheDirectories(
+            cacheRootDir = context.cacheDir,
+            thumbnailCacheDir = thumbnailCacheDir,
+            decodeScratchDir = decodeScratchDir,
+            databaseFiles = dbFiles,
+            lastCleanedMillis = lastCleanedMillis
+        )
     }
 }

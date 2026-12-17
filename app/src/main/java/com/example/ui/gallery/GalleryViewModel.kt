@@ -12,7 +12,11 @@ import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.MonotonicGeneration
+import com.example.core.common.UriFileHelper
 import com.example.core.graph.EditGraph
+import com.example.core.graph.PxeIntegrityAuditReport
+import com.example.core.graph.PxeIntegrityEngine
+import com.example.core.graph.PxeProjectHealth
 import com.example.core.graph.PxeRecipeCodec
 import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.BatchExportItemInput
@@ -22,17 +26,22 @@ import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.ml.HardwareProfileInspector
+import com.example.core.storage.CacheCleanupScope
 import com.example.data.repository.ExportHistoryRepository
 import com.example.data.repository.GalleryQueryEngine
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
+import com.example.domain.model.GalleryLibraryFilter
 import com.example.domain.model.GallerySortOrder
 import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
+import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.domain.model.ProjectDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -40,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,9 +66,24 @@ class GalleryViewModel(
 ) : ViewModel() {
 
     private var rawLibrary: List<PhotoAsset> = emptyList()
+    private var cachedPhotosRef: List<PhotoAsset>? = null
+    private var cachedAlbums: List<com.example.domain.model.AlbumFolder> = emptyList()
+    private var cachedDeviceLibraryUris: Set<String> = emptySet()
+
+    private var latestDrafts: List<ProjectDraft> = emptyList()
+    private var latestSnapshotCounts: Map<String, Int> = emptyMap()
+    private var latestFavoriteUris: Set<String> = emptySet()
+    private var cachedDraftsRef: List<ProjectDraft>? = null
+    private var cachedSnapshotCountsRef: Map<String, Int>? = null
+    private var cachedFavoritesRef: Set<String>? = null
+    private var cachedLinksByUri: Map<String, PhotoLibraryLinkInfo> = emptyMap()
+    private var cachedProjectLinkedUris: Set<String> = emptySet()
+
     private var mediaObserverJob: Job? = null
     private var loadLibraryJob: Job? = null
     private var filterJob: Job? = null
+    private var searchDebounceJob: Job? = null
+    private var auditProjectsJob: Job? = null
     private var exifJob: Job? = null
     private var batchJob: Job? = null
     private var importPxeJob: Job? = null
@@ -71,6 +96,10 @@ class GalleryViewModel(
     private val _uiState = MutableStateFlow(
         GalleryUiState(
             selectedAlbumId = savedStateHandle[KEY_SELECTED_ALBUM] ?: AppConstants.ALBUM_ALL_ID,
+            libraryFilter = GalleryLibraryFilter.fromKey(savedStateHandle[KEY_LIBRARY_FILTER]),
+            isProjectsSheetVisible = savedStateHandle[KEY_PROJECTS_SHEET_VISIBLE] ?: false,
+            projectSearchQuery = savedStateHandle[KEY_PROJECTS_SEARCH] ?: "",
+            projectOnlyFavorites = savedStateHandle[KEY_PROJECTS_ONLY_FAVORITES] ?: false,
             searchQuery = savedStateHandle[KEY_SEARCH_QUERY] ?: "",
             isSearchActive = savedStateHandle[KEY_SEARCH_ACTIVE] ?: false,
             viewMode = savedStateHandle.get<String>(KEY_VIEW_MODE)
@@ -106,18 +135,45 @@ class GalleryViewModel(
         observeExportPreferences()
         observeHardwareProfile()
         observeExportHistory()
+        observeLibraryMetadataIndex()
+        if (_uiState.value.isProjectsSheetVisible) {
+            refreshStorageDiagnostics()
+            verifyAndRepairProjects(silent = true)
+        }
+    }
+
+    private fun observeLibraryMetadataIndex() {
+        viewModelScope.launch {
+            combine(
+                projectDraftRepository.observeAllDrafts(),
+                projectDraftRepository.observeSnapshotCountsByUri(),
+                projectDraftRepository.observeFavoriteUris()
+            ) { drafts, snapCounts, favorites ->
+                Triple(drafts, snapCounts, favorites)
+            }.collectLatest { (drafts, snapCounts, favorites) ->
+                latestDrafts = drafts
+                latestSnapshotCounts = snapCounts
+                latestFavoriteUris = favorites
+                recomputeDisplayedPhotos()
+            }
+        }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
             settingsRepository.settings.collectLatest { settings ->
-                _uiState.update { current ->
-                    current.copy(
+                val current = _uiState.value
+                val changed = current.sortOrder != settings.defaultSortOrder ||
+                    current.gridColumns != settings.gridColumns
+                _uiState.update { state ->
+                    state.copy(
                         sortOrder = settings.defaultSortOrder,
                         gridColumns = settings.gridColumns
                     )
                 }
-                recomputeDisplayedPhotos()
+                if (changed && rawLibrary.isNotEmpty()) {
+                    recomputeDisplayedPhotos()
+                }
             }
         }
     }
@@ -239,20 +295,220 @@ class GalleryViewModel(
         recomputeDisplayedPhotos()
     }
 
+    fun selectLibraryFilter(filter: GalleryLibraryFilter) {
+        savedStateHandle[KEY_LIBRARY_FILTER] = filter.key
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        _uiState.update {
+            it.copy(
+                libraryFilter = filter,
+                savedScrollIndex = 0,
+                savedScrollOffset = 0
+            )
+        }
+        recomputeDisplayedPhotos()
+    }
+
+    fun toggleFavorite(photoUri: String) {
+        viewModelScope.launch {
+            projectDraftRepository.toggleFavorite(photoUri)
+        }
+    }
+
+    fun openProjectsSheet() {
+        savedStateHandle[KEY_PROJECTS_SHEET_VISIBLE] = true
+        _uiState.update { it.copy(isProjectsSheetVisible = true) }
+        refreshStorageDiagnostics()
+        verifyAndRepairProjects(silent = true)
+    }
+
+    fun dismissProjectsSheet() {
+        savedStateHandle[KEY_PROJECTS_SHEET_VISIBLE] = false
+        _uiState.update { it.copy(isProjectsSheetVisible = false) }
+    }
+
+    fun refreshStorageDiagnostics() {
+        viewModelScope.launch {
+            val report = withContext(dispatchers.io) {
+                mediaRepository.getStorageCacheReport()
+            }
+            _uiState.update { it.copy(reclaimableCacheBytes = report.totalReclaimableBytes) }
+        }
+    }
+
+    fun cleanTempCacheFromProjectsSheet() {
+        if (_uiState.value.isCleaningCache) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCleaningCache = true) }
+            val now = System.currentTimeMillis()
+            val result = withContext(dispatchers.io) {
+                mediaRepository.clearStorageCaches(
+                    scope = CacheCleanupScope.TEMP_AND_SCRATCH_ONLY,
+                    cleanedAtMillis = now
+                )
+            }
+            settingsRepository.updateLastCacheCleanedMillis(now)
+            _uiState.update {
+                it.copy(
+                    isCleaningCache = false,
+                    reclaimableCacheBytes = result.reportAfterCleanup.totalReclaimableBytes
+                )
+            }
+            val msg = if (result.removedFileCount > 0) {
+                "Cleaned ${result.removedFileCount} temp file(s) • ${UriFileHelper.formatFileSize(result.reclaimedBytes)} freed"
+            } else {
+                "Temp scratch already clean"
+            }
+            _effects.emit(GalleryEffect.ShowMessage(msg))
+        }
+    }
+
+    fun updateProjectSearchQuery(query: String) {
+        savedStateHandle[KEY_PROJECTS_SEARCH] = query
+        _uiState.update { it.copy(projectSearchQuery = query) }
+        scheduleDebouncedFilter(immediate = query.isBlank())
+    }
+
+    fun toggleProjectOnlyFavorites() {
+        val next = !_uiState.value.projectOnlyFavorites
+        savedStateHandle[KEY_PROJECTS_ONLY_FAVORITES] = next
+        _uiState.update { it.copy(projectOnlyFavorites = next) }
+        recomputeDisplayedPhotos()
+    }
+
+    fun openPxeProject(photoUri: String) {
+        _effects.tryEmit(GalleryEffect.OpenEditor(photoUri))
+    }
+
+    fun deletePxeProject(photoUri: String) {
+        viewModelScope.launch {
+            projectDraftRepository.deleteProjectAndSnapshots(photoUri)
+            _effects.emit(GalleryEffect.ShowMessage("Deleted saved .pxe project"))
+        }
+    }
+
+    fun verifyAndRepairProjects(silent: Boolean = false) {
+        if (_uiState.value.isAuditingProjects && !silent) return
+        auditProjectsJob?.cancel()
+        auditProjectsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isAuditingProjects = true) }
+            val librarySnapshot = rawLibrary
+            val libraryUris = cachedDeviceLibraryUris.ifEmpty {
+                librarySnapshot.asSequence().map { it.uriString }.toSet()
+            }
+            val (report, healthMap) = projectDraftRepository.auditAndRepairIntegrity(
+                knownLibraryUris = libraryUris,
+                uriReadableCheck = { uri -> mediaRepository.isUriReadable(uri) }
+            )
+            val currentDrafts = projectDraftRepository.getAllDraftsSnapshot().ifEmpty { latestDrafts }
+            val candidates = withContext(dispatchers.default) {
+                buildMap<String, PhotoAsset> {
+                    for (draft in currentDrafts) {
+                        if (healthMap[draft.photoUri] == PxeProjectHealth.MISSING_SOURCE) {
+                            PxeIntegrityEngine.detectMovedPhotoCandidate(draft, librarySnapshot)?.let { match ->
+                                put(draft.photoUri, match)
+                            }
+                        }
+                    }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    isAuditingProjects = false,
+                    integrityAuditReport = report,
+                    projectHealthByUri = healthMap,
+                    relinkCandidateByUri = candidates
+                )
+            }
+            if (!silent) {
+                val msg = buildString {
+                    when {
+                        report.repairedCount > 0 ->
+                            append("Repaired ${report.repairedCount} .pxe issue(s)")
+                        report.hasIssues ->
+                            append("${report.missingSourceCount} missing, ${report.corruptDraftCount} corrupt")
+                        report.totalProjects == 0 ->
+                            append("No .pxe projects to verify")
+                        else ->
+                            append("Verified ${report.totalProjects} .pxe project(s)")
+                    }
+                    if (report.missingSourceCount > 0 && report.repairedCount > 0) {
+                        append(" • ${report.missingSourceCount} missing source")
+                    }
+                }
+                _effects.emit(GalleryEffect.ShowMessage(msg))
+            }
+        }
+    }
+
+    fun startRelinkProject(oldUri: String) {
+        savedStateHandle[KEY_PENDING_RELINK_URI] = oldUri
+    }
+
+    fun relinkProjectToCandidate(oldUri: String, candidate: PhotoAsset) {
+        viewModelScope.launch {
+            when (val res = projectDraftRepository.relinkProject(oldUri, candidate)) {
+                is AppResult.Success -> {
+                    verifyAndRepairProjects(silent = true)
+                    _effects.emit(GalleryEffect.ShowMessage("Relinked project to ${candidate.displayName}"))
+                }
+                is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(res.message))
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun completeRelinkWithPickedUri(newUri: Uri?) {
+        val oldUri = savedStateHandle.get<String>(KEY_PENDING_RELINK_URI).orEmpty()
+        savedStateHandle[KEY_PENDING_RELINK_URI] = null
+        if (oldUri.isBlank() || newUri == null) return
+        viewModelScope.launch {
+            mediaRepository.persistSafPermission(newUri)
+            when (val resolved = mediaRepository.resolveExternalUri(newUri)) {
+                is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(resolved.message))
+                AppResult.Loading -> Unit
+                is AppResult.Success -> {
+                    val target = resolved.data
+                    when (val relinked = projectDraftRepository.relinkProject(oldUri, target)) {
+                        is AppResult.Success -> {
+                            verifyAndRepairProjects(silent = true)
+                            _effects.emit(GalleryEffect.ShowMessage("Relinked project to ${target.displayName}"))
+                        }
+                        is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(relinked.message))
+                        AppResult.Loading -> Unit
+                    }
+                }
+            }
+        }
+    }
+
     fun updateSearchQuery(query: String) {
         savedStateHandle[KEY_SEARCH_QUERY] = query
         _uiState.update { it.copy(searchQuery = query) }
-        recomputeDisplayedPhotos()
+        scheduleDebouncedFilter(immediate = query.isBlank())
     }
 
     fun setSearchActive(active: Boolean) {
         savedStateHandle[KEY_SEARCH_ACTIVE] = active
         if (!active) {
+            searchDebounceJob?.cancel()
             savedStateHandle[KEY_SEARCH_QUERY] = ""
             _uiState.update { it.copy(isSearchActive = false, searchQuery = "") }
             recomputeDisplayedPhotos()
         } else {
             _uiState.update { it.copy(isSearchActive = true) }
+        }
+    }
+
+    private fun scheduleDebouncedFilter(immediate: Boolean) {
+        searchDebounceJob?.cancel()
+        if (immediate) {
+            recomputeDisplayedPhotos()
+            return
+        }
+        searchDebounceJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            recomputeDisplayedPhotos()
         }
     }
 
@@ -513,7 +769,7 @@ class GalleryViewModel(
                     defaultGraphProvider = { input ->
                         val draft = projectDraftRepository.getDraftByUri(input.sourceUriString)
                         val decoded = draft?.graphJson?.let { raw ->
-                            (PxeRecipeCodec.decode(raw) as? AppResult.Success)?.data?.graph
+                            PxeIntegrityEngine.decodeWithIntegrityRecovery(raw, input.sourceUriString).document?.graph
                         }
                         decoded ?: EditGraph.defaultStudioGraph(input.sourceUriString)
                     },
@@ -615,9 +871,41 @@ class GalleryViewModel(
         filterJob?.cancel()
         val currentState = _uiState.value
         val snapshot = rawLibrary
+        val draftsSnapshot = latestDrafts
+        val snapCountsSnapshot = latestSnapshotCounts
+        val favoritesSnapshot = latestFavoriteUris
         filterJob = viewModelScope.launch {
             val computed = withContext(dispatchers.default) {
-                val albums = GalleryQueryEngine.buildAlbumFolders(snapshot)
+                if (draftsSnapshot != cachedDraftsRef ||
+                    snapCountsSnapshot != cachedSnapshotCountsRef ||
+                    favoritesSnapshot != cachedFavoritesRef
+                ) {
+                    val builtLinks = GalleryQueryEngine.buildLibraryLinksByUri(
+                        drafts = draftsSnapshot,
+                        snapshotCountsByUri = snapCountsSnapshot,
+                        favoriteUris = favoritesSnapshot
+                    )
+                    cachedLinksByUri = builtLinks
+                    cachedProjectLinkedUris = builtLinks.values
+                        .asSequence()
+                        .filter { it.hasProjectLink }
+                        .map { it.photoUri }
+                        .toSet()
+                    cachedDraftsRef = draftsSnapshot
+                    cachedSnapshotCountsRef = snapCountsSnapshot
+                    cachedFavoritesRef = favoritesSnapshot
+                }
+                if (snapshot !== cachedPhotosRef) {
+                    cachedDeviceLibraryUris = snapshot.asSequence().map { it.uriString }.toSet()
+                    cachedAlbums = GalleryQueryEngine.buildAlbumFolders(snapshot)
+                    cachedPhotosRef = snapshot
+                }
+
+                val linksByUri = cachedLinksByUri
+                val projectLinkedUris = cachedProjectLinkedUris
+                val deviceLibraryUris = cachedDeviceLibraryUris
+                val albums = cachedAlbums
+
                 val validAlbumId = if (albums.any { it.id == currentState.selectedAlbumId }) {
                     currentState.selectedAlbumId
                 } else {
@@ -628,23 +916,61 @@ class GalleryViewModel(
                     selectedAlbumId = validAlbumId,
                     searchQuery = currentState.searchQuery,
                     sortOrder = currentState.sortOrder,
-                    cameraModelCache = mediaRepository.getCachedCameraModels()
+                    cameraModelCache = mediaRepository.getCachedCameraModels(),
+                    libraryFilter = currentState.libraryFilter,
+                    favoriteUris = favoritesSnapshot,
+                    projectLinkedUris = projectLinkedUris
                 )
-                Triple(albums, validAlbumId, filtered)
+                val projectSummaries = GalleryQueryEngine.buildPxeProjectSummaries(
+                    drafts = draftsSnapshot,
+                    linksByUri = linksByUri,
+                    deviceLibraryUris = deviceLibraryUris,
+                    searchQuery = currentState.projectSearchQuery,
+                    onlyFavorites = currentState.projectOnlyFavorites
+                )
+                val libraryCounts = GalleryQueryEngine.computeLibraryCounts(
+                    photos = snapshot,
+                    favoriteUris = favoritesSnapshot,
+                    projectLinkedUris = projectLinkedUris,
+                    totalProjectsCount = draftsSnapshot.size
+                )
+                RecomputeBundle(
+                    albums = albums,
+                    validAlbumId = validAlbumId,
+                    filteredPhotos = filtered,
+                    linksByUri = linksByUri,
+                    projectSummaries = projectSummaries,
+                    libraryCounts = libraryCounts,
+                    favoriteUris = favoritesSnapshot
+                )
             }
             if (!filterGen.isCurrent(token)) return@launch
 
             _uiState.update {
                 it.copy(
                     isLoading = loading,
-                    albums = computed.first,
-                    selectedAlbumId = computed.second,
-                    displayedPhotos = computed.third,
-                    totalLibraryCount = snapshot.size
+                    albums = computed.albums,
+                    selectedAlbumId = computed.validAlbumId,
+                    displayedPhotos = computed.filteredPhotos,
+                    totalLibraryCount = snapshot.size,
+                    favoriteUris = computed.favoriteUris,
+                    projectLinksByUri = computed.linksByUri,
+                    projectSummaries = computed.projectSummaries,
+                    libraryCounts = computed.libraryCounts
                 )
             }
         }
     }
+
+    private data class RecomputeBundle(
+        val albums: List<com.example.domain.model.AlbumFolder>,
+        val validAlbumId: String,
+        val filteredPhotos: List<PhotoAsset>,
+        val linksByUri: Map<String, PhotoLibraryLinkInfo>,
+        val projectSummaries: List<com.example.domain.model.PxeProjectSummary>,
+        val libraryCounts: com.example.data.repository.GalleryLibraryCounts,
+        val favoriteUris: Set<String>
+    )
 
     private fun startObservingMediaStore() {
         if (mediaObserverJob?.isActive == true) return
@@ -666,6 +992,8 @@ class GalleryViewModel(
         batchGen.advance()
         stopObservingMediaStore()
         loadLibraryJob?.cancel()
+        searchDebounceJob?.cancel()
+        auditProjectsJob?.cancel()
         filterJob?.cancel()
         exifJob?.cancel()
         batchJob?.cancel()
@@ -674,7 +1002,12 @@ class GalleryViewModel(
     }
 
     companion object {
+        private const val SEARCH_DEBOUNCE_MS = 140L
         private const val KEY_SELECTED_ALBUM = "gallery_selected_album"
+        private const val KEY_LIBRARY_FILTER = "gallery_library_filter"
+        private const val KEY_PROJECTS_SHEET_VISIBLE = "gallery_projects_sheet_visible"
+        private const val KEY_PROJECTS_SEARCH = "gallery_projects_search"
+        private const val KEY_PROJECTS_ONLY_FAVORITES = "gallery_projects_only_favorites"
         private const val KEY_SEARCH_QUERY = "gallery_search_query"
         private const val KEY_SEARCH_ACTIVE = "gallery_search_active"
         private const val KEY_VIEW_MODE = "gallery_view_mode"
@@ -689,6 +1022,7 @@ class GalleryViewModel(
         private const val KEY_BATCH_RECIPE_MODE = "gallery_batch_recipe_mode"
         private const val KEY_BATCH_RECIPE_LABEL = "gallery_batch_recipe_label"
         private const val KEY_BATCH_RECIPE_JSON = "gallery_batch_recipe_json"
+        private const val KEY_PENDING_RELINK_URI = "gallery_pending_relink_uri"
 
         fun provideFactory(
             mediaRepository: MediaRepository,

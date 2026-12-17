@@ -1,5 +1,6 @@
 package com.example.ui.editor
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
@@ -14,6 +15,8 @@ import com.example.core.common.ResourceLeaseManager
 import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.BlendMode
+import com.example.core.graph.DraftRecoveryEngine
+import com.example.core.graph.DraftRecoverySource
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
 import com.example.core.graph.EditNodeId
@@ -106,13 +109,14 @@ class EditorViewModel(
     private val presetDocumentStorage: PresetDocumentStorage,
     private val hardwareProfileInspector: HardwareProfileInspector,
     val memoryPressureEvents: SharedFlow<Int>,
-    savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
     private val stateStore = EditorSavedStateStore(savedStateHandle)
-    private val photoUriString: String = savedStateHandle
+    private var photoUriString: String = savedStateHandle
         .get<String>(PixelEdgeRoutes.ARG_PHOTO_URI)
         .orEmpty()
+    private val hadSavedGraphOnInit: Boolean = stateStore.hasSavedGraph()
 
     private val initialGraph: EditGraph = stateStore.restoreGraph()
         ?: EditGraph.defaultStudioGraph(photoUriString)
@@ -167,7 +171,8 @@ class EditorViewModel(
             selectedLookCategory = stateStore.restoreSelectedLookCategory(),
             isSavePresetDialogVisible = stateStore.restoreIsSavePresetDialogVisible(),
             isPresetPackDialogVisible = stateStore.restoreIsPresetPackDialogVisible(),
-            selectedPresetImportStrategy = stateStore.restorePresetImportStrategy()
+            selectedPresetImportStrategy = stateStore.restorePresetImportStrategy(),
+            comparingSnapshotId = stateStore.restoreComparingSnapshotId()
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -197,7 +202,11 @@ class EditorViewModel(
     private val batchExportGen = MonotonicGeneration()
 
     private var loadPreviewJob: Job? = null
+    private var draftStatusJob: Job? = null
+    private var favoriteStatusJob: Job? = null
     private var autoSaveJob: Job? = null
+    @Volatile
+    private var hasPendingAutoSave: Boolean = false
     private var smartMaskJob: Job? = null
     private var hydrateMaskJob: Job? = null
     private var autoAnalyzeJob: Job? = null
@@ -209,10 +218,25 @@ class EditorViewModel(
 
     init {
         observeHardwareProfile()
+        observeMemoryPressure()
         observeDraftStatus()
         observeExportPreferencesAndHistory()
         observeCustomPresets()
         loadFullResolutionPreview()
+    }
+
+    private fun observeMemoryPressure() {
+        viewModelScope.launch {
+            memoryPressureEvents.collectLatest { level ->
+                val critical = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                    level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+                if (critical) {
+                    cachedSubjectSegmentation = null
+                    cachedSkySegmentation = null
+                    cachedAutoStraightenDeg = null
+                }
+            }
+        }
     }
 
     private fun observeCustomPresets() {
@@ -277,10 +301,50 @@ class EditorViewModel(
     }
 
     private fun observeDraftStatus() {
+        draftStatusJob?.cancel()
+        favoriteStatusJob?.cancel()
         if (photoUriString.isBlank()) return
-        viewModelScope.launch {
+        draftStatusJob = viewModelScope.launch {
             projectDraftRepository.observeDraftByUri(photoUriString).collectLatest { draft ->
                 _uiState.update { it.copy(isDraftPinned = draft != null) }
+            }
+        }
+        favoriteStatusJob = viewModelScope.launch {
+            projectDraftRepository.observeIsFavorite(photoUriString).collectLatest { fav ->
+                _uiState.update { it.copy(isFavorite = fav) }
+            }
+        }
+    }
+
+    fun relinkCurrentProjectUri(newUri: Uri) {
+        val oldUri = photoUriString
+        viewModelScope.launch {
+            mediaRepository.persistSafPermission(newUri)
+            when (val resolved = mediaRepository.resolveExternalUri(newUri)) {
+                is AppResult.Error -> _effects.emit(EditorEffect.ShowMessage(resolved.message))
+                AppResult.Loading -> Unit
+                is AppResult.Success -> {
+                    val targetPhoto = resolved.data
+                    val newUriString = targetPhoto.uriString
+                    if (oldUri.isNotBlank() && oldUri != newUriString) {
+                        when (val relinkRes = projectDraftRepository.relinkProject(oldUri, targetPhoto)) {
+                            is AppResult.Error -> {
+                                _effects.emit(EditorEffect.ShowMessage(relinkRes.message))
+                                return@launch
+                            }
+                            is AppResult.Success, AppResult.Loading -> Unit
+                        }
+                    }
+                    photoUriString = newUriString
+                    savedStateHandle[PixelEdgeRoutes.ARG_PHOTO_URI] = newUriString
+                    val migratedGraph = historyManager.state().currentGraph.copy(sourceUri = newUriString)
+                    historyManager.replaceBaselineFromRecovery(migratedGraph, actionLabel = "Relinked Photo")
+                    _uiState.update { it.copy(uriString = newUriString) }
+                    syncHistoryToUiState(scheduleAutoSave = false)
+                    observeDraftStatus()
+                    loadFullResolutionPreview()
+                    _effects.emit(EditorEffect.ShowMessage("Relinked project to ${targetPhoto.displayName}"))
+                }
             }
         }
     }
@@ -324,21 +388,41 @@ class EditorViewModel(
             if (!previewLoadGen.isCurrent(loadToken)) return@launch
             val uri = Uri.parse(photoUriString)
 
-            if (!stateStore.hasSavedGraph()) {
-                val persistedDraft = projectDraftRepository.getDraftByUri(photoUriString)
-                if (!previewLoadGen.isCurrent(loadToken)) return@launch
-                val restored = persistedDraft?.graphJson?.let { json ->
-                    (PxeRecipeCodec.decode(json) as? AppResult.Success)?.data?.graph
-                }
-                if (restored != null && restored.nodes.isNotEmpty()) {
-                    historyManager.commit(restored.copy(sourceUri = photoUriString), "Restored Draft")
-                }
+            val persistedDraft = projectDraftRepository.getDraftByUri(photoUriString)
+            if (!previewLoadGen.isCurrent(loadToken)) return@launch
+            val recoveryResolution = DraftRecoveryEngine.resolveInitialDraft(
+                photoUri = photoUriString,
+                savedStateGraph = if (hadSavedGraphOnInit) historyManager.state().currentGraph else null,
+                hadSavedGraphOnInit = hadSavedGraphOnInit,
+                persistedDraft = persistedDraft
+            )
+            if (recoveryResolution.shouldReplaceHistoryBaseline) {
+                historyManager.replaceBaselineFromRecovery(
+                    recoveredGraph = recoveryResolution.resolvedGraph,
+                    actionLabel = "Recovered Draft"
+                )
             }
             val savedSnapshots = projectDraftRepository.getSnapshotsForPhoto(photoUriString)
             if (!previewLoadGen.isCurrent(loadToken)) return@launch
             if (savedSnapshots.isNotEmpty()) {
                 historyManager.replaceSnapshots(savedSnapshots)
             }
+            val bannerDismissed = stateStore.restoreRecoveryBannerDismissed()
+            if (recoveryResolution.shouldNotifyRecoveryBanner && !bannerDismissed) {
+                _uiState.update {
+                    it.copy(
+                        draftSaveStatus = DraftAutoSaveStatus.RESTORED,
+                        lastSavedDraftAtMillis = recoveryResolution.recoveredTimestampMillis,
+                        recoveryBanner = DraftRecoveryBannerState(
+                            visible = true,
+                            source = recoveryResolution.source,
+                            recoveredAtMillis = recoveryResolution.recoveredTimestampMillis,
+                            editedNodeCount = recoveryResolution.editedNodeCount
+                        )
+                    )
+                }
+            }
+            _uiState.update { it.copy(isDraftPinned = persistedDraft != null) }
             syncHistoryToUiState(scheduleAutoSave = false)
 
             val resolvedMeta = mediaRepository.resolveExternalUri(uri)
@@ -393,6 +477,10 @@ class EditorViewModel(
                                 graph = currentGraph
                             )
                         )
+                    }
+                    if (recoveryResolution.shouldFlushToRoomImmediately) {
+                        hasPendingAutoSave = true
+                        flushPendingDraftSave()
                     }
                     hydratePendingSubjectMasksIfNeeded()
                 }
@@ -2523,6 +2611,8 @@ class EditorViewModel(
 
     fun createSnapshot(name: String) {
         val (snapshot, _) = historyManager.createSnapshot(name)
+        stateStore.saveComparingSnapshotId(null)
+        _uiState.update { it.copy(comparingSnapshotId = null, comparingSnapshotName = null) }
         syncHistoryToUiState(scheduleAutoSave = true)
         viewModelScope.launch {
             projectDraftRepository.saveSnapshot(photoUriString, snapshot)
@@ -2530,17 +2620,71 @@ class EditorViewModel(
         }
     }
 
+    fun renameSnapshot(snapshotId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val (updated, _) = historyManager.renameSnapshot(snapshotId, trimmed)
+        if (updated == null) return
+        syncHistoryToUiState(scheduleAutoSave = false)
+        viewModelScope.launch {
+            projectDraftRepository.renameSnapshot(snapshotId, updated.name)
+            _effects.emit(EditorEffect.ShowMessage("Renamed snapshot to '${updated.name}'"))
+        }
+    }
+
+    fun compareSnapshot(snapshotId: String) {
+        val currentComparing = _uiState.value.comparingSnapshotId
+        if (currentComparing == snapshotId) {
+            clearSnapshotComparison()
+            return
+        }
+        val snap = historyManager.findSnapshot(snapshotId) ?: return
+        stateStore.saveComparingSnapshotId(snap.id)
+        if (historyManager.state().showBeforeOriginal) {
+            historyManager.setBeforeAfter(false)
+            syncHistoryToUiState(scheduleAutoSave = false)
+        }
+        _uiState.update {
+            it.copy(
+                comparingSnapshotId = snap.id,
+                comparingSnapshotName = snap.name,
+                activeSheet = EditorActiveSheet.NONE
+            )
+        }
+        stateStore.saveActiveSheet(EditorActiveSheet.NONE)
+    }
+
+    fun clearSnapshotComparison() {
+        if (_uiState.value.comparingSnapshotId == null) return
+        stateStore.saveComparingSnapshotId(null)
+        _uiState.update { it.copy(comparingSnapshotId = null, comparingSnapshotName = null) }
+    }
+
     fun restoreSnapshot(snapshotId: String) {
+        stateStore.saveComparingSnapshotId(null)
+        _uiState.update { it.copy(comparingSnapshotId = null, comparingSnapshotName = null) }
         historyManager.restoreSnapshot(snapshotId)
         syncHistoryToUiState(scheduleAutoSave = true)
+        hydratePendingSubjectMasksIfNeeded()
         dismissSheet()
         viewModelScope.launch { _effects.emit(EditorEffect.ShowMessage("Snapshot restored")) }
     }
 
     fun deleteSnapshot(snapshotId: String) {
+        if (_uiState.value.comparingSnapshotId == snapshotId) {
+            stateStore.saveComparingSnapshotId(null)
+            _uiState.update { it.copy(comparingSnapshotId = null, comparingSnapshotName = null) }
+        }
         historyManager.deleteSnapshot(snapshotId)
         syncHistoryToUiState(scheduleAutoSave = false)
         viewModelScope.launch { projectDraftRepository.deleteSnapshot(snapshotId) }
+    }
+
+    fun toggleFavorite() {
+        if (photoUriString.isBlank()) return
+        viewModelScope.launch {
+            projectDraftRepository.toggleFavorite(photoUriString)
+        }
     }
 
     fun exportPxeRecipe(destinationUri: Uri) {
@@ -2555,6 +2699,7 @@ class EditorViewModel(
     }
 
     fun openExportSheet() {
+        flushPendingDraftSave()
         val currentExport = _uiState.value.exportState
         if (!currentExport.isRunning) {
             _uiState.update { it.copy(exportState = ExportProgressState()) }
@@ -2850,13 +2995,65 @@ class EditorViewModel(
         }
     }
 
+    fun dismissRecoveryBanner() {
+        stateStore.saveRecoveryBannerDismissed(true)
+        _uiState.update { it.copy(recoveryBanner = it.recoveryBanner.copy(visible = false)) }
+    }
+
+    fun revertRecoveredDraftToOriginal() {
+        stateStore.saveRecoveryBannerDismissed(true)
+        historyManager.resetAll()
+        _uiState.update { it.copy(recoveryBanner = it.recoveryBanner.copy(visible = false)) }
+        syncHistoryToUiState(scheduleAutoSave = true)
+        _effects.tryEmit(EditorEffect.ShowMessage("Reverted to original (Undo available)"))
+    }
+
+    fun flushPendingDraftSave() {
+        if (!hasPendingAutoSave) return
+        val ready = _uiState.value.canvasState as? EditorCanvasState.Ready ?: return
+        val currentGraph = historyManager.state().currentGraph
+        if (!DraftRecoveryEngine.hasMeaningfulEdits(currentGraph) && !_uiState.value.isDraftPinned) {
+            hasPendingAutoSave = false
+            return
+        }
+        autoSaveJob?.cancel()
+        autoSaveJob = null
+        hasPendingAutoSave = false
+        val saveToken = draftSaveGen.advance()
+        val now = System.currentTimeMillis()
+        projectDraftRepository.flushDraftAsync(
+            draft = ProjectDraft(
+                photoUri = photoUriString,
+                displayName = ready.displayName,
+                formatName = ready.descriptor.format.name,
+                width = ready.descriptor.width,
+                height = ready.descriptor.height,
+                graphJson = currentGraph.toCompactJson(),
+                updatedAtMillis = now
+            ),
+            generation = saveToken,
+            isCurrentGeneration = { draftSaveGen.isCurrent(it) }
+        )
+        _uiState.update {
+            it.copy(
+                draftSaveStatus = DraftAutoSaveStatus.SAVED,
+                lastSavedDraftAtMillis = now
+            )
+        }
+    }
+
     fun togglePinDraft() {
         val ready = _uiState.value.canvasState as? EditorCanvasState.Ready ?: return
         viewModelScope.launch {
             if (_uiState.value.isDraftPinned) {
+                hasPendingAutoSave = false
+                autoSaveJob?.cancel()
                 projectDraftRepository.deleteDraftByUri(photoUriString)
+                _uiState.update { it.copy(draftSaveStatus = DraftAutoSaveStatus.IDLE) }
                 _effects.emit(EditorEffect.ShowMessage("Draft removed from local library"))
             } else {
+                hasPendingAutoSave = false
+                autoSaveJob?.cancel()
                 persistDraftToRoom(ready, historyManager.state().currentGraph)
                 _effects.emit(EditorEffect.ShowMessage("Draft registered locally"))
             }
@@ -2949,6 +3146,12 @@ class EditorViewModel(
                 selectedNodeMaskStack.findComponent(state.selectedMaskComponentId) != null -> state.selectedMaskComponentId
                 else -> selectedNodeMaskStack.components.lastOrNull()?.id
             }
+            val validComparingSnap = state.comparingSnapshotId?.let { targetId ->
+                hState.snapshots.firstOrNull { it.id == targetId }
+            }
+            if (state.comparingSnapshotId != null && validComparingSnap == null) {
+                stateStore.saveComparingSnapshotId(null)
+            }
             stateStore.saveSelectedNode(validSelected, validParamIdx)
             stateStore.saveSelectedHealStrokeIndex(validHealIdx)
             stateStore.saveSelectedSelectivePointIndex(validSelectiveIdx)
@@ -2961,15 +3164,25 @@ class EditorViewModel(
                 selectedHealStrokeIndex = validHealIdx,
                 selectedSelectivePointIndex = validSelectiveIdx,
                 isMaskEditingMode = nextMaskMode,
-                selectedMaskComponentId = validMaskCompId
+                selectedMaskComponentId = validMaskCompId,
+                comparingSnapshotId = validComparingSnap?.id,
+                comparingSnapshotName = validComparingSnap?.name
             )
         }
-        if (scheduleAutoSave) scheduleDebouncedDraftSave(hState.currentGraph)
+        if (scheduleAutoSave) {
+            if (_uiState.value.recoveryBanner.visible) {
+                stateStore.saveRecoveryBannerDismissed(true)
+                _uiState.update { it.copy(recoveryBanner = it.recoveryBanner.copy(visible = false)) }
+            }
+            scheduleDebouncedDraftSave(hState.currentGraph)
+        }
     }
 
     private fun scheduleDebouncedDraftSave(graph: EditGraph) {
         autoSaveJob?.cancel()
         val ready = _uiState.value.canvasState as? EditorCanvasState.Ready ?: return
+        hasPendingAutoSave = true
+        _uiState.update { it.copy(draftSaveStatus = DraftAutoSaveStatus.PENDING) }
         val saveToken = draftSaveGen.advance()
         autoSaveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DEBOUNCE_MS)
@@ -2983,6 +3196,7 @@ class EditorViewModel(
         graph: EditGraph,
         saveToken: Long = draftSaveGen.advance()
     ) {
+        val now = System.currentTimeMillis()
         projectDraftRepository.saveDraftIfLatest(
             draft = ProjectDraft(
                 photoUri = photoUriString,
@@ -2991,23 +3205,34 @@ class EditorViewModel(
                 width = ready.descriptor.width,
                 height = ready.descriptor.height,
                 graphJson = graph.toCompactJson(),
-                updatedAtMillis = System.currentTimeMillis()
+                updatedAtMillis = now
             ),
             generation = saveToken,
             isCurrentGeneration = { draftSaveGen.isCurrent(it) }
         )
+        if (draftSaveGen.isCurrent(saveToken)) {
+            hasPendingAutoSave = false
+            _uiState.update {
+                it.copy(
+                    draftSaveStatus = DraftAutoSaveStatus.SAVED,
+                    lastSavedDraftAtMillis = now
+                )
+            }
+        }
     }
 
     override fun onCleared() {
+        flushPendingDraftSave()
         previewLoadGen.advance()
         smartMaskGen.advance()
         hydrateMaskGen.advance()
         autoAnalyzeGen.advance()
         healGen.advance()
-        draftSaveGen.advance()
         exportGen.advance()
         batchExportGen.advance()
         loadPreviewJob?.cancel()
+        draftStatusJob?.cancel()
+        favoriteStatusJob?.cancel()
         autoSaveJob?.cancel()
         smartMaskJob?.cancel()
         hydrateMaskJob?.cancel()

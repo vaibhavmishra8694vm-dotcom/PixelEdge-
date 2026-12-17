@@ -1,11 +1,11 @@
 package com.example.ui.editor
 
 import androidx.lifecycle.SavedStateHandle
-import com.example.core.common.AppResult
+import com.example.core.graph.DraftRecoveryEngine
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.PresetImportConflictStrategy
-import com.example.core.graph.PxeRecipeCodec
+import com.example.core.graph.PxeIntegrityEngine
 import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CurveChannel
@@ -38,12 +38,19 @@ internal class EditorSavedStateStore(
 
     fun restoreGraph(): EditGraph? {
         val raw = handle.get<String>(KEY_ACTIVE_PXE_JSON) ?: return null
-        return (PxeRecipeCodec.decode(raw) as? AppResult.Success)?.data?.graph
+        return PxeIntegrityEngine.decodeWithIntegrityRecovery(raw, "").document?.graph
     }
 
     fun saveGraphAndCompare(graph: EditGraph, showBeforeOriginal: Boolean) {
-        handle[KEY_ACTIVE_PXE_JSON] = graph.toCompactJson()
+        handle[KEY_ACTIVE_PXE_JSON] = DraftRecoveryEngine.compactGraphJsonForSavedState(graph)
         handle[KEY_BEFORE_AFTER] = showBeforeOriginal
+    }
+
+    fun restoreRecoveryBannerDismissed(): Boolean =
+        handle.get<Boolean>(KEY_RECOVERY_BANNER_DISMISSED) ?: false
+
+    fun saveRecoveryBannerDismissed(dismissed: Boolean) {
+        handle[KEY_RECOVERY_BANNER_DISMISSED] = dismissed
     }
 
     fun restoreBeforeAfter(): Boolean = handle.get<Boolean>(KEY_BEFORE_AFTER) ?: false
@@ -137,6 +144,13 @@ internal class EditorSavedStateStore(
 
     fun saveManagingCustomPresetId(presetId: String?) {
         handle[KEY_MANAGING_CUSTOM_PRESET_ID] = presetId
+    }
+
+    fun restoreComparingSnapshotId(): String? =
+        handle.get<String>(KEY_COMPARING_SNAPSHOT_ID)?.takeIf { it.isNotBlank() }
+
+    fun saveComparingSnapshotId(snapshotId: String?) {
+        handle[KEY_COMPARING_SNAPSHOT_ID] = snapshotId
     }
 
     fun restorePresetImportStrategy(): PresetImportConflictStrategy =
@@ -437,5 +451,7 @@ internal class EditorSavedStateStore(
         private const val KEY_PRESET_IMPORT_STRATEGY = "editor_preset_import_strategy"
         private const val KEY_PENDING_PRESET_IMPORT_JSON = "editor_pending_preset_import_json"
         private const val KEY_PENDING_EXPORT_PRESET_ID = "editor_pending_export_preset_id"
+        private const val KEY_COMPARING_SNAPSHOT_ID = "editor_comparing_snapshot_id"
+        private const val KEY_RECOVERY_BANNER_DISMISSED = "editor_recovery_banner_dismissed"
     }
 }

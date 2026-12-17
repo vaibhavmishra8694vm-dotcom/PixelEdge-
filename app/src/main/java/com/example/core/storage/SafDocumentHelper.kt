@@ -71,4 +71,9 @@ class SafDocumentHelper(
             AppResult.Loading -> AppResult.Loading
         }
     }
+
+    fun isUriReadable(uriString: String): Boolean {
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        return UriFileHelper.validateImageUri(context, parsed) is AppResult.Success
+    }
 }
