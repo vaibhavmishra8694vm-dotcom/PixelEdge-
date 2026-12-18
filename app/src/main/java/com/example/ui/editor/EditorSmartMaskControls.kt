@@ -441,7 +441,7 @@ internal fun MaskValueStepper(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Remove,
-                contentDescription = "Decrease $label",
+                contentDescription = stringResource(R.string.action_decrease_param, label),
                 tint = Color(0xFFD1D5DB),
                 modifier = Modifier.size(14.dp)
             )
@@ -474,7 +474,7 @@ internal fun MaskValueStepper(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
-                contentDescription = "Increase $label",
+                contentDescription = stringResource(R.string.action_increase_param, label),
                 tint = Color(0xFFD1D5DB),
                 modifier = Modifier.size(14.dp)
             )

@@ -89,7 +89,7 @@ object StudioMaskShaders {
             float l = max(0.4122214708 * s.r + 0.5363325363 * s.g + 0.0514459929 * s.b, 0.0);
             float m = max(0.2119034982 * s.r + 0.6806995451 * s.g + 0.1073969566 * s.b, 0.0);
             float q = max(0.0883024619 * s.r + 0.2817188376 * s.g + 0.6299787005 * s.b, 0.0);
-            vec3 lms = pow(vec3(l, m, q), vec3(1.0 / 3.0));
+            vec3 lms = pow(max(vec3(l, m, q), vec3(1e-6)), vec3(1.0 / 3.0));
             return vec3(
                 0.2104542553 * lms.x + 0.7936177850 * lms.y - 0.0040720468 * lms.z,
                 1.9779984951 * lms.x - 2.4285922050 * lms.y + 0.4505937099 * lms.z,
@@ -99,7 +99,7 @@ object StudioMaskShaders {
 
         float evaluateLumaRange(vec2 localUv, vec4 p0, vec4 p1) {
             vec3 rgb = max(texture(uSceneInputTex, localUv).rgb, vec3(0.0));
-            float percL = pow(clamp(luma(rgb), 0.0, 1.5), 1.0 / 2.2);
+            float percL = pow(clamp(luma(rgb), 1e-6, 1.5), 1.0 / 2.2);
             float minL = clamp(p0.x, 0.0, 0.98);
             float maxL = clamp(p0.y, minL + 0.02, 1.0);
             float lowF = clamp(p0.z, 0.0, 0.65);
@@ -137,7 +137,7 @@ object StudioMaskShaders {
                 isnan(rawRgb.g) || isinf(rawRgb.g),
                 isnan(rawRgb.b) || isinf(rawRgb.b)
             );
-            vec3 safeLin = mix(clamp(rawRgb, vec3(0.0), vec3(8.0)), vec3(0.0), bad);
+            vec3 safeLin = mix(clamp(rawRgb, vec3(1e-6), vec3(8.0)), vec3(1e-6), bad);
             return pow(safeLin, vec3(0.45));
         }
 
@@ -159,8 +159,8 @@ object StudioMaskShaders {
             float c = clamp(safeV, 0.0, 1.0);
             if (pwr <= 1.001) return c;
             return (c < 0.5)
-                ? (0.5 * pow(max(2.0 * c, 0.0), pwr))
-                : (1.0 - 0.5 * pow(max(2.0 * (1.0 - c), 0.0), pwr));
+                ? (0.5 * pow(max(2.0 * c, 1e-6), pwr))
+                : (1.0 - 0.5 * pow(max(2.0 * (1.0 - c), 1e-6), pwr));
         }
 
         float refineMaskPass(vec2 uv, float centerMask, vec4 p0) {

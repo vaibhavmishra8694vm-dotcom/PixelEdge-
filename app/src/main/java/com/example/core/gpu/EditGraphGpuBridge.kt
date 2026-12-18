@@ -322,7 +322,7 @@ object EditGraphGpuBridge {
         return MaskGpuPayload(
             maskType = preset.shaderMaskType,
             inverted = if (ref.inverted) 1f else 0f,
-            feather = ref.featherPx.coerceIn(0.05f, 1f)
+            feather = finiteClamp(ref.featherPx, 0.05f, 1f, 0.5f)
         )
     }
 
@@ -336,12 +336,12 @@ object EditGraphGpuBridge {
         val mask = compileMask(node)
         return when (node.kind) {
             EditNodeKind.EXPOSURE_TONE -> {
-                val ev = node.floatParam(EditGraph.PARAM_EXPOSURE_EV, 0f).coerceIn(-4f, 4f)
-                val contrast = node.floatParam(EditGraph.PARAM_CONTRAST, 0f).coerceIn(-1f, 1f)
-                val highlights = node.floatParam(EditGraph.PARAM_HIGHLIGHTS, 0f).coerceIn(-1f, 1f)
-                val shadows = node.floatParam(EditGraph.PARAM_SHADOWS, 0f).coerceIn(-1f, 1f)
-                val whites = node.floatParam(EditGraph.PARAM_WHITES, 0f).coerceIn(-1f, 1f)
-                val blacks = node.floatParam(EditGraph.PARAM_BLACKS, 0f).coerceIn(-1f, 1f)
+                val ev = finiteClamp(node.floatParam(EditGraph.PARAM_EXPOSURE_EV, 0f), -4f, 4f)
+                val contrast = finiteClamp(node.floatParam(EditGraph.PARAM_CONTRAST, 0f), -1f, 1f)
+                val highlights = finiteClamp(node.floatParam(EditGraph.PARAM_HIGHLIGHTS, 0f), -1f, 1f)
+                val shadows = finiteClamp(node.floatParam(EditGraph.PARAM_SHADOWS, 0f), -1f, 1f)
+                val whites = finiteClamp(node.floatParam(EditGraph.PARAM_WHITES, 0f), -1f, 1f)
+                val blacks = finiteClamp(node.floatParam(EditGraph.PARAM_BLACKS, 0f), -1f, 1f)
                 if (isAllZero(ev, contrast, highlights, shadows, whites, blacks) && node.blendMode.shaderId == 0) {
                     return null
                 }
@@ -407,8 +407,8 @@ object EditGraphGpuBridge {
                 )
             }
             EditNodeKind.WHITE_BALANCE -> {
-                val temp = node.floatParam(EditGraph.PARAM_TEMPERATURE, 0f).coerceIn(-1f, 1f)
-                val tint = node.floatParam(EditGraph.PARAM_TINT, 0f).coerceIn(-1f, 1f)
+                val temp = finiteClamp(node.floatParam(EditGraph.PARAM_TEMPERATURE, 0f), -1f, 1f)
+                val tint = finiteClamp(node.floatParam(EditGraph.PARAM_TINT, 0f), -1f, 1f)
                 if (isAllZero(temp, tint) && node.blendMode.shaderId == 0) {
                     return null
                 }
@@ -426,21 +426,21 @@ object EditGraphGpuBridge {
                 )
             }
             EditNodeKind.COLOR_GRADE_LUT -> {
-                val vibrance = node.floatParam(EditGraph.PARAM_VIBRANCE, 0f).coerceIn(-1f, 1f)
-                val saturation = node.floatParam(EditGraph.PARAM_SATURATION, 0f).coerceIn(-1f, 1f)
-                val balance = node.floatParam(EditGraph.PARAM_GRADE_BALANCE, 0f).coerceIn(-1f, 1f)
+                val vibrance = finiteClamp(node.floatParam(EditGraph.PARAM_VIBRANCE, 0f), -1f, 1f)
+                val saturation = finiteClamp(node.floatParam(EditGraph.PARAM_SATURATION, 0f), -1f, 1f)
+                val balance = finiteClamp(node.floatParam(EditGraph.PARAM_GRADE_BALANCE, 0f), -1f, 1f)
 
-                val shSat = node.floatParam(ColorWheelZone.SHADOWS.satParamKey, 0f).coerceIn(0f, 1f)
-                val shHue = node.floatParam(ColorWheelZone.SHADOWS.hueParamKey, 0f)
-                val shLum = node.floatParam(ColorWheelZone.SHADOWS.lumParamKey, 0f).coerceIn(-1f, 1f)
+                val shSat = finiteClamp(node.floatParam(ColorWheelZone.SHADOWS.satParamKey, 0f), 0f, 1f)
+                val shHue = finiteOrZero(node.floatParam(ColorWheelZone.SHADOWS.hueParamKey, 0f))
+                val shLum = finiteClamp(node.floatParam(ColorWheelZone.SHADOWS.lumParamKey, 0f), -1f, 1f)
 
-                val midSat = node.floatParam(ColorWheelZone.MIDTONES.satParamKey, 0f).coerceIn(0f, 1f)
-                val midHue = node.floatParam(ColorWheelZone.MIDTONES.hueParamKey, 0f)
-                val midLum = node.floatParam(ColorWheelZone.MIDTONES.lumParamKey, 0f).coerceIn(-1f, 1f)
+                val midSat = finiteClamp(node.floatParam(ColorWheelZone.MIDTONES.satParamKey, 0f), 0f, 1f)
+                val midHue = finiteOrZero(node.floatParam(ColorWheelZone.MIDTONES.hueParamKey, 0f))
+                val midLum = finiteClamp(node.floatParam(ColorWheelZone.MIDTONES.lumParamKey, 0f), -1f, 1f)
 
-                val hiSat = node.floatParam(ColorWheelZone.HIGHLIGHTS.satParamKey, 0f).coerceIn(0f, 1f)
-                val hiHue = node.floatParam(ColorWheelZone.HIGHLIGHTS.hueParamKey, 0f)
-                val hiLum = node.floatParam(ColorWheelZone.HIGHLIGHTS.lumParamKey, 0f).coerceIn(-1f, 1f)
+                val hiSat = finiteClamp(node.floatParam(ColorWheelZone.HIGHLIGHTS.satParamKey, 0f), 0f, 1f)
+                val hiHue = finiteOrZero(node.floatParam(ColorWheelZone.HIGHLIGHTS.hueParamKey, 0f))
+                val hiLum = finiteClamp(node.floatParam(ColorWheelZone.HIGHLIGHTS.lumParamKey, 0f), -1f, 1f)
 
                 if (isAllZero(vibrance, saturation, shSat, shLum, midSat, midLum, hiSat, hiLum) &&
                     node.blendMode.shaderId == 0
@@ -719,6 +719,12 @@ object EditGraphGpuBridge {
         }
     }
 
+    private fun finiteClamp(value: Float, min: Float, max: Float, fallback: Float = 0f): Float =
+        if (value.isFinite()) value.coerceIn(min, max) else fallback
+
+    private fun finiteOrZero(value: Float): Float =
+        if (value.isFinite()) value else 0f
+
     private fun isAllZero(vararg values: Float): Boolean =
-        values.all { abs(it) < 0.0005f }
+        values.all { it.isFinite() && abs(it) < 0.0005f }
 }

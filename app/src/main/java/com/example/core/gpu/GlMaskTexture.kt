@@ -7,14 +7,16 @@ import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.SubjectSegmentationEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 /**
- * Bounded LRU GPU texture cache for anti-aliased freehand brush/eraser mask layers
- * (`GL_R16F` when half-float linear filtering is supported, falling back cleanly to `GL_RGBA8`).
- * Also owns a persistent 1x1 white fallback texture so mask samplers are always safely bound.
+ * Bounded LRU GPU texture cache for anti-aliased freehand brush/eraser and smart segmentation
+ * mask layers (`GL_R16F` when half-float linear filtering is supported, falling back cleanly to `GL_RGBA8`).
+ * Also owns a persistent 1x1 white fallback texture so mask samplers are always safely bound, and
+ * reuses scratch upload buffers to avoid per-stroke / per-tile native allocation churn.
  */
 internal class GlMaskTextureCache(
-    private val maxEntries: Int = 6
+    private var maxEntries: Int = 6
 ) {
     private data class BrushTexEntry(
         val textureId: Int,
@@ -23,14 +25,46 @@ internal class GlMaskTextureCache(
     )
 
     private var fallbackWhiteTexId: Int = 0
-    private val lru = object : LinkedHashMap<Long, BrushTexEntry>(maxEntries + 1, 0.75f, true) {
+    private var scratchFloatBuffer: FloatBuffer? = null
+    private var scratchByteBuffer: ByteBuffer? = null
+    private var scratchRgbaBytes: ByteArray? = null
+
+    private val lru = object : LinkedHashMap<Long, BrushTexEntry>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, BrushTexEntry>?): Boolean {
             if (size > maxEntries && eldest != null) {
-                GLES30.glDeleteTextures(1, intArrayOf(eldest.value.textureId), 0)
+                if (eldest.value.textureId != 0) {
+                    GLES30.glDeleteTextures(1, intArrayOf(eldest.value.textureId), 0)
+                }
                 return true
             }
             return false
         }
+    }
+
+    fun updateMaxEntries(newMax: Int) {
+        maxEntries = newMax.coerceAtLeast(1)
+        trimToMaxEntries(maxEntries)
+    }
+
+    fun trimToMaxEntries(targetMax: Int, clearScratch: Boolean = false) {
+        val safeMax = targetMax.coerceAtLeast(0)
+        val iterator = lru.entries.iterator()
+        while (lru.size > safeMax && iterator.hasNext()) {
+            val eldest = iterator.next()
+            if (eldest.value.textureId != 0) {
+                GLES30.glDeleteTextures(1, intArrayOf(eldest.value.textureId), 0)
+            }
+            iterator.remove()
+        }
+        if (clearScratch) {
+            releaseScratchBuffers()
+        }
+    }
+
+    fun releaseScratchBuffers() {
+        scratchFloatBuffer = null
+        scratchByteBuffer = null
+        scratchRgbaBytes = null
     }
 
     fun getFallbackWhiteTextureId(): Int {
@@ -43,12 +77,13 @@ internal class GlMaskTextureCache(
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            val white = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
+            val white = acquireByteBuffer(4).apply {
+                clear()
                 put(0xFF.toByte())
                 put(0xFF.toByte())
                 put(0xFF.toByte())
                 put(0xFF.toByte())
-                position(0)
+                flip()
             }
             GLES30.glTexImage2D(
                 GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, 1, 1, 0,
@@ -168,16 +203,15 @@ internal class GlMaskTextureCache(
             GLES30.glDeleteTextures(1, intArrayOf(fallbackWhiteTexId), 0)
             fallbackWhiteTexId = 0
         }
+        releaseScratchBuffers()
     }
 
     private fun tryUploadR16F(floats: FloatArray, width: Int, height: Int): Boolean {
-        val fb = ByteBuffer.allocateDirect(floats.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(floats)
-                position(0)
-            }
+        val fb = acquireFloatBuffer(floats.size).apply {
+            clear()
+            put(floats)
+            flip()
+        }
         GLES30.glGetError()
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
@@ -194,7 +228,8 @@ internal class GlMaskTextureCache(
     }
 
     private fun uploadAsRgba8(floats: FloatArray, width: Int, height: Int) {
-        val bytes = ByteArray(floats.size * 4)
+        val requiredBytes = floats.size * 4
+        val bytes = acquireByteArray(requiredBytes)
         for (i in floats.indices) {
             val v = floats[i]
             val b = if (v.isFinite()) ((v.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)).toByte() else 0
@@ -204,12 +239,11 @@ internal class GlMaskTextureCache(
             bytes[o + 2] = b
             bytes[o + 3] = 0xFF.toByte()
         }
-        val bb = ByteBuffer.allocateDirect(bytes.size)
-            .order(ByteOrder.nativeOrder())
-            .apply {
-                put(bytes)
-                position(0)
-            }
+        val bb = acquireByteBuffer(requiredBytes).apply {
+            clear()
+            put(bytes, 0, requiredBytes)
+            flip()
+        }
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
             0,
@@ -221,6 +255,35 @@ internal class GlMaskTextureCache(
             GLES30.GL_UNSIGNED_BYTE,
             bb
         )
+    }
+
+    private fun acquireFloatBuffer(floatCount: Int): FloatBuffer {
+        val existing = scratchFloatBuffer
+        if (existing != null && existing.capacity() >= floatCount) {
+            return existing
+        }
+        return ByteBuffer.allocateDirect(floatCount * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .also { scratchFloatBuffer = it }
+    }
+
+    private fun acquireByteBuffer(byteCount: Int): ByteBuffer {
+        val existing = scratchByteBuffer
+        if (existing != null && existing.capacity() >= byteCount) {
+            return existing
+        }
+        return ByteBuffer.allocateDirect(byteCount)
+            .order(ByteOrder.nativeOrder())
+            .also { scratchByteBuffer = it }
+    }
+
+    private fun acquireByteArray(size: Int): ByteArray {
+        val existing = scratchRgbaBytes
+        if (existing != null && existing.size >= size) {
+            return existing
+        }
+        return ByteArray(size).also { scratchRgbaBytes = it }
     }
 
     private fun computeKey(

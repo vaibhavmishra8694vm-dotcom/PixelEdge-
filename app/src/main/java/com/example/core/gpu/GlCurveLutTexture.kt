@@ -5,15 +5,22 @@ import com.example.core.imaging.ToneCurveEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+import java.nio.FloatBuffer
+
 /**
  * Reusable 256x1 GPU LUT texture (`GL_RGBA16F` when half-float linear filtering is supported,
  * with automatic `GL_RGBA8` fallback) storing Master + R/G/B Spline Curve and Levels transfers.
+ * Reuses pre-allocated direct scratch buffers to eliminate per-gesture native allocation churn.
  */
 internal class GlCurveLutTexture {
 
     private var textureId: Int = 0
     private var lastFingerprint: Long = Long.MIN_VALUE
     private var uploadedHalfFloat: Boolean = false
+
+    private var scratchFloatBuffer: FloatBuffer? = null
+    private var scratchByteBuffer: ByteBuffer? = null
+    private var scratchBytes: ByteArray? = null
 
     fun bindAndSync(payload: CurveLutPayload?, preferHalfFloat: Boolean, textureUnit: Int) {
         if (textureId == 0) {
@@ -56,16 +63,17 @@ internal class GlCurveLutTexture {
         }
         lastFingerprint = Long.MIN_VALUE
         uploadedHalfFloat = false
+        scratchFloatBuffer = null
+        scratchByteBuffer = null
+        scratchBytes = null
     }
 
     private fun tryUploadFloat16(rgba256: FloatArray): Boolean {
-        val fb = ByteBuffer.allocateDirect(rgba256.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(rgba256)
-                position(0)
-            }
+        val fb = acquireFloatBuffer(rgba256.size).apply {
+            clear()
+            put(rgba256)
+            flip()
+        }
         GLES30.glGetError()
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
@@ -82,7 +90,7 @@ internal class GlCurveLutTexture {
     }
 
     private fun uploadFloatAsRgba8(rgba256: FloatArray) {
-        val bytes = ByteArray(rgba256.size)
+        val bytes = acquireByteArray(rgba256.size)
         for (i in rgba256.indices) {
             val v = rgba256[i]
             val clamped = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
@@ -92,12 +100,11 @@ internal class GlCurveLutTexture {
     }
 
     private fun uploadBytes(bytes: ByteArray) {
-        val bb = ByteBuffer.allocateDirect(bytes.size)
-            .order(ByteOrder.nativeOrder())
-            .apply {
-                put(bytes)
-                position(0)
-            }
+        val bb = acquireByteBuffer(bytes.size).apply {
+            clear()
+            put(bytes)
+            flip()
+        }
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
             0,
@@ -109,6 +116,35 @@ internal class GlCurveLutTexture {
             GLES30.GL_UNSIGNED_BYTE,
             bb
         )
+    }
+
+    private fun acquireFloatBuffer(floatCount: Int): FloatBuffer {
+        val existing = scratchFloatBuffer
+        if (existing != null && existing.capacity() >= floatCount) {
+            return existing
+        }
+        return ByteBuffer.allocateDirect(floatCount * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .also { scratchFloatBuffer = it }
+    }
+
+    private fun acquireByteBuffer(byteCount: Int): ByteBuffer {
+        val existing = scratchByteBuffer
+        if (existing != null && existing.capacity() >= byteCount) {
+            return existing
+        }
+        return ByteBuffer.allocateDirect(byteCount)
+            .order(ByteOrder.nativeOrder())
+            .also { scratchByteBuffer = it }
+    }
+
+    private fun acquireByteArray(size: Int): ByteArray {
+        val existing = scratchBytes
+        if (existing != null && existing.size >= size) {
+            return existing
+        }
+        return ByteArray(size).also { scratchBytes = it }
     }
 
     private companion object {

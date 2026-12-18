@@ -14,20 +14,49 @@ data class GlFramebufferTarget(
     val width: Int,
     val height: Int,
     val precision: RenderTargetPrecision
-)
+) {
+    val estimatedBytes: Long
+        get() {
+            val bytesPerPixel = if (precision == RenderTargetPrecision.RGBA16F_LINEAR) 8L else 4L
+            return width.toLong().coerceAtLeast(1L) * height.toLong().coerceAtLeast(1L) * bytesPerPixel
+        }
+}
 
 /**
  * Bounded pool of GL_RGBA16F (with automatic GL_RGBA8 fallback) offscreen render targets.
- * Guarantees deterministic GPU memory caps and complete handle cleanup.
+ * Guarantees deterministic GPU memory caps (both entry count and VRAM byte budget) and complete handle cleanup.
  */
 class GlFramebufferPool(
-    private var maxCapacity: Int = 4
+    private var maxCapacity: Int = 4,
+    private var maxMemoryBytes: Long = 96L * 1024L * 1024L
 ) {
     private val pool = LinkedHashMap<String, GlFramebufferTarget>(8, 0.75f, true)
 
     fun updateMaxCapacity(newMax: Int) {
         maxCapacity = newMax.coerceAtLeast(1)
         trimToCapacity()
+    }
+
+    fun updateBudgets(newMaxCapacity: Int, newMaxMemoryBytes: Long) {
+        maxCapacity = newMaxCapacity.coerceAtLeast(1)
+        maxMemoryBytes = newMaxMemoryBytes.coerceAtLeast(4L * 1024L * 1024L)
+        trimToCapacity()
+    }
+
+    fun totalPooledBytes(): Long = pool.values.sumOf { it.estimatedBytes }
+
+    fun trimToMemoryBudget(
+        targetMaxEntries: Int = maxCapacity,
+        targetMaxBytes: Long = maxMemoryBytes,
+        protectedKeys: Set<String> = emptySet()
+    ) {
+        trimInternal(
+            reservedSlots = 0,
+            incomingBytes = 0L,
+            maxEntries = targetMaxEntries.coerceAtLeast(0),
+            maxBytes = targetMaxBytes.coerceAtLeast(0L),
+            protectedKeys = protectedKeys
+        )
     }
 
     fun peekValid(key: String, width: Int, height: Int): GlFramebufferTarget? {
@@ -60,7 +89,19 @@ class GlFramebufferPool(
             deleteTarget(existing)
         }
 
-        trimToCapacity(reserveSlot = true, protectedKeys = protectedKeys)
+        val incomingPrecision = if (preferHalfFloat16Bit) {
+            RenderTargetPrecision.RGBA16F_LINEAR
+        } else {
+            RenderTargetPrecision.RGBA8_FALLBACK
+        }
+        val bpp = if (incomingPrecision == RenderTargetPrecision.RGBA16F_LINEAR) 8L else 4L
+        val incomingBytes = safeW.toLong() * safeH.toLong() * bpp
+
+        trimToCapacity(
+            reserveSlot = true,
+            incomingBytes = incomingBytes,
+            protectedKeys = protectedKeys
+        )
 
         val created = if (preferHalfFloat16Bit) {
             createTarget(safeW, safeH, RenderTargetPrecision.RGBA16F_LINEAR)
@@ -85,15 +126,39 @@ class GlFramebufferPool(
 
     private fun trimToCapacity(
         reserveSlot: Boolean = false,
+        incomingBytes: Long = 0L,
         protectedKeys: Set<String> = emptySet()
     ) {
-        val targetMax = if (reserveSlot) (maxCapacity - 1).coerceAtLeast(0) else maxCapacity
-        val iterator = pool.entries.iterator()
-        while (pool.size > targetMax && iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.key in protectedKeys) continue
-            iterator.remove()
-            deleteTarget(entry.value)
+        trimInternal(
+            reservedSlots = if (reserveSlot) 1 else 0,
+            incomingBytes = incomingBytes,
+            maxEntries = maxCapacity,
+            maxBytes = maxMemoryBytes,
+            protectedKeys = protectedKeys
+        )
+    }
+
+    private fun trimInternal(
+        reservedSlots: Int,
+        incomingBytes: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+        protectedKeys: Set<String>
+    ) {
+        if (pool.isEmpty()) return
+        val footprints = pool.entries.map { (k, v) ->
+            CachedGpuResourceFootprint(key = k, estimatedBytes = v.estimatedBytes)
+        }
+        val evictKeys = TilePyramidScheduler.selectKeysToEvict(
+            lruEntriesOldestFirst = footprints,
+            reservedSlots = reservedSlots,
+            incomingBytes = incomingBytes,
+            maxEntries = maxEntries,
+            maxBytes = maxBytes,
+            protectedKeys = protectedKeys
+        )
+        for (evictKey in evictKeys) {
+            pool.remove(evictKey)?.let { deleteTarget(it) }
         }
     }
 

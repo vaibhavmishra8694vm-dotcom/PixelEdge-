@@ -125,7 +125,10 @@ fun MaskRefinementControls(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Remove,
-                    contentDescription = "Decrease ${MaskRefinementEngine.paramLabel(safeIdx)}",
+                    contentDescription = stringResource(
+                        R.string.action_decrease_param,
+                        MaskRefinementEngine.paramLabel(safeIdx)
+                    ),
                     tint = Color(0xFFD1D5DB),
                     modifier = Modifier.size(14.dp)
                 )
@@ -149,7 +152,10 @@ fun MaskRefinementControls(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Increase ${MaskRefinementEngine.paramLabel(safeIdx)}",
+                    contentDescription = stringResource(
+                        R.string.action_increase_param,
+                        MaskRefinementEngine.paramLabel(safeIdx)
+                    ),
                     tint = Color(0xFFD1D5DB),
                     modifier = Modifier.size(14.dp)
                 )

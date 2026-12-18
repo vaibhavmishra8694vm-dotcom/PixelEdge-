@@ -68,7 +68,7 @@ data class EditNode(
     val parameters: Map<String, NodeParamValue> = emptyMap()
 ) {
     val clampedOpacity: Float
-        get() = opacity.coerceIn(0f, 1f)
+        get() = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f
 
     val hasAnyMask: Boolean
         get() = (maskStack?.isEmpty == false) || maskRef != null
@@ -79,8 +79,10 @@ data class EditNode(
     fun effectiveMaskStack(): NodeMaskStack? =
         maskStack?.takeIf { !it.isEmpty } ?: MaskEngine.fromLegacyMaskReference(maskRef)
 
-    fun floatParam(key: String, default: Float = 0f): Float =
-        (parameters[key] as? NodeParamValue.FloatValue)?.value ?: default
+    fun floatParam(key: String, default: Float = 0f): Float {
+        val v = (parameters[key] as? NodeParamValue.FloatValue)?.value
+        return if (v != null && v.isFinite()) v else default
+    }
 
     fun intParam(key: String, default: Int = 0): Int =
         (parameters[key] as? NodeParamValue.IntValue)?.value ?: default
@@ -152,7 +154,10 @@ data class EditGraph(
         updateNode(nodeId) { node -> node.copy(isEnabled = !node.isEnabled) }
 
     fun setNodeOpacity(nodeId: EditNodeId, opacity: Float): EditGraph =
-        updateNode(nodeId) { node -> node.copy(opacity = opacity.coerceIn(0f, 1f)) }
+        updateNode(nodeId) { node ->
+            val clean = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else node.clampedOpacity
+            node.copy(opacity = clean)
+        }
 
     fun setNodeBlendMode(nodeId: EditNodeId, blendMode: BlendMode): EditGraph =
         updateNode(nodeId) { node -> node.copy(blendMode = blendMode) }

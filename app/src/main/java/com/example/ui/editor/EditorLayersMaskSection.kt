@@ -258,7 +258,14 @@ internal fun NodeMasksSection(
                             onClick = { onAdjustGlobalOpacity(-0.10f) },
                             modifier = Modifier.testTag("layers_mask_opacity_dec")
                         ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease mask opacity", modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Remove,
+                                contentDescription = stringResource(
+                                    R.string.action_decrease_param,
+                                    stringResource(R.string.editor_mask_opacity)
+                                ),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                         Text(
                             text = "${stringResource(R.string.editor_mask_opacity)} ${(maskStack.clampedOpacity * 100f).roundToInt()}%",
@@ -269,7 +276,14 @@ internal fun NodeMasksSection(
                             onClick = { onAdjustGlobalOpacity(+0.10f) },
                             modifier = Modifier.testTag("layers_mask_opacity_inc")
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Increase mask opacity", modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = stringResource(
+                                    R.string.action_increase_param,
+                                    stringResource(R.string.editor_mask_opacity)
+                                ),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
@@ -345,6 +359,7 @@ private fun MaskComponentLayerRow(
         border = BorderStroke(1.dp, if (component.isEnabled) Color(0xFF2D3546) else Color(0xFF1F2430)),
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onEdit)
             .testTag("layers_mask_row_${component.id}")

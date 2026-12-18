@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,7 +82,7 @@ fun EditorCurveFloatingOverlay(
         color = Color(0xD40E1117),
         border = BorderStroke(1.dp, Color(0xFF2E3545)),
         modifier = modifier
-            .width(228.dp)
+            .widthIn(min = 248.dp, max = 280.dp)
             .testTag("editor_curve_floating_overlay")
     ) {
         Column(
@@ -93,56 +94,64 @@ fun EditorCurveFloatingOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CurveChannel.entries.forEach { ch ->
-                        val active = ch == selectedChannel
-                        val chTint = curveChannelColor(ch)
-                        Surface(
-                            onClick = { onSelectChannel(ch) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) chTint.copy(alpha = 0.22f) else Color(0xFF171C26),
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) chTint.copy(alpha = 0.85f) else Color(0xFF29303E)
-                            ),
-                            modifier = Modifier.testTag("editor_curve_channel_${ch.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = ch.shortLabel,
-                                style = MonoBadgeStyle.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) chTint else Color(0xFF9AA2B1),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.editor_curves_badge),
+                    style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = channelColor,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onResetChannel,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("editor_curve_reset_channel_button")
+                        modifier = Modifier.testTag("editor_curve_reset_channel_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.RestartAlt,
                             contentDescription = stringResource(R.string.editor_curve_reset_channel),
                             tint = Color(0xFF9AA2B1),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(
                         onClick = onCollapse,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("editor_curve_collapse_button")
+                        modifier = Modifier.testTag("editor_curve_collapse_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = stringResource(R.string.editor_curve_toggle),
                             tint = Color(0xFF9AA2B1),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CurveChannel.entries.forEach { ch ->
+                    val active = ch == selectedChannel
+                    val chTint = curveChannelColor(ch)
+                    Surface(
+                        onClick = { onSelectChannel(ch) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) chTint.copy(alpha = 0.22f) else Color(0xFF171C26),
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) chTint.copy(alpha = 0.85f) else Color(0xFF29303E)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("editor_curve_channel_${ch.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = ch.shortLabel,
+                            style = MonoBadgeStyle.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (active) chTint else Color(0xFF9AA2B1),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
                         )
                     }
                 }

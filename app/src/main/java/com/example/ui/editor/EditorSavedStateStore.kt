@@ -181,6 +181,27 @@ internal class EditorSavedStateStore(
         handle[KEY_SHOW_CROP_FRAME_OVERLAY] = show
     }
 
+    fun restoreShowGridOverlay(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_GRID_OVERLAY) ?: true
+
+    fun saveShowGridOverlay(show: Boolean) {
+        handle[KEY_SHOW_GRID_OVERLAY] = show
+    }
+
+    fun restoreShowTelemetryHud(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_TELEMETRY_HUD) ?: false
+
+    fun saveShowTelemetryHud(show: Boolean) {
+        handle[KEY_SHOW_TELEMETRY_HUD] = show
+    }
+
+    fun restoreShowCurveMiniGraph(): Boolean =
+        handle.get<Boolean>(KEY_SHOW_CURVE_MINI_GRAPH) ?: true
+
+    fun saveShowCurveMiniGraph(show: Boolean) {
+        handle[KEY_SHOW_CURVE_MINI_GRAPH] = show
+    }
+
     fun restoreSelectedHealStrokeIndex(): Int =
         handle.get<Int>(KEY_SELECTED_HEAL_STROKE_INDEX) ?: -1
 
@@ -453,5 +474,8 @@ internal class EditorSavedStateStore(
         private const val KEY_PENDING_EXPORT_PRESET_ID = "editor_pending_export_preset_id"
         private const val KEY_COMPARING_SNAPSHOT_ID = "editor_comparing_snapshot_id"
         private const val KEY_RECOVERY_BANNER_DISMISSED = "editor_recovery_banner_dismissed"
+        private const val KEY_SHOW_GRID_OVERLAY = "editor_show_grid_overlay"
+        private const val KEY_SHOW_TELEMETRY_HUD = "editor_show_telemetry_hud"
+        private const val KEY_SHOW_CURVE_MINI_GRAPH = "editor_show_curve_mini_graph"
     }
 }

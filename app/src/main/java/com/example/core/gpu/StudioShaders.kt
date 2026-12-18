@@ -289,7 +289,7 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
         vec3 applyColorGrade(vec3 rgb, vec4 p, vec4 sh, vec4 mid, vec4 hi) {
             // 3-way scene-referred color wheels (Shadows, Midtones, Highlights) with balance pivot
             vec3 outRgb = max(rgb, vec3(0.0));
-            float t = clamp(pow(max(luma(outRgb), 0.0), 0.45), 0.0, 1.25);
+            float t = clamp(pow(max(luma(outRgb), 1e-6), 0.45), 0.0, 1.25);
             float tb = clamp(t - p.z * 0.25, 0.0, 1.25);
 
             float wShadow = 1.0 - smoothstep(0.08, 0.52, tb);
@@ -332,7 +332,7 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
         }
 
         float samplePercLuma(vec2 uv) {
-            return pow(max(luma(texture(uInputTex, uv).rgb), 0.0), 0.45);
+            return pow(max(luma(max(texture(uInputTex, uv).rgb, vec3(0.0))), 1e-6), 0.45);
         }
 
         float sampleRing8(vec2 uv, vec2 radiusUv) {
@@ -352,7 +352,7 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
         vec3 applyDetailAndStructure(vec3 rgb, vec4 p, vec4 p2) {
             // p: x=clarity, y=structure, z=sharpenAmount, w=sharpenRadius; p2: x=haloControl
             vec3 safeRgb = max(rgb, vec3(0.0));
-            float baseLinLuma = max(luma(safeRgb), 0.0);
+            float baseLinLuma = max(luma(safeRgb), 1e-6);
             float centerL = pow(baseLinLuma, 0.45);
             float targetL = centerL;
 
@@ -394,7 +394,7 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
                 targetL += (localDelta / (1.0 + abs(localDelta) * 1.8)) * (p.x * 0.72) * midBell;
             }
 
-            float newPercL = max(targetL, 0.0);
+            float newPercL = max(targetL, 1e-6);
             float gain = clamp(pow(newPercL / max(centerL, 0.0001), 2.2222), 0.25, 3.0);
             return max(safeRgb * gain, vec3(0.0));
         }
@@ -433,7 +433,7 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
             float rawNoise = mix(oct1, oct1 * 0.45 + oct2 * 0.55, clamp(p.z, 0.0, 1.0)) * 2.0 - 1.0;
             float chromaNoise = grainValueNoise(gCoord * 0.85 + vec2(7.3, 11.9), seed + 53.0) * 2.0 - 1.0;
 
-            float t = clamp(pow(max(luma(safeRgb), 0.0), 0.45), 0.0, 1.2);
+            float t = clamp(pow(max(luma(safeRgb), 1e-6), 0.45), 0.0, 1.2);
             float wSh = 1.0 - smoothstep(0.06, 0.42, t);
             float wHi = smoothstep(0.55, 0.96, t);
             float wMid = clamp(1.0 - wSh - wHi, 0.0, 1.0);
@@ -510,13 +510,13 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
                 w = 1.0 - smoothstep(startY, endY, uv.y);
             } else if (maskType == 3) {
                 // Highlights luminance range mask
-                float percL = pow(clamp(luma(baseRgb), 0.0, 1.5), 1.0 / 2.2);
+                float percL = pow(clamp(luma(baseRgb), 1e-6, 1.5), 1.0 / 2.2);
                 float lo = clamp(0.52 - feather * 0.30, 0.15, 0.60);
                 float hi = clamp(0.70 + feather * 0.26, lo + 0.08, 1.05);
                 w = smoothstep(lo, hi, percL);
             } else if (maskType == 4) {
                 // Shadows luminance range mask
-                float percL = pow(clamp(luma(baseRgb), 0.0, 1.5), 1.0 / 2.2);
+                float percL = pow(clamp(luma(baseRgb), 1e-6, 1.5), 1.0 / 2.2);
                 float lo = clamp(0.24 - feather * 0.18, 0.02, 0.35);
                 float hi = clamp(0.42 + feather * 0.32, lo + 0.08, 0.85);
                 w = 1.0 - smoothstep(lo, hi, percL);

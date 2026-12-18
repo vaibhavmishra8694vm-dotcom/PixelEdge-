@@ -42,7 +42,7 @@ object StudioOpticalShaders {
         }
 
         vec3 linearToPercYcc(vec3 linRgb) {
-            vec3 perc = pow(max(linRgb, vec3(0.0)), vec3(0.45));
+            vec3 perc = pow(max(linRgb, vec3(1e-6)), vec3(0.45));
             float y = dot(perc, vec3(0.2126, 0.7152, 0.0722));
             return vec3(y, perc.b - y, perc.r - y);
         }
@@ -51,7 +51,7 @@ object StudioOpticalShaders {
             float r = ycc.x + ycc.z;
             float b = ycc.x + ycc.y;
             float g = ycc.x - 0.2972595 * ycc.z - 0.1009508 * ycc.y;
-            return pow(max(vec3(r, g, b), vec3(0.0)), vec3(2.222222));
+            return pow(max(vec3(r, g, b), vec3(1e-6)), vec3(2.222222));
         }
 
         vec3 applyNoiseReduction(vec3 rgb, vec4 p) {
@@ -132,7 +132,7 @@ object StudioOpticalShaders {
                 return max(mix(safeRgb, max(safeRgb, airlight), mistAmt * depthWeight), vec3(0.0));
             }
 
-            vec3 clampedLin = min(safeRgb, vec3(1.0));
+            vec3 clampedLin = clamp(safeRgb, vec3(1e-6), vec3(1.0));
             vec3 hdrExcess = max(safeRgb - vec3(1.0), vec3(0.0));
             vec3 centerPerc = pow(clampedLin, vec3(0.45));
 
@@ -151,7 +151,7 @@ object StudioOpticalShaders {
             offsets[7] = vec2(-d.x, -d.y);
 
             for (int i = 0; i < 8; i++) {
-                vec3 s = pow(clamp(texture(uInputTex, vTexCoord + offsets[i]).rgb, 0.0, 1.0), vec3(0.45));
+                vec3 s = pow(clamp(texture(uInputTex, vTexCoord + offsets[i]).rgb, 1e-6, 1.0), vec3(0.45));
                 float sMin = min(s.r, min(s.g, s.b));
                 darkMin = min(darkMin, sMin);
             }
@@ -169,7 +169,7 @@ object StudioOpticalShaders {
             vec3 over = max(restoredPerc - vec3(knee), vec3(0.0));
             vec3 headroom = vec3(max(1.0 - knee, 0.05));
             restoredPerc = min(restoredPerc, vec3(knee)) + headroom * (over / (over + headroom));
-            restoredPerc = max(restoredPerc, vec3(0.0));
+            restoredPerc = max(restoredPerc, vec3(1e-6));
 
             vec3 restoredLin = pow(restoredPerc, vec3(2.222222)) + hdrExcess;
             // Subtle atmospheric color restoration
@@ -202,7 +202,7 @@ object StudioOpticalShaders {
             float weightSum = 0.0;
 
             // Center contribution
-            float cLum = pow(max(luma(safeRgb), 0.0), 0.45);
+            float cLum = pow(max(luma(safeRgb), 1e-6), 0.45);
             float cEx = max(cLum - threshold, 0.0);
             float cKnee = (cEx * cEx) / (cEx + 0.20);
             bloomSum += safeRgb * (cKnee / max(cLum, 0.001)) * 0.25;
@@ -210,14 +210,14 @@ object StudioOpticalShaders {
 
             for (int i = 0; i < 8; i++) {
                 vec3 s1 = max(texture(uInputTex, vTexCoord + dirs[i] * ring1).rgb, vec3(0.0));
-                float l1 = pow(max(luma(s1), 0.0), 0.45);
+                float l1 = pow(max(luma(s1), 1e-6), 0.45);
                 float e1 = max(l1 - threshold, 0.0);
                 float k1 = (e1 * e1) / (e1 + 0.20);
                 bloomSum += s1 * (k1 / max(l1, 0.001)) * 0.12;
                 weightSum += 0.12;
 
                 vec3 s2 = max(texture(uInputTex, vTexCoord + dirs[i] * ring2).rgb, vec3(0.0));
-                float l2 = pow(max(luma(s2), 0.0), 0.45);
+                float l2 = pow(max(luma(s2), 1e-6), 0.45);
                 float e2 = max(l2 - threshold, 0.0);
                 float k2 = (e2 * e2) / (e2 + 0.20);
                 bloomSum += s2 * (k2 / max(l2, 0.001)) * 0.065;
@@ -255,13 +255,13 @@ object StudioOpticalShaders {
             float weightSum = 0.0;
             for (int i = 0; i < 8; i++) {
                 vec3 s1 = max(texture(uInputTex, vTexCoord + dirs[i] * ring1).rgb, vec3(0.0));
-                float l1 = pow(max(luma(s1), 0.0), 0.45);
+                float l1 = pow(max(luma(s1), 1e-6), 0.45);
                 float e1 = smoothstep(threshold - 0.08, threshold + 0.24, l1) * max(l1 - threshold * 0.85, 0.0);
                 scatterSum += e1 * 0.14;
                 weightSum += 0.14;
 
                 vec3 s2 = max(texture(uInputTex, vTexCoord + dirs[i] * ring2).rgb, vec3(0.0));
-                float l2 = pow(max(luma(s2), 0.0), 0.45);
+                float l2 = pow(max(luma(s2), 1e-6), 0.45);
                 float e2 = smoothstep(threshold - 0.08, threshold + 0.24, l2) * max(l2 - threshold * 0.85, 0.0);
                 scatterSum += e2 * 0.08;
                 weightSum += 0.08;
@@ -269,7 +269,7 @@ object StudioOpticalShaders {
 
             float scatterEnergy = scatterSum / max(weightSum, 0.001);
             // Physical film backscatter glows strongest across bright->dark transitions
-            float centerLumP = pow(max(luma(safeRgb), 0.0), 0.45);
+            float centerLumP = pow(max(luma(safeRgb), 1e-6), 0.45);
             float receptorMask = mix(1.0, 0.35, smoothstep(threshold, threshold + 0.30, centerLumP));
             vec3 halTint = vec3(1.0, 0.08 + warmth * 0.34, 0.03 + warmth * 0.05);
             vec3 halAdd = halTint * scatterEnergy * receptorMask * (intensity * 1.35);
@@ -300,7 +300,7 @@ object StudioOpticalShaders {
             float defringe = clamp(p.z, 0.0, 1.0);
             if (defringe > 0.0005) {
                 vec2 stepUv = uTexelSize * 1.5;
-                float lC = pow(max(luma(outRgb), 0.0), 0.45);
+                float lC = pow(max(luma(outRgb), 1e-6), 0.45);
                 float lE = samplePercLuma(vTexCoord + vec2(stepUv.x, 0.0));
                 float lW = samplePercLuma(vTexCoord - vec2(stepUv.x, 0.0));
                 float lN = samplePercLuma(vTexCoord + vec2(0.0, stepUv.y));

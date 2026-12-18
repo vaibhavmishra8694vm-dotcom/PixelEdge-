@@ -395,7 +395,7 @@ private fun LookNeutralCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "RAW",
+                text = stringResource(R.string.editor_look_raw_tag),
                 style = MonoBadgeStyle,
                 color = Color(0xFF8B94A6),
                 maxLines = 1
@@ -441,7 +441,11 @@ private fun LookPresetCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (look.isBuiltIn) look.category.label.uppercase(Locale.US) else "CUSTOM",
+                    text = if (look.isBuiltIn) {
+                        look.category.label.uppercase(Locale.US)
+                    } else {
+                        stringResource(R.string.editor_look_custom_tag)
+                    },
                     style = MonoBadgeStyle,
                     color = if (!look.isBuiltIn) Color(0xFF38BDF8) else Color(0xFF8B94A6),
                     maxLines = 1

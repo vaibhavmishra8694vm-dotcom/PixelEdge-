@@ -228,7 +228,10 @@ fun EditorLayersSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Remove,
-                                        contentDescription = "Decrease ${stringResource(R.string.editor_layers_node_opacity)}",
+                                        contentDescription = stringResource(
+                                            R.string.action_decrease_param,
+                                            stringResource(R.string.editor_layers_node_opacity)
+                                        ),
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -243,7 +246,10 @@ fun EditorLayersSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Increase ${stringResource(R.string.editor_layers_node_opacity)}",
+                                        contentDescription = stringResource(
+                                            R.string.action_increase_param,
+                                            stringResource(R.string.editor_layers_node_opacity)
+                                        ),
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -401,6 +407,7 @@ private fun LayerStackRow(
         border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFF282F3D)),
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onSelect)
             .testTag("layer_row_${node.id.value}")

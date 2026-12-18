@@ -70,6 +70,11 @@ class ResourceLeaseManager<T : Any>(
 
     fun retireAll(): Long = replace(null)
 
+    fun hasActiveResource(): Boolean = synchronized(lock) {
+        val slot = currentSlot ?: return false
+        !slot.retired && !slot.disposed && isStillValid(slot.value)
+    }
+
     fun acquireLease(): ResourceLease<T>? {
         synchronized(lock) {
             val slot = currentSlot ?: return null

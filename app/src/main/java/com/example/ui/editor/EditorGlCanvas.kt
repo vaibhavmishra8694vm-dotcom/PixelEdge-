@@ -1,6 +1,5 @@
 package com.example.ui.editor
 
-import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
 import androidx.compose.foundation.Image
@@ -22,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.gpu.GpuRenderTelemetry
+import com.example.core.gpu.MemoryPressureTier
 import com.example.core.gpu.PixelEdgeGlRenderer
 import com.example.core.gpu.TileMemoryBudget
 import com.example.core.graph.EditGraph
@@ -59,11 +59,11 @@ fun EditorGlCanvas(
     onTelemetryChanged: (GpuRenderTelemetry) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val renderer = remember(budget.useHalfFloat16Bit, budget.maxCachedFbos) {
+    val renderer = remember(budget.useHalfFloat16Bit) {
         PixelEdgeGlRenderer(
             preferHalfFloat16Bit = budget.useHalfFloat16Bit,
             maxCachedFbos = budget.maxCachedFbos
-        )
+        ).apply { updateMemoryBudget(budget) }
     }
 
     val telemetry by renderer.telemetry.collectAsStateWithLifecycle()
@@ -124,12 +124,17 @@ fun EditorGlCanvas(
         glSurfaceViewRef?.requestRender()
     }
 
+    LaunchedEffect(budget) {
+        glSurfaceViewRef?.queueEvent {
+            renderer.updateMemoryBudget(budget)
+        } ?: renderer.updateMemoryBudget(budget)
+    }
+
     LaunchedEffect(memoryPressureEvents) {
         memoryPressureEvents.collectLatest { level ->
-            val critical = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+            val tier = MemoryPressureTier.fromTrimLevel(level)
             glSurfaceViewRef?.queueEvent {
-                renderer.trimGpuCaches(critical = critical)
+                renderer.trimGpuCaches(tier)
             }
         }
     }
@@ -150,6 +155,7 @@ fun EditorGlCanvas(
 
     DisposableEffect(renderer) {
         onDispose {
+            renderer.clearPendingBitmap()
             glSurfaceViewRef?.let { view ->
                 view.queueEvent { renderer.releaseGlResources() }
                 view.onPause()

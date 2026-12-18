@@ -3,6 +3,7 @@ package com.example.ui.editor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -293,7 +295,7 @@ fun EditorToolHubSheet(
                     color = Color(0xFFF3F4F6)
                 )
                 Text(
-                    text = "${filteredTools.size} GPU TOOLS",
+                    text = stringResource(R.string.editor_tool_hub_count, filteredTools.size),
                     style = MonoBadgeStyle,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -345,7 +347,9 @@ fun EditorToolHubSheet(
             )
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ToolHubCategory.entries.forEach { category ->
@@ -373,13 +377,13 @@ fun EditorToolHubSheet(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 340.dp)
+                        .heightIn(min = 180.dp, max = 380.dp)
                 ) {
                     if (showLooksTile) {
                         item(key = "tool_hub_looks_pack") {

@@ -12,21 +12,13 @@ import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.MonotonicGeneration
-import com.example.core.common.UriFileHelper
-import com.example.core.graph.EditGraph
-import com.example.core.graph.PxeIntegrityAuditReport
-import com.example.core.graph.PxeIntegrityEngine
-import com.example.core.graph.PxeProjectHealth
-import com.example.core.graph.PxeRecipeCodec
 import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.BatchExportItemInput
-import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.BatchExportRecipeMode
 import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.ml.HardwareProfileInspector
-import com.example.core.storage.CacheCleanupScope
 import com.example.data.repository.ExportHistoryRepository
 import com.example.data.repository.GalleryQueryEngine
 import com.example.data.repository.MediaRepository
@@ -38,9 +30,7 @@ import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
 import com.example.domain.model.PhotoLibraryLinkInfo
 import com.example.domain.model.ProjectDraft
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,8 +49,8 @@ class GalleryViewModel(
     private val settingsRepository: SettingsRepository,
     private val projectDraftRepository: ProjectDraftRepository,
     private val exportHistoryRepository: ExportHistoryRepository,
-    private val batchExportEngine: BatchExportEngine,
-    private val hardwareProfileInspector: HardwareProfileInspector,
+    batchExportEngine: BatchExportEngine,
+    hardwareProfileInspector: HardwareProfileInspector,
     private val dispatchers: DispatcherProvider,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -83,15 +73,10 @@ class GalleryViewModel(
     private var loadLibraryJob: Job? = null
     private var filterJob: Job? = null
     private var searchDebounceJob: Job? = null
-    private var auditProjectsJob: Job? = null
     private var exifJob: Job? = null
-    private var batchJob: Job? = null
-    private var importPxeJob: Job? = null
+    private val loadLibraryGen = MonotonicGeneration()
     private val filterGen = MonotonicGeneration()
     private val exifGen = MonotonicGeneration()
-    private val batchGen = MonotonicGeneration()
-
-    private var batchRecipePxeJson: String? = savedStateHandle[KEY_BATCH_RECIPE_JSON]
 
     private val _uiState = MutableStateFlow(
         GalleryUiState(
@@ -110,19 +95,35 @@ class GalleryViewModel(
             isSelectionMode = savedStateHandle[KEY_SELECTION_MODE] ?: false,
             selectedPhotoUris = savedStateHandle.get<ArrayList<String>>(KEY_SELECTED_URIS)?.toSet()
                 ?: emptySet(),
-            isBatchSheetVisible = savedStateHandle[KEY_BATCH_SHEET_VISIBLE] ?: false,
-            isHistorySheetVisible = savedStateHandle[KEY_HISTORY_SHEET_VISIBLE] ?: false,
-            historyFilter = savedStateHandle.get<String>(KEY_HISTORY_FILTER)
+            isBatchSheetVisible = savedStateHandle[GalleryProjectAndBatchController.KEY_BATCH_SHEET_VISIBLE] ?: false,
+            isHistorySheetVisible = savedStateHandle[GalleryProjectAndBatchController.KEY_HISTORY_SHEET_VISIBLE] ?: false,
+            historyFilter = savedStateHandle.get<String>(GalleryProjectAndBatchController.KEY_HISTORY_FILTER)
                 ?.let { raw -> runCatching { ExportHistoryFilter.valueOf(raw) }.getOrNull() }
                 ?: ExportHistoryFilter.ALL,
-            batchRecipeMode = BatchExportRecipeMode.fromStoredName(savedStateHandle[KEY_BATCH_RECIPE_MODE]),
-            batchRecipeLabel = savedStateHandle[KEY_BATCH_RECIPE_LABEL]
+            batchRecipeMode = BatchExportRecipeMode.fromStoredName(
+                savedStateHandle[GalleryProjectAndBatchController.KEY_BATCH_RECIPE_MODE]
+            ),
+            batchRecipeLabel = savedStateHandle[GalleryProjectAndBatchController.KEY_BATCH_RECIPE_LABEL]
         )
     )
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<GalleryEffect>(extraBufferCapacity = 8)
     val effects: SharedFlow<GalleryEffect> = _effects.asSharedFlow()
+
+    private val projectAndBatchController = GalleryProjectAndBatchController(
+        scope = viewModelScope,
+        savedStateHandle = savedStateHandle,
+        mediaRepository = mediaRepository,
+        settingsRepository = settingsRepository,
+        projectDraftRepository = projectDraftRepository,
+        exportHistoryRepository = exportHistoryRepository,
+        batchExportEngine = batchExportEngine,
+        hardwareProfileInspector = hardwareProfileInspector,
+        dispatchers = dispatchers,
+        uiState = _uiState,
+        effects = _effects
+    )
 
     var hasRequestedPermission: Boolean
         get() = savedStateHandle[KEY_HAS_REQUESTED_PERM] ?: false
@@ -133,7 +134,7 @@ class GalleryViewModel(
     init {
         observeSettings()
         observeExportPreferences()
-        observeHardwareProfile()
+        observeHardwareProfile(hardwareProfileInspector)
         observeExportHistory()
         observeLibraryMetadataIndex()
         if (_uiState.value.isProjectsSheetVisible) {
@@ -196,7 +197,7 @@ class GalleryViewModel(
         }
     }
 
-    private fun observeHardwareProfile() {
+    private fun observeHardwareProfile(hardwareProfileInspector: HardwareProfileInspector) {
         viewModelScope.launch {
             hardwareProfileInspector.profile.collectLatest { profile ->
                 val supports16 = profile?.gpu?.supports16BitPipeline ?: true
@@ -226,6 +227,8 @@ class GalleryViewModel(
                 refreshLibrary()
             }
         } else {
+            loadLibraryGen.advance()
+            loadLibraryJob?.cancel()
             stopObservingMediaStore()
             rawLibrary = emptyList()
             _uiState.update {
@@ -246,10 +249,13 @@ class GalleryViewModel(
             return
         }
 
+        val loadToken = loadLibraryGen.advance()
         loadLibraryJob?.cancel()
         loadLibraryJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = rawLibrary.isEmpty(), errorMessage = null, storageUnavailable = false) }
-            when (val result = mediaRepository.loadAllPhotos()) {
+            val result = mediaRepository.loadAllPhotos()
+            if (!loadLibraryGen.isCurrent(loadToken)) return@launch
+            when (result) {
                 is AppResult.Success -> {
                     rawLibrary = result.data
                     recomputeDisplayedPhotos(loading = false)
@@ -327,41 +333,9 @@ class GalleryViewModel(
         _uiState.update { it.copy(isProjectsSheetVisible = false) }
     }
 
-    fun refreshStorageDiagnostics() {
-        viewModelScope.launch {
-            val report = withContext(dispatchers.io) {
-                mediaRepository.getStorageCacheReport()
-            }
-            _uiState.update { it.copy(reclaimableCacheBytes = report.totalReclaimableBytes) }
-        }
-    }
+    fun refreshStorageDiagnostics() = projectAndBatchController.refreshStorageDiagnostics()
 
-    fun cleanTempCacheFromProjectsSheet() {
-        if (_uiState.value.isCleaningCache) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isCleaningCache = true) }
-            val now = System.currentTimeMillis()
-            val result = withContext(dispatchers.io) {
-                mediaRepository.clearStorageCaches(
-                    scope = CacheCleanupScope.TEMP_AND_SCRATCH_ONLY,
-                    cleanedAtMillis = now
-                )
-            }
-            settingsRepository.updateLastCacheCleanedMillis(now)
-            _uiState.update {
-                it.copy(
-                    isCleaningCache = false,
-                    reclaimableCacheBytes = result.reportAfterCleanup.totalReclaimableBytes
-                )
-            }
-            val msg = if (result.removedFileCount > 0) {
-                "Cleaned ${result.removedFileCount} temp file(s) • ${UriFileHelper.formatFileSize(result.reclaimedBytes)} freed"
-            } else {
-                "Temp scratch already clean"
-            }
-            _effects.emit(GalleryEffect.ShowMessage(msg))
-        }
-    }
+    fun cleanTempCacheFromProjectsSheet() = projectAndBatchController.cleanTempCacheFromProjectsSheet()
 
     fun updateProjectSearchQuery(query: String) {
         savedStateHandle[KEY_PROJECTS_SEARCH] = query
@@ -380,107 +354,27 @@ class GalleryViewModel(
         _effects.tryEmit(GalleryEffect.OpenEditor(photoUri))
     }
 
-    fun deletePxeProject(photoUri: String) {
-        viewModelScope.launch {
-            projectDraftRepository.deleteProjectAndSnapshots(photoUri)
-            _effects.emit(GalleryEffect.ShowMessage("Deleted saved .pxe project"))
-        }
-    }
+    fun deletePxeProject(photoUri: String) = projectAndBatchController.deletePxeProject(photoUri)
 
-    fun verifyAndRepairProjects(silent: Boolean = false) {
-        if (_uiState.value.isAuditingProjects && !silent) return
-        auditProjectsJob?.cancel()
-        auditProjectsJob = viewModelScope.launch {
-            _uiState.update { it.copy(isAuditingProjects = true) }
-            val librarySnapshot = rawLibrary
-            val libraryUris = cachedDeviceLibraryUris.ifEmpty {
-                librarySnapshot.asSequence().map { it.uriString }.toSet()
-            }
-            val (report, healthMap) = projectDraftRepository.auditAndRepairIntegrity(
-                knownLibraryUris = libraryUris,
-                uriReadableCheck = { uri -> mediaRepository.isUriReadable(uri) }
-            )
-            val currentDrafts = projectDraftRepository.getAllDraftsSnapshot().ifEmpty { latestDrafts }
-            val candidates = withContext(dispatchers.default) {
-                buildMap<String, PhotoAsset> {
-                    for (draft in currentDrafts) {
-                        if (healthMap[draft.photoUri] == PxeProjectHealth.MISSING_SOURCE) {
-                            PxeIntegrityEngine.detectMovedPhotoCandidate(draft, librarySnapshot)?.let { match ->
-                                put(draft.photoUri, match)
-                            }
-                        }
-                    }
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    isAuditingProjects = false,
-                    integrityAuditReport = report,
-                    projectHealthByUri = healthMap,
-                    relinkCandidateByUri = candidates
-                )
-            }
-            if (!silent) {
-                val msg = buildString {
-                    when {
-                        report.repairedCount > 0 ->
-                            append("Repaired ${report.repairedCount} .pxe issue(s)")
-                        report.hasIssues ->
-                            append("${report.missingSourceCount} missing, ${report.corruptDraftCount} corrupt")
-                        report.totalProjects == 0 ->
-                            append("No .pxe projects to verify")
-                        else ->
-                            append("Verified ${report.totalProjects} .pxe project(s)")
-                    }
-                    if (report.missingSourceCount > 0 && report.repairedCount > 0) {
-                        append(" • ${report.missingSourceCount} missing source")
-                    }
-                }
-                _effects.emit(GalleryEffect.ShowMessage(msg))
-            }
-        }
-    }
+    fun verifyAndRepairProjects(silent: Boolean = false) =
+        projectAndBatchController.verifyAndRepairProjects(
+            silent = silent,
+            rawLibrary = rawLibrary,
+            cachedDeviceLibraryUris = cachedDeviceLibraryUris,
+            latestDrafts = latestDrafts
+        )
 
-    fun startRelinkProject(oldUri: String) {
-        savedStateHandle[KEY_PENDING_RELINK_URI] = oldUri
-    }
+    fun startRelinkProject(oldUri: String) = projectAndBatchController.startRelinkProject(oldUri)
 
-    fun relinkProjectToCandidate(oldUri: String, candidate: PhotoAsset) {
-        viewModelScope.launch {
-            when (val res = projectDraftRepository.relinkProject(oldUri, candidate)) {
-                is AppResult.Success -> {
-                    verifyAndRepairProjects(silent = true)
-                    _effects.emit(GalleryEffect.ShowMessage("Relinked project to ${candidate.displayName}"))
-                }
-                is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(res.message))
-                AppResult.Loading -> Unit
-            }
+    fun relinkProjectToCandidate(oldUri: String, candidate: PhotoAsset) =
+        projectAndBatchController.relinkProjectToCandidate(oldUri, candidate) {
+            verifyAndRepairProjects(silent = true)
         }
-    }
 
-    fun completeRelinkWithPickedUri(newUri: Uri?) {
-        val oldUri = savedStateHandle.get<String>(KEY_PENDING_RELINK_URI).orEmpty()
-        savedStateHandle[KEY_PENDING_RELINK_URI] = null
-        if (oldUri.isBlank() || newUri == null) return
-        viewModelScope.launch {
-            mediaRepository.persistSafPermission(newUri)
-            when (val resolved = mediaRepository.resolveExternalUri(newUri)) {
-                is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(resolved.message))
-                AppResult.Loading -> Unit
-                is AppResult.Success -> {
-                    val target = resolved.data
-                    when (val relinked = projectDraftRepository.relinkProject(oldUri, target)) {
-                        is AppResult.Success -> {
-                            verifyAndRepairProjects(silent = true)
-                            _effects.emit(GalleryEffect.ShowMessage("Relinked project to ${target.displayName}"))
-                        }
-                        is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(relinked.message))
-                        AppResult.Loading -> Unit
-                    }
-                }
-            }
+    fun completeRelinkWithPickedUri(newUri: Uri?) =
+        projectAndBatchController.completeRelinkWithPickedUri(newUri) {
+            verifyAndRepairProjects(silent = true)
         }
-    }
 
     fun updateSearchQuery(query: String) {
         savedStateHandle[KEY_SEARCH_QUERY] = query
@@ -594,7 +488,7 @@ class GalleryViewModel(
         if (_uiState.value.batchExportState.isRunning) return
         savedStateHandle[KEY_SELECTION_MODE] = false
         savedStateHandle[KEY_SELECTED_URIS] = ArrayList<String>()
-        savedStateHandle[KEY_BATCH_SHEET_VISIBLE] = false
+        savedStateHandle[GalleryProjectAndBatchController.KEY_BATCH_SHEET_VISIBLE] = false
         _uiState.update {
             it.copy(
                 isSelectionMode = false,
@@ -634,225 +528,23 @@ class GalleryViewModel(
         _uiState.update { it.copy(selectedPhotoUris = emptySet()) }
     }
 
-    fun openBatchExportSheet() {
-        if (_uiState.value.selectedPhotoUris.isEmpty()) {
-            _effects.tryEmit(GalleryEffect.ShowMessage("Select 1 or more photos first"))
-            return
-        }
-        savedStateHandle[KEY_BATCH_SHEET_VISIBLE] = true
-        _uiState.update { state ->
-            val nextBatchState = if (state.batchExportState.isRunning) {
-                state.batchExportState
-            } else {
-                BatchExportProgressState()
-            }
-            state.copy(isBatchSheetVisible = true, batchExportState = nextBatchState)
-        }
-    }
-
-    fun dismissBatchExportSheet() {
-        if (_uiState.value.batchExportState.isRunning) return
-        savedStateHandle[KEY_BATCH_SHEET_VISIBLE] = false
-        _uiState.update { it.copy(isBatchSheetVisible = false) }
-    }
-
-    fun setBatchRecipeMode(mode: BatchExportRecipeMode) {
-        if (_uiState.value.batchExportState.isRunning) return
-        val resolvedMode = if (mode == BatchExportRecipeMode.APPLY_SHARED_GRAPH && batchRecipePxeJson.isNullOrBlank()) {
-            _effects.tryEmit(GalleryEffect.ShowMessage("Import a .pxe recipe file first"))
-            BatchExportRecipeMode.PHOTO_SAVED_DRAFT_OR_DEFAULT
-        } else {
-            mode
-        }
-        savedStateHandle[KEY_BATCH_RECIPE_MODE] = resolvedMode.name
-        _uiState.update { it.copy(batchRecipeMode = resolvedMode) }
-    }
-
-    fun importPxeRecipeForBatch(uri: Uri?) {
-        if (uri == null || _uiState.value.batchExportState.isRunning) return
-        importPxeJob?.cancel()
-        importPxeJob = viewModelScope.launch {
-            when (val res = projectDraftRepository.importPxeRecipeFromUri(uri)) {
-                is AppResult.Success -> {
-                    val encoded = PxeRecipeCodec.encode(res.data.graph, res.data.snapshots, pretty = false)
-                    val label = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Recipe.pxe" } ?: "Recipe.pxe"
-                    batchRecipePxeJson = encoded
-                    savedStateHandle[KEY_BATCH_RECIPE_JSON] = encoded
-                    savedStateHandle[KEY_BATCH_RECIPE_LABEL] = label
-                    savedStateHandle[KEY_BATCH_RECIPE_MODE] = BatchExportRecipeMode.APPLY_SHARED_GRAPH.name
-                    _uiState.update {
-                        it.copy(
-                            batchRecipeMode = BatchExportRecipeMode.APPLY_SHARED_GRAPH,
-                            batchRecipeLabel = label
-                        )
-                    }
-                    _effects.emit(GalleryEffect.ShowMessage("Loaded $label (${res.data.graph.nodes.size} nodes) for batch export"))
-                }
-                is AppResult.Error -> _effects.emit(GalleryEffect.ShowMessage(res.message))
-                AppResult.Loading -> Unit
-            }
-        }
-    }
-
-    fun clearBatchRecipeOverride() {
-        if (_uiState.value.batchExportState.isRunning) return
-        batchRecipePxeJson = null
-        savedStateHandle[KEY_BATCH_RECIPE_JSON] = null
-        savedStateHandle[KEY_BATCH_RECIPE_LABEL] = null
-        savedStateHandle[KEY_BATCH_RECIPE_MODE] = BatchExportRecipeMode.PHOTO_SAVED_DRAFT_OR_DEFAULT.name
-        _uiState.update {
-            it.copy(
-                batchRecipeMode = BatchExportRecipeMode.PHOTO_SAVED_DRAFT_OR_DEFAULT,
-                batchRecipeLabel = null
-            )
-        }
-    }
-
-    fun selectExportPreset(preset: ExportPresetProfile) {
-        if (_uiState.value.batchExportState.isRunning) return
-        val nextOpts = preset.toExportOptions().copy(namingConfig = _uiState.value.exportOptions.namingConfig)
-        _uiState.update { it.copy(activePreset = preset, exportOptions = nextOpts) }
-        viewModelScope.launch {
-            settingsRepository.saveExportPreferences(preset.id, nextOpts)
-        }
-    }
-
-    fun updateExportOptions(transform: (ExportOptions) -> ExportOptions) {
-        if (_uiState.value.batchExportState.isRunning) return
-        val next = _uiState.value.exportOptions.withManualMutation(transform)
-        val matched = ExportPresetProfile.matchBuiltIn(next)
-        _uiState.update { it.copy(activePreset = matched, exportOptions = next) }
-        viewModelScope.launch {
-            settingsRepository.saveExportPreferences(matched?.id, next)
-        }
-    }
-
-    fun startBatchExport() {
-        val state = _uiState.value
-        if (state.batchExportState.isRunning) return
-        val selectedUris = state.selectedPhotoUris
-        if (selectedUris.isEmpty()) {
-            _effects.tryEmit(GalleryEffect.ShowMessage("Select photos to batch export"))
-            return
-        }
-
-        val photoMap = (rawLibrary + state.displayedPhotos).associateBy { it.uriString }
-        val recipeOverride = if (state.batchRecipeMode == BatchExportRecipeMode.APPLY_SHARED_GRAPH) {
-            batchRecipePxeJson
-        } else {
-            null
-        }
-        val queuedItems = selectedUris.mapIndexed { idx, uriStr ->
-            val asset = photoMap[uriStr]
-            BatchExportItemInput(
-                itemId = "gal_batch_$idx",
-                sourceUriString = uriStr,
-                displayName = asset?.displayName ?: "Photo_${idx + 1}.jpg",
-                overrideRecipePxeJson = recipeOverride
-            )
-        }
-
-        val options = state.exportOptions.sanitized()
-        val token = batchGen.advance()
-        val batchId = "gal_${System.currentTimeMillis() % 1_000_000}_$token"
-        batchJob?.cancel()
-        batchJob = viewModelScope.launch {
-            try {
-                val hw = hardwareProfileInspector.ensureProbed()
-                if (!batchGen.isCurrent(token)) return@launch
-
-                val summary = batchExportEngine.runBatch(
-                    items = queuedItems,
-                    options = options,
-                    hardwareProfile = hw,
-                    batchId = batchId,
-                    defaultGraphProvider = { input ->
-                        val draft = projectDraftRepository.getDraftByUri(input.sourceUriString)
-                        val decoded = draft?.graphJson?.let { raw ->
-                            PxeIntegrityEngine.decodeWithIntegrityRecovery(raw, input.sourceUriString).document?.graph
-                        }
-                        decoded ?: EditGraph.defaultStudioGraph(input.sourceUriString)
-                    },
-                    onProgress = { progress ->
-                        if (batchGen.isCurrent(token)) {
-                            _uiState.update { it.copy(batchExportState = progress) }
-                        }
-                    },
-                    onItemCompleted = { itemResult ->
-                        withContext(NonCancellable) {
-                            exportHistoryRepository.recordBatchItem(
-                                batchId = batchId,
-                                options = options,
-                                item = itemResult
-                            )
-                        }
-                    }
-                )
-                if (batchGen.isCurrent(token)) {
-                    _effects.emit(
-                        GalleryEffect.ShowMessage(
-                            "Batch complete: ${summary.succeededCount} saved" +
-                                if (summary.failedCount > 0) ", ${summary.failedCount} failed" else ""
-                        )
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            }
-        }
-    }
-
-    fun cancelBatchExport() {
-        if (!_uiState.value.batchExportState.isRunning) return
-        batchJob?.cancel()
-        batchJob = null
-        _effects.tryEmit(GalleryEffect.ShowMessage("Batch export cancelled"))
-    }
-
-    fun openExportHistorySheet() {
-        savedStateHandle[KEY_HISTORY_SHEET_VISIBLE] = true
-        _uiState.update { it.copy(isHistorySheetVisible = true) }
-    }
-
-    fun dismissExportHistorySheet() {
-        savedStateHandle[KEY_HISTORY_SHEET_VISIBLE] = false
-        _uiState.update { it.copy(isHistorySheetVisible = false) }
-    }
-
-    fun selectHistoryFilter(filter: ExportHistoryFilter) {
-        savedStateHandle[KEY_HISTORY_FILTER] = filter.name
-        _uiState.update { it.copy(historyFilter = filter) }
-    }
-
-    fun deleteExportHistoryEntry(id: Long) {
-        viewModelScope.launch {
-            exportHistoryRepository.deleteEntry(id)
-        }
-    }
-
-    fun clearExportHistory() {
-        viewModelScope.launch {
-            exportHistoryRepository.clearHistory()
-        }
-    }
-
-    fun resolvedQueuedBatchItems(): List<BatchExportItemInput> {
-        val state = _uiState.value
-        val photoMap = (rawLibrary + state.displayedPhotos).associateBy { it.uriString }
-        return state.selectedPhotoUris.mapIndexed { idx, uriStr ->
-            val asset = photoMap[uriStr]
-            BatchExportItemInput(
-                itemId = "gal_batch_$idx",
-                sourceUriString = uriStr,
-                displayName = asset?.displayName ?: "Photo_${idx + 1}.jpg",
-                overrideRecipePxeJson = if (state.batchRecipeMode == BatchExportRecipeMode.APPLY_SHARED_GRAPH) {
-                    batchRecipePxeJson
-                } else {
-                    null
-                }
-            )
-        }
-    }
+    fun openBatchExportSheet() = projectAndBatchController.openBatchExportSheet()
+    fun dismissBatchExportSheet() = projectAndBatchController.dismissBatchExportSheet()
+    fun setBatchRecipeMode(mode: BatchExportRecipeMode) = projectAndBatchController.setBatchRecipeMode(mode)
+    fun importPxeRecipeForBatch(uri: Uri?) = projectAndBatchController.importPxeRecipeForBatch(uri)
+    fun clearBatchRecipeOverride() = projectAndBatchController.clearBatchRecipeOverride()
+    fun selectExportPreset(preset: ExportPresetProfile) = projectAndBatchController.selectExportPreset(preset)
+    fun updateExportOptions(transform: (ExportOptions) -> ExportOptions) =
+        projectAndBatchController.updateExportOptions(transform)
+    fun startBatchExport() = projectAndBatchController.startBatchExport(rawLibrary)
+    fun cancelBatchExport() = projectAndBatchController.cancelBatchExport()
+    fun openExportHistorySheet() = projectAndBatchController.openExportHistorySheet()
+    fun dismissExportHistorySheet() = projectAndBatchController.dismissExportHistorySheet()
+    fun selectHistoryFilter(filter: ExportHistoryFilter) = projectAndBatchController.selectHistoryFilter(filter)
+    fun deleteExportHistoryEntry(id: Long) = projectAndBatchController.deleteExportHistoryEntry(id)
+    fun clearExportHistory() = projectAndBatchController.clearExportHistory()
+    fun resolvedQueuedBatchItems(): List<BatchExportItemInput> =
+        projectAndBatchController.resolvedQueuedBatchItems(rawLibrary)
 
     fun onSafDocumentPicked(uri: Uri?) {
         if (uri == null) return
@@ -975,7 +667,7 @@ class GalleryViewModel(
     private fun startObservingMediaStore() {
         if (mediaObserverJob?.isActive == true) return
         mediaObserverJob = viewModelScope.launch {
-            mediaRepository.observeLibraryChanges().collect {
+            mediaRepository.observeLibraryChanges().collectLatest {
                 refreshLibrary()
             }
         }
@@ -987,17 +679,15 @@ class GalleryViewModel(
     }
 
     override fun onCleared() {
+        loadLibraryGen.advance()
         filterGen.advance()
         exifGen.advance()
-        batchGen.advance()
+        projectAndBatchController.clear()
         stopObservingMediaStore()
         loadLibraryJob?.cancel()
         searchDebounceJob?.cancel()
-        auditProjectsJob?.cancel()
         filterJob?.cancel()
         exifJob?.cancel()
-        batchJob?.cancel()
-        importPxeJob?.cancel()
         super.onCleared()
     }
 
@@ -1016,13 +706,6 @@ class GalleryViewModel(
         private const val KEY_HAS_REQUESTED_PERM = "gallery_has_requested_permission"
         private const val KEY_SELECTION_MODE = "gallery_selection_mode"
         private const val KEY_SELECTED_URIS = "gallery_selected_uris"
-        private const val KEY_BATCH_SHEET_VISIBLE = "gallery_batch_sheet_visible"
-        private const val KEY_HISTORY_SHEET_VISIBLE = "gallery_history_sheet_visible"
-        private const val KEY_HISTORY_FILTER = "gallery_history_filter"
-        private const val KEY_BATCH_RECIPE_MODE = "gallery_batch_recipe_mode"
-        private const val KEY_BATCH_RECIPE_LABEL = "gallery_batch_recipe_label"
-        private const val KEY_BATCH_RECIPE_JSON = "gallery_batch_recipe_json"
-        private const val KEY_PENDING_RELINK_URI = "gallery_pending_relink_uri"
 
         fun provideFactory(
             mediaRepository: MediaRepository,

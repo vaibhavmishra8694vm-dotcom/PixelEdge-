@@ -79,6 +79,7 @@ class OffscreenTileRenderer(
      * compiles all shaders once, and automatically tears down every GL/EGL/thread resource in `finally`.
      */
     suspend fun <T> withExportSession(
+        budget: TileMemoryBudget? = null,
         block: suspend (TileRenderSession) -> AppResult<T>
     ): AppResult<T> {
         val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -87,7 +88,7 @@ class OffscreenTileRenderer(
         val glDispatcher = executor.asCoroutineDispatcher()
         return try {
             withContext(glDispatcher) {
-                when (val openRes = openSessionInternal()) {
+                when (val openRes = openSessionInternal(budget)) {
                     is AppResult.Success -> {
                         val session = openRes.data
                         try {
@@ -102,11 +103,11 @@ class OffscreenTileRenderer(
             }
         } finally {
             runCatching { glDispatcher.close() }
-            runCatching { executor.shutdown() }
+            runCatching { executor.shutdownNow() }
         }
     }
 
-    private fun openSessionInternal(): AppResult<TileRenderSession> {
+    private fun openSessionInternal(budget: TileMemoryBudget? = null): AppResult<TileRenderSession> {
         var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
         var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         var surface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -189,7 +190,8 @@ class OffscreenTileRenderer(
                     pass1 = pass1,
                     maskPass = maskPass,
                     nodePass = nodePass,
-                    pass2 = pass2
+                    pass2 = pass2,
+                    budget = budget
                 )
             )
         } catch (t: Throwable) {
@@ -223,14 +225,25 @@ class OffscreenTileRenderer(
         private val pass1: GlShaderProgram,
         private val maskPass: GlShaderProgram,
         private val nodePass: GlShaderProgram,
-        private val pass2: GlShaderProgram
+        private val pass2: GlShaderProgram,
+        budget: TileMemoryBudget? = null
     ) : AutoCloseable {
 
-        private val fboPool = GlFramebufferPool(maxCapacity = 5)
-        private val maskComposer = GlMaskComposer(maxCachedMaskFbos = 6)
+        private val fboPool = GlFramebufferPool(
+            maxCapacity = (budget?.maxCachedFbos ?: 4).coerceAtLeast(4),
+            maxMemoryBytes = budget?.maxFboPoolBytes ?: 96L * 1024L * 1024L
+        )
+        private val maskComposer = GlMaskComposer(
+            maxCachedMaskFbos = (budget?.maxCachedFbos ?: 4).coerceAtLeast(4),
+            maxMemoryBytes = ((budget?.maxFboPoolBytes ?: 96L * 1024L * 1024L) / 2L)
+                .coerceAtLeast(16L * 1024L * 1024L),
+            maxMaskEntries = budget?.maxMaskCacheEntries ?: 6,
+            maxTextureEdgePx = budget?.maxMaskTexEdgePx ?: 512
+        )
         private val curveLutTex = GlCurveLutTexture()
         private val dirtyTracker = EditGraphDirtyTracker<Unit>(maxCacheEntries = 8)
         private val quad: FloatBuffer = createIdentityQuad()
+        private var readbackPixelBuffer: ByteBuffer? = null
         private var closed = false
 
         fun compileGraphPlan(
@@ -500,7 +513,10 @@ class OffscreenTileRenderer(
 
                 val coreW = tileSpec.coreRect.width.coerceIn(1, outTileW - tileSpec.insetLeft)
                 val coreH = tileSpec.coreRect.height.coerceIn(1, outTileH - tileSpec.insetTop)
-                val pixelBuf = ByteBuffer.allocateDirect(coreW * coreH * 4).order(ByteOrder.nativeOrder())
+                val requiredBytes = coreW * coreH * 4
+                val pixelBuf = acquireReadbackBuffer(requiredBytes)
+                pixelBuf.clear()
+                pixelBuf.limit(requiredBytes)
                 GLES30.glReadPixels(
                     tileSpec.insetLeft,
                     tileSpec.insetTop,
@@ -530,9 +546,20 @@ class OffscreenTileRenderer(
             }
         }
 
+        private fun acquireReadbackBuffer(requiredBytes: Int): ByteBuffer {
+            val existing = readbackPixelBuffer
+            if (existing != null && existing.capacity() >= requiredBytes) {
+                return existing
+            }
+            return ByteBuffer.allocateDirect(requiredBytes)
+                .order(ByteOrder.nativeOrder())
+                .also { readbackPixelBuffer = it }
+        }
+
         override fun close() {
             if (closed) return
             closed = true
+            readbackPixelBuffer = null
             runCatching {
                 EGL14.eglMakeCurrent(display, surface, surface, eglContext)
                 curveLutTex.release()

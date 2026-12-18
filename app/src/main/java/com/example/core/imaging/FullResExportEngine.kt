@@ -20,6 +20,7 @@ import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.UriFileHelper
 import com.example.core.gpu.GeometrySourceWindowUv
+import com.example.core.gpu.MemoryPressureTier
 import com.example.core.gpu.OffscreenTileRenderer
 import com.example.core.gpu.PixelRect
 import com.example.core.gpu.TileMemoryBudget
@@ -27,6 +28,7 @@ import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeKind
 import com.example.core.ml.DeviceHardwareProfile
+import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.ExportFileWriter
 import com.example.domain.model.ImageFormat
 import kotlinx.coroutines.CancellationException
@@ -81,7 +83,8 @@ class FullResExportEngine(
     private val context: Context,
     private val dispatchers: DispatcherProvider,
     private val offscreenTileRenderer: OffscreenTileRenderer,
-    private val exportFileWriter: ExportFileWriter
+    private val exportFileWriter: ExportFileWriter,
+    private val hardwareProfileInspector: HardwareProfileInspector? = null
 ) : BatchSingleItemExporter {
 
     override suspend fun exportPhoto(
@@ -209,7 +212,13 @@ class FullResExportEngine(
                 graph = preparedGraph,
                 scaleMode = cleanOptions.scaleMode
             )
-            val budget = TilePyramidScheduler.computeBudget(hardwareProfile)
+            val liveProfile = hardwareProfileInspector?.refreshMemorySnapshot() ?: hardwareProfile
+            val liveTier = if (liveProfile.memory.isLowMemory) {
+                MemoryPressureTier.LOW_MEMORY
+            } else {
+                MemoryPressureTier.NONE
+            }
+            val budget = TilePyramidScheduler.computeBudget(liveProfile, liveTier)
             val tileGrid = TilePyramidScheduler.buildTileGridPlan(
                 imageWidth = dimPlan.outputWidth,
                 imageHeight = dimPlan.outputHeight,
@@ -232,7 +241,11 @@ class FullResExportEngine(
             )
 
             regionSource = withContext(dispatchers.io) {
-                openSourceAccessor(sourceUri, sourceInfo)
+                openSourceAccessor(
+                    uri = sourceUri,
+                    info = sourceInfo,
+                    fallbackMaxDim = if (budget.tileSizePx <= 512) 2560 else 4096
+                )
             }
 
             outputBitmap = createExportOutputBitmap(
@@ -267,7 +280,7 @@ class FullResExportEngine(
                 }
 
             val totalTiles = tileGrid.tileCount
-            val renderResult = offscreenTileRenderer.withExportSession { session ->
+            val renderResult = offscreenTileRenderer.withExportSession(budget = budget) { session ->
                 val compiledPlan = session.compileGraphPlan(
                     editGraph = preparedGraph,
                     fullImageWidth = dimPlan.outputWidth,
@@ -670,7 +683,11 @@ class FullResExportEngine(
         )
     }
 
-    private fun openSourceAccessor(uri: Uri, info: ProbedSourceInfo): ExportSourceAccessor {
+    private fun openSourceAccessor(
+        uri: Uri,
+        info: ProbedSourceInfo,
+        fallbackMaxDim: Int = 4096
+    ): ExportSourceAccessor {
         val regionDecoder: BitmapRegionDecoder? = if (!info.format.isRaw) {
             createRegionDecoder(uri)
         } else {
@@ -679,7 +696,7 @@ class FullResExportEngine(
         if (regionDecoder != null) {
             return RegionDecoderAccessor(regionDecoder, info)
         }
-        val fullFallback = decodeFullOrientedFallback(uri, maxAllowedDim = 4096)
+        val fullFallback = decodeFullOrientedFallback(uri, maxAllowedDim = fallbackMaxDim.coerceIn(1024, 4096))
         return FullBitmapFallbackAccessor(fullFallback, info)
     }
 

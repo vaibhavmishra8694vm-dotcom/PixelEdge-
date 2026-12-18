@@ -23,7 +23,7 @@ object StudioSelectiveShaders {
             float l = max(0.4122214708 * s.r + 0.5363325363 * s.g + 0.0514459929 * s.b, 0.0);
             float m = max(0.2119034982 * s.r + 0.6806995451 * s.g + 0.1073969566 * s.b, 0.0);
             float q = max(0.0883024619 * s.r + 0.2817188376 * s.g + 0.6299787005 * s.b, 0.0);
-            vec3 lms = pow(vec3(l, m, q), vec3(1.0 / 3.0));
+            vec3 lms = pow(max(vec3(l, m, q), vec3(1e-6)), vec3(1.0 / 3.0));
             return vec3(
                 0.2104542553 * lms.x + 0.7936177850 * lms.y - 0.0040720468 * lms.z,
                 1.9779984951 * lms.x - 2.4285922050 * lms.y + 0.4505937099 * lms.z,
@@ -92,11 +92,11 @@ object StudioSelectiveShaders {
                         cachedMedBlur = sampleRing8(vTexCoord, uTexelSize * 2.5);
                         ringSampled = true;
                     }
-                    float basePercL = pow(max(luma(max(rgb, vec3(0.0))), 0.0), 0.45);
-                    float pinPercL = pow(max(luma(pinRgb), 0.0), 0.45);
+                    float basePercL = pow(max(luma(max(rgb, vec3(0.0))), 1e-6), 0.45);
+                    float pinPercL = pow(max(luma(pinRgb), 1e-6), 0.45);
                     float detail = basePercL - cachedMedBlur;
                     float softDetail = detail / (1.0 + abs(detail) * 2.4);
-                    float targetPercL = max(pinPercL + softDetail * adj.w * 0.85, 0.0);
+                    float targetPercL = max(pinPercL + softDetail * adj.w * 0.85, 1e-6);
                     float sGain = clamp(pow(targetPercL / max(pinPercL, 0.0001), 2.2222), 0.35, 2.5);
                     pinRgb = max(pinRgb * sGain, vec3(0.0));
                 }

@@ -48,6 +48,23 @@ class HardwareProfileInspector(
         return probeInternal()
     }
 
+    /**
+     * Fast, zero-GL-overhead refresh of [MemoryProfile] used before high-res/batch exports and
+     * during [android.content.ComponentCallbacks2.onTrimMemory] callbacks.
+     */
+    suspend fun refreshMemorySnapshot(): DeviceHardwareProfile = mutex.withLock {
+        val current = _profile.value ?: return@withLock probeInternal()
+        return withContext(dispatchers.default) {
+            val freshMem = readMemoryProfile(current.gpu.maxTextureSize)
+            val updated = current.copy(
+                memory = freshMem,
+                probedAtMillis = System.currentTimeMillis()
+            )
+            _profile.value = updated
+            updated
+        }
+    }
+
     private suspend fun probeInternal(): DeviceHardwareProfile = withContext(dispatchers.default) {
         val gpu = gpuDetector.probe()
         val memory = readMemoryProfile(gpu.maxTextureSize)

@@ -102,7 +102,11 @@ fun EditorHealingQuickBar(
                 )
 
                 Text(
-                    text = if (spotCount == 1) "1 SPOT" else "$spotCount SPOTS",
+                    text = if (spotCount == 1) {
+                        stringResource(R.string.editor_heal_spot_single)
+                    } else {
+                        stringResource(R.string.editor_heal_spot_plural, spotCount)
+                    },
                     style = MonoBadgeStyle,
                     color = if (spotCount > 0) Color(0xFFE5E7EB) else Color(0xFF7B8394),
                     modifier = Modifier
@@ -249,7 +253,7 @@ private fun BrushStepperControl(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Remove,
-                contentDescription = "Decrease $label",
+                contentDescription = stringResource(R.string.action_decrease_param, label),
                 tint = Color(0xFFE5E7EB),
                 modifier = Modifier.size(15.dp)
             )
@@ -281,7 +285,7 @@ private fun BrushStepperControl(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
-                contentDescription = "Increase $label",
+                contentDescription = stringResource(R.string.action_increase_param, label),
                 tint = Color(0xFFE5E7EB),
                 modifier = Modifier.size(15.dp)
             )

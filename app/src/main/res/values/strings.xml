@@ -403,4 +403,19 @@
     <string name="settings_hw_supported">Supported</string>
     <string name="settings_hw_unavailable">Unavailable</string>
     <string name="settings_privacy_badge">Offline-Only Build • Zero Network Permissions</string>
+    <string name="settings_refresh_hardware">Refresh hardware probe</string>
+
+    <!-- Phase 9 Accessibility & Canvas HUD -->
+    <string name="gallery_switch_layout">Switch layout</string>
+    <string name="gallery_item_selected">Selected</string>
+    <string name="editor_tool_hub_count">%1$d GPU TOOLS</string>
+    <string name="editor_snapshot_default_name">Snapshot</string>
+    <string name="editor_look_neutral_tag">NEUTRAL</string>
+    <string name="editor_look_custom_tag">CUSTOM</string>
+    <string name="editor_look_raw_tag">RAW</string>
+    <string name="editor_curves_badge">CURVES</string>
+    <string name="action_decrease_param">Decrease %1$s</string>
+    <string name="action_increase_param">Increase %1$s</string>
+    <string name="editor_heal_spot_single">1 SPOT</string>
+    <string name="editor_heal_spot_plural">%1$d SPOTS</string>
 </resources>

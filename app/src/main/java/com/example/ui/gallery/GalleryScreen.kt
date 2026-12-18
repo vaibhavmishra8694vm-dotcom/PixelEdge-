@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -99,7 +100,7 @@ fun GalleryScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val snackbarHostState = remember { SnackbarHostState() }
-    var showSortSheet by remember { mutableStateOf(false) }
+    var showSortSheet by rememberSaveable { mutableStateOf(false) }
 
     val requiredPermissions = remember { MediaPermissionHelper.requiredPermissionsForApi() }
 
@@ -271,7 +272,7 @@ fun GalleryScreen(
                                             } else {
                                                 Icons.Rounded.GridView
                                             },
-                                            contentDescription = "Switch layout"
+                                            contentDescription = stringResource(R.string.gallery_switch_layout)
                                         )
                                     }
                                     IconButton(

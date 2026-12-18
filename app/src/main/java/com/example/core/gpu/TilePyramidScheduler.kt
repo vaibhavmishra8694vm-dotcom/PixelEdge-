@@ -7,13 +7,47 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
+enum class MemoryPressureTier {
+    NONE,
+    MODERATE,
+    LOW_MEMORY,
+    CRITICAL;
+
+    companion object {
+        // Matches android.content.ComponentCallbacks2 constants without requiring Android framework types
+        private const val TRIM_RUNNING_MODERATE = 5
+        private const val TRIM_RUNNING_LOW = 10
+        private const val TRIM_RUNNING_CRITICAL = 15
+        private const val TRIM_UI_HIDDEN = 20
+        private const val TRIM_BACKGROUND = 40
+        private const val TRIM_MODERATE = 60
+        private const val TRIM_COMPLETE = 80
+
+        fun fromTrimLevel(level: Int): MemoryPressureTier = when {
+            level >= TRIM_COMPLETE || level == TRIM_RUNNING_CRITICAL -> CRITICAL
+            level >= TRIM_BACKGROUND || level == TRIM_RUNNING_LOW -> LOW_MEMORY
+            level >= TRIM_RUNNING_MODERATE || level >= TRIM_UI_HIDDEN -> MODERATE
+            else -> NONE
+        }
+    }
+}
+
+data class CachedGpuResourceFootprint(
+    val key: String,
+    val estimatedBytes: Long
+)
+
 data class TileMemoryBudget(
     val tileSizePx: Int,
     val overlapHaloPx: Int,
     val pyramidMaxPreviewDimPx: Int,
     val maxCachedTextures: Int,
     val maxCachedFbos: Int,
-    val useHalfFloat16Bit: Boolean
+    val useHalfFloat16Bit: Boolean,
+    val maxFboPoolBytes: Long = 96L * 1024L * 1024L,
+    val maxMaskCacheEntries: Int = 6,
+    val maxMaskTexEdgePx: Int = 512,
+    val pressureTier: MemoryPressureTier = MemoryPressureTier.NONE
 )
 
 data class PyramidLevel(
@@ -79,59 +113,146 @@ object TilePyramidScheduler {
 
     private const val BYTES_PER_PIXEL_RGBA16F = 8L
     private const val MIN_PYRAMID_LONG_EDGE = 256
+    private const val MB = 1024L * 1024L
 
-    fun computeBudget(profile: DeviceHardwareProfile): TileMemoryBudget =
-        computeBudget(gpu = profile.gpu, memory = profile.memory)
+    fun computeBudget(
+        profile: DeviceHardwareProfile,
+        pressureTier: MemoryPressureTier = MemoryPressureTier.NONE
+    ): TileMemoryBudget = computeBudget(
+        gpu = profile.gpu,
+        memory = profile.memory,
+        pressureTier = pressureTier
+    )
 
     fun computeBudget(
         gpu: GpuCapabilityProfile,
-        memory: MemoryProfile
+        memory: MemoryProfile,
+        pressureTier: MemoryPressureTier = MemoryPressureTier.NONE
     ): TileMemoryBudget {
         val safeMaxTex = gpu.maxTextureSize.coerceAtLeast(1024)
         val totalGb = memory.totalRamBytes / (1024.0 * 1024.0 * 1024.0)
         val availMb = memory.availableRamBytes / (1024.0 * 1024.0)
+        val criticalLowRam = memory.availableRamBytes > 0L &&
+            ((memory.lowMemoryThresholdBytes > 0L && memory.availableRamBytes <= memory.lowMemoryThresholdBytes) ||
+                availMb <= 320.0)
+        val effectiveTier = when {
+            pressureTier == MemoryPressureTier.CRITICAL || (criticalLowRam && pressureTier != MemoryPressureTier.NONE) ->
+                MemoryPressureTier.CRITICAL
+            else -> pressureTier
+        }
+
         val constrainedMemory = memory.isLowMemory || totalGb < 4.0 || (availMb in 1.0..900.0)
-        val highHeadroom = !constrainedMemory && totalGb >= 8.0 && safeMaxTex >= 8192
+        val highHeadroom = !constrainedMemory &&
+            effectiveTier == MemoryPressureTier.NONE &&
+            totalGb >= 8.0 &&
+            safeMaxTex >= 8192
 
         val rawTile = when {
+            effectiveTier == MemoryPressureTier.CRITICAL -> 256
+            effectiveTier == MemoryPressureTier.LOW_MEMORY -> AppConstants.DEFAULT_TILE_SIZE_LOW_MEM // 512
             constrainedMemory -> AppConstants.DEFAULT_TILE_SIZE_LOW_MEM // 512
+            effectiveTier == MemoryPressureTier.MODERATE -> AppConstants.DEFAULT_TILE_SIZE_STANDARD // 1024
             highHeadroom -> AppConstants.DEFAULT_TILE_SIZE_HIGH_MEM // 2048
             else -> AppConstants.DEFAULT_TILE_SIZE_STANDARD // 1024
         }
         val halo = when {
-            constrainedMemory -> 16
+            constrainedMemory || effectiveTier >= MemoryPressureTier.LOW_MEMORY -> 16
             highHeadroom -> 64
             else -> 32
         }
-        // Guarantee tileSize + 2*halo fits inside GL_MAX_TEXTURE_SIZE
+        // Guarantee tileSize + 2*halo fits inside GL_MAX_TEXTURE_SIZE and halo <= tile/4
         val maxUsableCore = (safeMaxTex - halo * 2).coerceAtLeast(256)
         val clampedTile = min(rawTile, maxUsableCore)
+        val clampedHalo = halo.coerceIn(8, clampedTile / 4)
 
         val previewDim = when {
-            constrainedMemory -> min(1600, safeMaxTex)
+            effectiveTier == MemoryPressureTier.CRITICAL -> min(1280, safeMaxTex)
+            effectiveTier == MemoryPressureTier.LOW_MEMORY || constrainedMemory -> min(1600, safeMaxTex)
+            effectiveTier == MemoryPressureTier.MODERATE -> min(2048, safeMaxTex)
             highHeadroom -> min(3072, safeMaxTex)
             else -> min(2048, safeMaxTex)
         }
 
         val maxTextures = when {
-            constrainedMemory -> 4
+            effectiveTier == MemoryPressureTier.CRITICAL -> 2
+            effectiveTier == MemoryPressureTier.LOW_MEMORY || constrainedMemory -> 4
+            effectiveTier == MemoryPressureTier.MODERATE -> 6
             highHeadroom -> 12
             else -> 8
         }
         val maxFbos = when {
+            effectiveTier == MemoryPressureTier.CRITICAL -> 2
             constrainedMemory -> 2
+            effectiveTier == MemoryPressureTier.LOW_MEMORY -> 3
+            effectiveTier == MemoryPressureTier.MODERATE -> 4
             highHeadroom -> 6
             else -> 4
+        }
+        val maxFboBytes = when {
+            effectiveTier == MemoryPressureTier.CRITICAL -> 24L * MB
+            effectiveTier == MemoryPressureTier.LOW_MEMORY || constrainedMemory -> 48L * MB
+            effectiveTier == MemoryPressureTier.MODERATE -> 80L * MB
+            highHeadroom -> 192L * MB
+            else -> 96L * MB
+        }
+        val maxMaskEntries = when {
+            effectiveTier == MemoryPressureTier.CRITICAL -> 2
+            effectiveTier == MemoryPressureTier.LOW_MEMORY || constrainedMemory -> 4
+            effectiveTier == MemoryPressureTier.MODERATE -> 5
+            highHeadroom -> 8
+            else -> 6
+        }
+        val maxMaskEdge = when {
+            effectiveTier == MemoryPressureTier.CRITICAL -> 256
+            effectiveTier == MemoryPressureTier.LOW_MEMORY || constrainedMemory -> 384
+            highHeadroom -> 512
+            else -> 512
         }
 
         return TileMemoryBudget(
             tileSizePx = clampedTile,
-            overlapHaloPx = halo,
+            overlapHaloPx = clampedHalo,
             pyramidMaxPreviewDimPx = previewDim,
             maxCachedTextures = maxTextures,
             maxCachedFbos = maxFbos,
-            useHalfFloat16Bit = gpu.supports16BitPipeline
+            useHalfFloat16Bit = gpu.supports16BitPipeline,
+            maxFboPoolBytes = maxFboBytes,
+            maxMaskCacheEntries = maxMaskEntries,
+            maxMaskTexEdgePx = min(maxMaskEdge, safeMaxTex),
+            pressureTier = effectiveTier
         )
+    }
+
+    /**
+     * Pure-Kotlin LRU + byte-budget eviction planner used by [GlFramebufferPool].
+     * Iterates oldest-first entries and marks keys to evict until both [maxEntries] and
+     * [maxBytes] headroom are satisfied, never evicting [protectedKeys].
+     */
+    fun selectKeysToEvict(
+        lruEntriesOldestFirst: List<CachedGpuResourceFootprint>,
+        reservedSlots: Int,
+        incomingBytes: Long,
+        maxEntries: Int,
+        maxBytes: Long,
+        protectedKeys: Set<String>
+    ): List<String> {
+        val targetMaxEntries = (maxEntries - reservedSlots.coerceAtLeast(0)).coerceAtLeast(0)
+        val effectiveMaxBytes = maxBytes.coerceAtLeast(0L)
+        var currentCount = lruEntriesOldestFirst.size
+        var currentBytes = lruEntriesOldestFirst.sumOf { it.estimatedBytes.coerceAtLeast(0L) } +
+            incomingBytes.coerceAtLeast(0L)
+
+        val toEvict = ArrayList<String>()
+        for (entry in lruEntriesOldestFirst) {
+            val overCount = currentCount > targetMaxEntries
+            val overBytes = effectiveMaxBytes > 0L && currentBytes > effectiveMaxBytes
+            if (!overCount && !overBytes) break
+            if (entry.key in protectedKeys) continue
+            toEvict.add(entry.key)
+            currentCount--
+            currentBytes -= entry.estimatedBytes.coerceAtLeast(0L)
+        }
+        return toEvict
     }
 
     fun buildPyramidPlan(

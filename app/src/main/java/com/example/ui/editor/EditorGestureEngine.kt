@@ -748,6 +748,15 @@ object EditorGestureEngine {
         )
     }
 
+    fun effectiveHorizontalSweepCanvasWidth(
+        canvasWidthPx: Float,
+        maxReferenceWidthPx: Float
+    ): Float {
+        if (!canvasWidthPx.isFinite() || canvasWidthPx <= 0f) return 1f
+        if (!maxReferenceWidthPx.isFinite() || maxReferenceWidthPx <= 0f) return canvasWidthPx
+        return minOf(canvasWidthPx, maxReferenceWidthPx)
+    }
+
     fun computeHorizontalValue(
         startValue: Float,
         totalDxPx: Float,

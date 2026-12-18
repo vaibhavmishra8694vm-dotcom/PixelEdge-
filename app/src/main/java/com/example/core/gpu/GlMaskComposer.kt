@@ -14,10 +14,36 @@ import kotlin.math.PI
  * feathering, boolean combination, and zero tile seams.
  */
 internal class GlMaskComposer(
-    maxCachedMaskFbos: Int = 6
+    maxCachedMaskFbos: Int = 6,
+    maxMemoryBytes: Long = 48L * 1024L * 1024L,
+    maxMaskEntries: Int = 6,
+    private var maxTextureEdgePx: Int = 512
 ) {
-    private val maskFboPool = GlFramebufferPool(maxCapacity = maxCachedMaskFbos.coerceAtLeast(3))
-    private val brushTextureCache = GlMaskTextureCache(maxEntries = 6)
+    private val maskFboPool = GlFramebufferPool(
+        maxCapacity = maxCachedMaskFbos.coerceAtLeast(3),
+        maxMemoryBytes = maxMemoryBytes.coerceAtLeast(4L * 1024L * 1024L)
+    )
+    private val brushTextureCache = GlMaskTextureCache(maxEntries = maxMaskEntries.coerceAtLeast(1))
+
+    fun updateBudgets(
+        maxFbos: Int,
+        maxMemoryBytes: Long,
+        maxMaskEntries: Int,
+        maxTextureEdgePx: Int
+    ) {
+        maskFboPool.updateBudgets(maxFbos.coerceAtLeast(3), maxMemoryBytes)
+        brushTextureCache.updateMaxEntries(maxMaskEntries.coerceAtLeast(1))
+        this.maxTextureEdgePx = maxTextureEdgePx.coerceIn(128, 1024)
+    }
+
+    fun trimCaches(critical: Boolean) {
+        if (critical) {
+            releaseAll()
+        } else {
+            maskFboPool.trimToMemoryBudget(targetMaxEntries = 2, targetMaxBytes = 16L * 1024L * 1024L)
+            brushTextureCache.trimToMaxEntries(targetMax = 2, clearScratch = true)
+        }
+    }
 
     fun fallbackWhiteTextureId(): Int = brushTextureCache.getFallbackWhiteTextureId()
 
@@ -103,12 +129,16 @@ internal class GlMaskComposer(
 
         for (comp in activeComps) {
             val isTile = uvWidth < 0.999f || uvHeight < 0.999f
+            val cappedEdge = maxTextureEdgePx.coerceIn(128, 512)
             val brushTexId = when (comp) {
                 is MaskComponent.BrushLayer -> {
                     val (bw, bh) = if (isTile) {
-                        w.coerceAtMost(512) to h.coerceAtMost(512)
+                        w.coerceAtMost(cappedEdge) to h.coerceAtMost(cappedEdge)
                     } else {
-                        MaskEngine.computeBrushTextureSize(fullImageAspect, MaskEngine.DEFAULT_BRUSH_TEX_LONG_EDGE)
+                        MaskEngine.computeBrushTextureSize(
+                            fullImageAspect,
+                            minOf(MaskEngine.DEFAULT_BRUSH_TEX_LONG_EDGE, cappedEdge)
+                        )
                     }
                     brushTextureCache.acquireBrushTexture(
                         strokes = comp.strokes,
@@ -124,9 +154,9 @@ internal class GlMaskComposer(
                 }
                 is MaskComponent.SubjectSegmentation -> {
                     val (sw, sh) = if (isTile) {
-                        w.coerceIn(64, 512) to h.coerceIn(64, 512)
+                        w.coerceIn(64, cappedEdge) to h.coerceIn(64, cappedEdge)
                     } else {
-                        MaskEngine.computeBrushTextureSize(fullImageAspect, 256)
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, minOf(256, cappedEdge))
                     }
                     brushTextureCache.acquireSubjectMaskTexture(
                         component = comp,

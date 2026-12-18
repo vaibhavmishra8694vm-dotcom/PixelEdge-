@@ -90,11 +90,16 @@ class PixelEdgeGlRenderer(
     private var maskComposeProgram: GlShaderProgram? = null
     private var nodeEvalProgram: GlShaderProgram? = null
     private var pass2Program: GlShaderProgram? = null
-    private val fboPool = GlFramebufferPool(maxCapacity = maxCachedFbos.coerceAtLeast(3))
+    private val fboPool = GlFramebufferPool(
+        maxCapacity = maxCachedFbos.coerceAtLeast(3),
+        maxMemoryBytes = 96L * 1024L * 1024L
+    )
     private val maskComposer = GlMaskComposer(maxCachedMaskFbos = 6)
     private val curveLutTexture = GlCurveLutTexture()
     private var activeBaseSceneTarget: GlFramebufferTarget? = null
+    private var activeBaseTargetKey: String = SCENE_FBO_KEY
     private var activeFinalSceneTarget: GlFramebufferTarget? = null
+    private var activeFinalTargetKey: String = SCENE_FBO_KEY
     private var activeMaskOverlayTarget: GlFramebufferTarget? = null
 
     private val _telemetry = MutableStateFlow(GpuRenderTelemetry())
@@ -129,11 +134,17 @@ class PixelEdgeGlRenderer(
 
     fun setSourceImage(bitmap: Bitmap, transform: ColorPipelineTransform) {
         synchronized(lock) {
-            pendingBitmap = bitmap
+            pendingBitmap = if (!bitmap.isRecycled) bitmap else null
             colorTransform = transform
             bitmapVersion++
             scenePassDirty = true
             graphDirty = true
+        }
+    }
+
+    fun clearPendingBitmap() {
+        synchronized(lock) {
+            pendingBitmap = null
         }
     }
 
@@ -156,6 +167,19 @@ class PixelEdgeGlRenderer(
 
     fun setSurfaceWideColorGamut(enabled: Boolean) {
         surfaceSupportsWideP3 = enabled
+    }
+
+    fun updateMemoryBudget(budget: TileMemoryBudget) {
+        fboPool.updateBudgets(
+            newMaxCapacity = budget.maxCachedFbos.coerceAtLeast(3),
+            newMaxMemoryBytes = budget.maxFboPoolBytes
+        )
+        maskComposer.updateBudgets(
+            maxFbos = budget.maxCachedFbos.coerceAtLeast(3),
+            maxMemoryBytes = (budget.maxFboPoolBytes / 2L).coerceAtLeast(16L * 1024L * 1024L),
+            maxMaskEntries = budget.maxMaskCacheEntries,
+            maxTextureEdgePx = budget.maxMaskTexEdgePx
+        )
     }
 
     fun updateViewportTransform(scale: Float, panPixelsX: Float, panPixelsY: Float) {
@@ -302,6 +326,7 @@ class PixelEdgeGlRenderer(
                 protectedKeys = setOf(SCENE_FBO_KEY)
             ) ?: return
             activeBaseSceneTarget = baseFbo
+            activeBaseTargetKey = SCENE_FBO_KEY
             executeSceneLinearPass(p1, baseFbo, activeTransform)
             synchronized(lock) { scenePassDirty = false }
         }
@@ -376,6 +401,7 @@ class PixelEdgeGlRenderer(
                 }
             }
             activeFinalSceneTarget = currentTarget
+            activeFinalTargetKey = currentProtectedKey
 
             // Compose live translucent ruby/amber mask overlay using the scene entering the overlay node
             val overlayStack = if (overlayEnabled && !bypassOriginal && overlayNodeId != null) {
@@ -429,23 +455,53 @@ class PixelEdgeGlRenderer(
     }
 
     fun trimGpuCaches(critical: Boolean) {
-        fboPool.releaseAll()
-        maskComposer.releaseAll()
-        activeBaseSceneTarget = null
-        activeFinalSceneTarget = null
-        activeMaskOverlayTarget = null
-        graphDirtyTracker.invalidateAll()
-        synchronized(lock) {
-            scenePassDirty = true
-            graphDirty = true
-        }
-        if (critical && sourceTextureId != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
-            sourceTextureId = 0
-            uploadedBitmapVersion = -1L
-        }
-        if (critical) {
-            curveLutTexture.release()
+        trimGpuCaches(if (critical) MemoryPressureTier.CRITICAL else MemoryPressureTier.MODERATE)
+    }
+
+    fun trimGpuCaches(tier: MemoryPressureTier) {
+        when (tier) {
+            MemoryPressureTier.CRITICAL -> {
+                fboPool.releaseAll()
+                maskComposer.trimCaches(critical = true)
+                activeBaseSceneTarget = null
+                activeFinalSceneTarget = null
+                activeMaskOverlayTarget = null
+                graphDirtyTracker.invalidateAll()
+                synchronized(lock) {
+                    scenePassDirty = true
+                    graphDirty = true
+                }
+                if (sourceTextureId != 0) {
+                    GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+                    sourceTextureId = 0
+                    uploadedBitmapVersion = -1L
+                }
+                curveLutTexture.release()
+            }
+            MemoryPressureTier.LOW_MEMORY -> {
+                fboPool.releaseAll()
+                maskComposer.trimCaches(critical = true)
+                activeBaseSceneTarget = null
+                activeFinalSceneTarget = null
+                activeMaskOverlayTarget = null
+                graphDirtyTracker.invalidateAll()
+                synchronized(lock) {
+                    scenePassDirty = true
+                    graphDirty = true
+                }
+            }
+            MemoryPressureTier.MODERATE -> {
+                // Shed idle cached intermediate FBOs while keeping active base/final FBOs if present
+                val protected = setOf(activeBaseTargetKey, activeFinalTargetKey)
+                fboPool.trimToMemoryBudget(
+                    targetMaxEntries = 2,
+                    targetMaxBytes = 32L * 1024L * 1024L,
+                    protectedKeys = protected
+                )
+                maskComposer.trimCaches(critical = false)
+                activeMaskOverlayTarget = null
+            }
+            MemoryPressureTier.NONE -> Unit
         }
     }
 
@@ -480,22 +536,30 @@ class PixelEdgeGlRenderer(
 
     private fun uploadSourceTexture(bitmap: Bitmap): Boolean {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
-        if (sourceTextureId == 0) {
-            val ids = IntArray(1)
-            GLES30.glGenTextures(1, ids, 0)
-            sourceTextureId = ids[0]
-        }
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        val texWidth = bitmap.width
+        val texHeight = bitmap.height
+        return try {
+            if (sourceTextureId == 0) {
+                val ids = IntArray(1)
+                GLES30.glGenTextures(1, ids, 0)
+                sourceTextureId = ids[0]
+            }
+            if (sourceTextureId == 0 || bitmap.isRecycled) return false
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
-        sourceWidth = bitmap.width
-        sourceHeight = bitmap.height
-        return true
+            sourceWidth = texWidth
+            sourceHeight = texHeight
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Skipped GPU source upload: ${t.localizedMessage ?: "bitmap unavailable"}")
+            false
+        }
     }
 
     private fun executeSceneLinearPass(

@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -38,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -86,6 +90,8 @@ fun EditorFloatingTopBar(
     modifier: Modifier = Modifier
 ) {
     val compareContentDesc = stringResource(R.string.editor_hold_compare)
+    val latestHoldCompareChanged = rememberUpdatedState(onHoldCompareChanged)
+    val latestToggleCompare = rememberUpdatedState(onToggleCompare)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -104,7 +110,10 @@ fun EditorFloatingTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
                 IconButton(
                     onClick = onNavigateBack,
                     modifier = Modifier.testTag("editor_back_button")
@@ -147,6 +156,7 @@ fun EditorFloatingTopBar(
                             border = BorderStroke(1.dp, Color(0xFF282E3B)),
                             modifier = Modifier
                                 .padding(start = 4.dp)
+                                .weight(1f, fill = false)
                                 .testTag("editor_draft_status_pill")
                         ) {
                             Text(
@@ -164,6 +174,7 @@ fun EditorFloatingTopBar(
                                     Color(0xFF9AA2B1)
                                 },
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -181,16 +192,16 @@ fun EditorFloatingTopBar(
                                 contentDescription = compareContentDesc
                                 role = Role.Button
                                 onClick {
-                                    onToggleCompare()
+                                    latestToggleCompare.value()
                                     true
                                 }
                             }
                             .pointerInput(Unit) {
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
-                                    onHoldCompareChanged(true)
+                                    latestHoldCompareChanged.value(true)
                                     waitForUpOrCancellation()
-                                    onHoldCompareChanged(false)
+                                    latestHoldCompareChanged.value(false)
                                 }
                             }
                             .testTag("editor_hold_compare_button"),
@@ -382,12 +393,10 @@ fun EditorFloatingParamPill(
                         modifier = Modifier.testTag("editor_active_param_value")
                     )
                     if (isModified && !isDragging) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         IconButton(
                             onClick = onResetParam,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("editor_reset_active_param_button")
+                            modifier = Modifier.testTag("editor_reset_active_param_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.RestartAlt,
@@ -462,10 +471,13 @@ fun EditorVerticalParamSelectorOverlay(
         border = BorderStroke(1.dp, Color(0xFF333B4D)),
         modifier = modifier
             .widthIn(min = 224.dp, max = 280.dp)
+            .heightIn(max = 320.dp)
             .testTag("editor_vertical_param_menu")
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 8.dp, horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -647,10 +659,13 @@ fun EditorVerticalLookSelectorOverlay(
         border = BorderStroke(1.dp, Color(0xFF333B4D)),
         modifier = modifier
             .widthIn(min = 232.dp, max = 290.dp)
+            .heightIn(max = 320.dp)
             .testTag("editor_vertical_look_menu")
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 8.dp, horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -667,10 +682,14 @@ fun EditorVerticalLookSelectorOverlay(
                     looks[idx - 1].name
                 }
                 val itemTag = if (idx == 0) {
-                    "NEUTRAL"
+                    stringResource(R.string.editor_look_neutral_tag)
                 } else {
                     val look = looks[idx - 1]
-                    if (look.isBuiltIn) look.category.label.uppercase() else "CUSTOM"
+                    if (look.isBuiltIn) {
+                        look.category.label.uppercase()
+                    } else {
+                        stringResource(R.string.editor_look_custom_tag)
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),

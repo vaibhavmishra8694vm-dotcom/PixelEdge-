@@ -3,12 +3,13 @@ package com.example.core.imaging
 import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.graph.EditGraph
-import com.example.core.graph.PxeRecipeCodec
+import com.example.core.graph.PxeIntegrityEngine
 import com.example.core.ml.DeviceHardwareProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -27,6 +28,7 @@ class BatchExportEngine(
         options: ExportOptions,
         hardwareProfile: DeviceHardwareProfile,
         batchId: String = "batch_${UUID.randomUUID().toString().take(8)}",
+        hardwareProfileProvider: (suspend () -> DeviceHardwareProfile)? = null,
         defaultGraphProvider: suspend (BatchExportItemInput) -> EditGraph = { input ->
             EditGraph.defaultStudioGraph(input.sourceUriString)
         },
@@ -136,12 +138,14 @@ class BatchExportEngine(
                         )
                     }
                     is AppResult.Success -> {
+                        val activeProfile = runCatching { hardwareProfileProvider?.invoke() }.getOrNull()
+                            ?: hardwareProfile
                         val exportRes = singleItemExporter.exportPhoto(
                             sourceUriString = input.sourceUriString,
                             sourceDisplayName = input.displayName,
                             graph = resolvedGraph.data,
                             options = cleanOptions,
-                            hardwareProfile = hardwareProfile,
+                            hardwareProfile = activeProfile,
                             itemSequence = cleanOptions.namingConfig.sequenceStart + index,
                             timestampMillis = startMs,
                             onProgress = { itemProgress ->
@@ -270,6 +274,9 @@ class BatchExportEngine(
                     statusMessage = "Completed $completedCount of $total…"
                 )
             )
+            if (index < total - 1) {
+                yield()
+            }
         }
 
         val finalSummary = buildSummary(batchId, workingResults, totalBytes, startMs, wasCancelled = false)
@@ -299,10 +306,12 @@ class BatchExportEngine(
         }
         val recipeJson = input.overrideRecipePxeJson?.takeIf { it.isNotBlank() }
         if (recipeJson != null) {
-            return when (val decoded = PxeRecipeCodec.decode(recipeJson)) {
-                is AppResult.Success -> AppResult.Success(decoded.data.graph.copy(sourceUri = input.sourceUriString))
-                is AppResult.Error -> decoded
-                AppResult.Loading -> AppResult.Error("Invalid .pxe recipe.")
+            val recovery = PxeIntegrityEngine.decodeWithIntegrityRecovery(recipeJson, input.sourceUriString)
+            val recoveredDoc = recovery.document
+            return if (recoveredDoc != null) {
+                AppResult.Success(recoveredDoc.graph.copy(sourceUri = input.sourceUriString))
+            } else {
+                AppResult.Error(recovery.errorMessage?.takeIf { it.isNotBlank() } ?: "Invalid .pxe recipe.")
             }
         }
         val base = defaultGraphProvider(input)

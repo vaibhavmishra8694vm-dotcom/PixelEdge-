@@ -34,6 +34,7 @@ fun Modifier.studioCanvasGestures(
     verticalStepPx: Float,
     doubleTapSlopPx: Float,
     haptic: HapticFeedback,
+    maxHorizontalSweepWidthPx: Float = 0f,
     onViewportChanged: (CanvasViewportState) -> Unit,
     onGestureStarted: (GestureAxisLock) -> Unit,
     onGestureEnded: () -> Unit,
@@ -190,10 +191,14 @@ fun Modifier.studioCanvasGestures(
                     }
                     GestureAxisLock.HORIZONTAL_ADJUST -> {
                         val spec = EditorGestureEngine.LOOK_STRENGTH_SPEC
+                        val sweepWidth = EditorGestureEngine.effectiveHorizontalSweepCanvasWidth(
+                            canvasWidthPx = size.width.toFloat(),
+                            maxReferenceWidthPx = maxHorizontalSweepWidthPx
+                        )
                         val nextVal = EditorGestureEngine.computeHorizontalValue(
                             startValue = dragStartValue,
                             totalDxPx = totalDx - dragStartDx,
-                            canvasWidthPx = size.width.toFloat(),
+                            canvasWidthPx = sweepWidth,
                             spec = spec
                         )
                         if (EditorGestureEngine.crossedDefaultValue(lastAppliedValue, nextVal, spec) ||
@@ -278,10 +283,14 @@ fun Modifier.studioCanvasGestures(
                 }
                 GestureAxisLock.HORIZONTAL_ADJUST -> {
                     val spec = lockedSpec ?: params[liveParamIndex.coerceIn(0, params.lastIndex)]
+                    val sweepWidth = EditorGestureEngine.effectiveHorizontalSweepCanvasWidth(
+                        canvasWidthPx = size.width.toFloat(),
+                        maxReferenceWidthPx = maxHorizontalSweepWidthPx
+                    )
                     val nextVal = EditorGestureEngine.computeHorizontalValue(
                         startValue = dragStartValue,
                         totalDxPx = totalDx - dragStartDx,
-                        canvasWidthPx = size.width.toFloat(),
+                        canvasWidthPx = sweepWidth,
                         spec = spec
                     )
                     if (EditorGestureEngine.crossedDefaultValue(lastAppliedValue, nextVal, spec)) {

@@ -92,21 +92,6 @@ class PixelEdgeContainer(appContext: Context) {
     )
     val presetDocumentStorage = PresetDocumentStorage(appContext, dispatchers)
 
-    val fullResImageDecoder: ImageDecoderContract = FullResImageDecoder(appContext, dispatchers)
-    val pyramidProxyGenerator = PyramidProxyGenerator(appContext, fullResImageDecoder, dispatchers)
-    val offscreenTileRenderer = OffscreenTileRenderer(dispatchers)
-    val exportFileWriter = ExportFileWriter(appContext, dispatchers)
-    val fullResExportEngine = FullResExportEngine(
-        context = appContext,
-        dispatchers = dispatchers,
-        offscreenTileRenderer = offscreenTileRenderer,
-        exportFileWriter = exportFileWriter
-    )
-    val batchExportEngine = BatchExportEngine(
-        dispatchers = dispatchers,
-        singleItemExporter = fullResExportEngine
-    )
-
     private val gpuCapabilityDetector = GpuCapabilityDetector(appContext, dispatchers)
     private val mlDelegateDetector = AndroidMlDelegateDetector(appContext)
 
@@ -117,6 +102,22 @@ class PixelEdgeContainer(appContext: Context) {
         dispatchers = dispatchers
     )
 
+    val fullResImageDecoder: ImageDecoderContract = FullResImageDecoder(appContext, dispatchers)
+    val pyramidProxyGenerator = PyramidProxyGenerator(appContext, fullResImageDecoder, dispatchers)
+    val offscreenTileRenderer = OffscreenTileRenderer(dispatchers)
+    val exportFileWriter = ExportFileWriter(appContext, dispatchers)
+    val fullResExportEngine = FullResExportEngine(
+        context = appContext,
+        dispatchers = dispatchers,
+        offscreenTileRenderer = offscreenTileRenderer,
+        exportFileWriter = exportFileWriter,
+        hardwareProfileInspector = hardwareProfileInspector
+    )
+    val batchExportEngine = BatchExportEngine(
+        dispatchers = dispatchers,
+        singleItemExporter = fullResExportEngine
+    )
+
     private val _memoryPressureEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val memoryPressureEvents: SharedFlow<Int> = _memoryPressureEvents.asSharedFlow()
 
@@ -124,7 +125,7 @@ class PixelEdgeContainer(appContext: Context) {
         thumbnailImageLoader.memoryCache?.trimMemory(level)
         _memoryPressureEvents.tryEmit(level)
         appScope.launch {
-            hardwareProfileInspector.refreshMemoryAndProbe()
+            hardwareProfileInspector.refreshMemorySnapshot()
         }
     }
 }
