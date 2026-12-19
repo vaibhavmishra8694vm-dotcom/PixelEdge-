@@ -45,33 +45,22 @@ jobs:
           -keyalg RSA -keysize 2048 -validity 10000
           -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Restore release key
-        uses: actions/cache@v4
-        with:
-          path: my-upload-key.jks
-          key: pixeledge-release-keystore-v1
-
-      - name: Prepare release key
+      - name: Check release signing secrets
+        id: release_key
         env:
           KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.STORE_PASSWORD }}
           KS_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          if [ -n "$KS_B64" ]; then
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
             echo "$KS_B64" | base64 -d > my-upload-key.jks
-            echo "STORE_PASSWORD=$KS_PASS" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=$KS_PASS" >> $GITHUB_ENV
-            echo "KEY_ALIAS=${KS_ALIAS:-upload}" >> $GITHUB_ENV
+            echo "STORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${KS_ALIAS:-upload}" >> "$GITHUB_ENV"
+            echo "has_release_key=true" >> "$GITHUB_OUTPUT"
           else
-            if [ ! -f my-upload-key.jks ]; then
-              keytool -genkeypair -keystore my-upload-key.jks \
-                -storepass pixeledgerelease123 -alias upload -keypass pixeledgerelease123 \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=PixelEdge,O=PixelEdge,C=IN"
-            fi
-            echo "STORE_PASSWORD=pixeledgerelease123" >> $GITHUB_ENV
-            echo "KEY_PASSWORD=pixeledgerelease123" >> $GITHUB_ENV
-            echo "KEY_ALIAS=upload" >> $GITHUB_ENV
+            echo "::warning::KEYSTORE_BASE64 and/or STORE_PASSWORD secrets are missing. Skipping release APK build and publishing only the debug APK."
+            echo "has_release_key=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build debug APK
@@ -81,6 +70,7 @@ jobs:
           -PciVersionName=1.0.${{ github.run_number }}
 
       - name: Build release APK
+        if: steps.release_key.outputs.has_release_key == 'true'
         run: >
           ./gradlew assembleRelease --no-daemon
           -PciVersionCode=${{ github.run_number }}
@@ -88,15 +78,15 @@ jobs:
 
       - name: Rename APKs
         run: |
-          cp app/build/outputs/apk/release/app-release.apk PixelEdge-v1.0.${{ github.run_number }}-release.apk
           cp app/build/outputs/apk/debug/app-debug.apk PixelEdge-v1.0.${{ github.run_number }}-debug.apk
+          if [ "${{ steps.release_key.outputs.has_release_key }}" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk PixelEdge-v1.0.${{ github.run_number }}-release.apk
+          fi
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: PixelEdge v1.0.${{ github.run_number }}
-          files: |
-            PixelEdge-v1.0.${{ github.run_number }}-release.apk
-            PixelEdge-v1.0.${{ github.run_number }}-debug.apk
-            
+          files: PixelEdge-v1.0.${{ github.run_number }}-*.apk
+

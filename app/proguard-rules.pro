@@ -1,57 +1,66 @@
 # PixelEdge ProGuard / R8 Release Rules
-# Keeps Room entities/DAOs/databases, DataStore, Compose/Lifecycle/SavedStateHandle,
-# non-destructive EditGraph / .pxe / StudioLookPack models, GPU/GLES, EXIF, and Coil intact.
+# Targeted keeps for Room entities/DAOs/projections, LiteRT reflection, enums
+# serialized by name in .pxe / look-pack / DataStore / SavedStateHandle, and GL/Lifecycle callbacks.
 
-# Preserve stack traces, Kotlin metadata, annotations, and generics signatures
+# Preserve stack traces, Kotlin metadata, annotations, and generic signatures
 -keepattributes SourceFile,LineNumberTable
 -keepattributes Signature,InnerClasses,EnclosingMethod
 -keepattributes *Annotation*
--keep class kotlin.Metadata { *; }
 
-# Keep Room database, DAOs, Entities, and Query projection rows
--keep class * extends androidx.room.RoomDatabase
+# Room database, entities, DAOs, annotated query methods, and non-entity projection rows
+-keep class * extends androidx.room.RoomDatabase { *; }
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
 -keepclassmembers class * {
     @androidx.room.* <methods>;
 }
--keep class com.example.data.local.** { *; }
+-keep class com.example.data.local.SnapshotCountRow { *; }
 
-# Keep Jetpack DataStore Preferences
--keep class androidx.datastore.** { *; }
--dontwarn androidx.datastore.**
-
-# Keep Lifecycle, SavedStateHandle, ViewModels, and Factories
+# Keep Lifecycle ViewModel constructors / factories referenced by framework reflection
 -keepclassmembers class * extends androidx.lifecycle.ViewModel {
     <init>(...);
 }
 -keepclassmembers class * implements androidx.lifecycle.ViewModelProvider$Factory {
     <methods>;
 }
--keep class com.example.ui.**$Companion { *; }
--keep class androidx.lifecycle.SavedStateHandle { *; }
 
-# Keep PixelEdge Domain, EditGraph, Imaging, .pxe Recipe & LookPack models
--keep class com.example.domain.model.** { *; }
--keep class com.example.core.graph.** { *; }
--keep class com.example.core.imaging.** { *; }
--keep class com.example.core.gpu.** { *; }
--keep class com.example.core.ml.** { *; }
--keep class com.example.core.ai.** { *; }
--keep class com.google.ai.edge.litert.** { *; }
+# LiteRT classes loaded dynamically via Class.forName in AndroidAiModelLoader.kt
+-keep class com.google.ai.edge.litert.CompiledModel { *; }
+-keep class com.google.ai.edge.litert.CompiledModel$Options { *; }
+-keep enum com.google.ai.edge.litert.Accelerator { *; }
 -dontwarn com.google.ai.edge.litert.**
--dontwarn kotlinx.serialization.**
+
+# Defensive keep for API 29+ thermal / battery-saver queries in AndroidThermalStatusProvider
 -keepclassmembers class android.os.PowerManager {
     public int getCurrentThermalStatus();
     public boolean isPowerSaveMode();
 }
 
-# Keep AndroidX ExifInterface & Coil image pipeline
--keep class androidx.exifinterface.media.ExifInterface { *; }
--keep class coil.** { *; }
--dontwarn coil.**
+# Enums serialized by .name and restored via valueOf() / fromStoredName()
+# (.pxe recipes, studio look/pack codecs, Room export history, DataStore prefs, SavedStateHandle)
+-keep enum com.example.core.graph.EditNodeKind { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.graph.BlendMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.graph.PresetImportConflictStrategy { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.MaskCombineMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.SubjectMaskTarget { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.LookPackCategory { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportFormat { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportScaleMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportColorProfileOption { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportMetadataMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.BatchExportRecipeMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.BatchExportItemStatus { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportHistoryFilter { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.CropAspectRatio { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.CurveChannel { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ColorWheelZone { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.HslBand { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.MaskToolMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.ui.editor.EditorActiveSheet { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.ui.editor.EditorInteractionMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.ui.gallery.GalleryViewMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
 
-# Keep OpenGL ES / EGL surface factories & renderer callbacks
+# OpenGL ES / EGL surface factories & renderer callbacks
 -keepclassmembers class * implements android.opengl.GLSurfaceView$Renderer {
     *;
 }
@@ -59,7 +68,7 @@
     *;
 }
 
-# Keep Kotlin Coroutines & Java NIO / JNI helpers used cleanly by Android runtime
+# Kotlin Coroutines service-loader factories
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.**
