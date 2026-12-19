@@ -1,9 +1,12 @@
 package com.example.ui.editor
 
 import android.net.Uri
+import com.example.core.ai.AiRestorationParams
+import com.example.core.ai.AiRuntimeManager
 import com.example.core.common.AppResult
 import com.example.core.common.MonotonicGeneration
 import com.example.core.graph.EditGraphHistoryManager
+import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.BatchExportProgressState
@@ -310,11 +313,22 @@ internal class EditorExportController(
                 when (result) {
                     is AppResult.Success -> {
                         val exported = result.data
+                        val aiNode = graph.nodes.firstOrNull {
+                            it.kind == EditNodeKind.AI_RESTORE && it.isEnabled
+                        }
+                        val restoreNote = if (aiNode != null && !AiRestorationParams.fromNode(aiNode).isNeutral()) {
+                            val st = uiState.value.aiRestoreState
+                            st.fallbackOrErrorMessage?.takeIf { it.isNotBlank() }
+                                ?: AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+                        } else {
+                            null
+                        }
                         exportHistoryRepository.recordSingleSuccess(
                             sourceUri = photoUriString,
                             sourceDisplayName = ready.displayName,
                             options = options,
-                            result = exported
+                            result = exported,
+                            extraDiagnosticNote = restoreNote
                         )
                         uiState.update {
                             it.copy(

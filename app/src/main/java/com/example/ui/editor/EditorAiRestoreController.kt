@@ -51,13 +51,13 @@ internal class EditorAiRestoreController(
         scope.launch {
             aiRuntimeManager.state.collectLatest { snap ->
                 val badge = when (val st = snap.status) {
-                    is AiRuntimeStatus.Ready -> st.activeDelegate.shortBadge
+                    is AiRuntimeStatus.Ready -> if (st.isMlModel) st.activeDelegate.shortBadge else "CLASSIC"
                     is AiRuntimeStatus.Loading -> st.delegate.shortBadge
                     is AiRuntimeStatus.Error -> "ERR"
                     AiRuntimeStatus.Idle -> stateStore.restoreAiRestoreEngineBadge()
                 }
                 val notice = when (val st = snap.status) {
-                    is AiRuntimeStatus.Ready -> st.fallbackNotice
+                    is AiRuntimeStatus.Ready -> st.fallbackNotice ?: st.engineLabel
                     is AiRuntimeStatus.Error -> st.message
                     else -> null
                 }
@@ -117,13 +117,15 @@ internal class EditorAiRestoreController(
         lifecycleJob = scope.launch {
             when (val res = aiRuntimeManager.ensureLoaded(mode.modelId)) {
                 is AppResult.Success -> {
-                    val delegate = res.data.delegate
+                    val badge = if (res.data.isMlModel) res.data.delegate.shortBadge else "CLASSIC"
+                    val statusLabel = if (res.data.isMlModel) res.data.engineDisplayName else AiRuntimeManager.CLASSIC_FALLBACK_LABEL
                     val budgetSnap = aiRuntimeManager.budgetTracker.snapshot()
-                    stateStore.saveAiRestoreEngineBadge(delegate.shortBadge)
+                    stateStore.saveAiRestoreEngineBadge(badge)
                     uiState.update { state ->
                         state.copy(
                             aiRestoreState = state.aiRestoreState.copy(
-                                activeDelegateBadge = delegate.shortBadge,
+                                activeDelegateBadge = badge,
+                                fallbackOrErrorMessage = statusLabel,
                                 isModelLoaded = true,
                                 isError = false,
                                 budgetLabel = budgetSnap.compactLabel(),
@@ -280,26 +282,28 @@ internal class EditorAiRestoreController(
 
                 if (!runGeneration.isCurrent(gen)) return@launch
 
-                commitAiParams(node.id, activeParams, "AI Restore (${activeParams.mode.displayName})")
+                val usedMl = stats?.usedMlModel ?: handle.isMlModel
+                val badge = if (usedMl) handle.delegate.shortBadge else "CLASSIC"
+                val engineLabel = stats?.engineLabel ?: handle.engineDisplayName
+                commitAiParams(node.id, activeParams, "Restore (${activeParams.mode.displayName})")
                 stateStore.saveAiRestoreMode(activeParams.mode)
                 stateStore.saveAiRestoreScaleFactor(activeParams.scaleFactor)
                 stateStore.saveAiRestoreBlend(activeParams.blend)
-                stateStore.saveAiRestoreEngineBadge(handle.delegate.shortBadge)
+                stateStore.saveAiRestoreEngineBadge(badge)
 
                 val budgetSnap = aiRuntimeManager.budgetTracker.snapshot()
                 val targetRes = computeTargetResolutionLabel(activeParams.mode)
                 val fallbackNote = when {
                     tuning.thermalNotice != null -> tuning.thermalNotice
-                    handle.delegate == AiDelegateType.FALLBACK_DSP ->
-                        "Offline DSP engine for ${activeParams.mode.modelId.shortLabel} (no .tflite bundled)"
-                    else -> null
+                    !usedMl -> AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+                    else -> engineLabel
                 }
                 uiState.update { state ->
                     state.copy(
                         aiRestoreState = state.aiRestoreState.copy(
                             isRunning = false,
                             progress = 1f,
-                            activeDelegateBadge = handle.delegate.shortBadge,
+                            activeDelegateBadge = badge,
                             budgetLabel = budgetSnap.compactLabel(),
                             activeModelSlotLabel = budgetSnap.activeSlotLabel(),
                             activeScaleFactor = activeParams.effectiveScaleFactor(),
@@ -317,9 +321,10 @@ internal class EditorAiRestoreController(
                 }
                 val tileNote = stats?.let { " (${it.processedTiles} tiles)" } ?: ""
                 val resNote = targetRes?.let { " • $it" } ?: ""
+                val toastEngine = if (usedMl) "$engineLabel ($badge)" else AiRuntimeManager.CLASSIC_FALLBACK_LABEL
                 effects.emit(
                     EditorEffect.ShowMessage(
-                        "AI Restore ${activeParams.mode.displayName} applied via ${handle.delegate.shortBadge}$resNote$tileNote"
+                        "${activeParams.mode.displayName} applied via $toastEngine$resNote$tileNote"
                     )
                 )
             } catch (_: CancellationException) {

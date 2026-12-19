@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
@@ -254,19 +256,55 @@ fun EditorScreen(
     ) {
         when (val state = uiState.canvasState) {
             EditorCanvasState.Loading -> {
+                val rawProgress = uiState.rawDecodeProgress
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .padding(horizontal = spacing.lg)
                         .testTag("editor_loading_state"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(spacing.md))
-                    Text(
-                        text = stringResource(R.string.editor_loading),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF9AA2B1)
-                    )
+                    if (rawProgress != null) {
+                        val clamped = rawProgress.fraction.coerceIn(0f, 1f)
+                        CircularProgressIndicator(
+                            progress = { clamped.coerceAtLeast(0.05f) },
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(spacing.md))
+                        Text(
+                            text = rawProgress.stageLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFF3F4F6),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("editor_raw_decode_stage")
+                        )
+                        Spacer(modifier = Modifier.height(spacing.sm))
+                        LinearProgressIndicator(
+                            progress = { clamped },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color(0xFF232834),
+                            modifier = Modifier
+                                .width(220.dp)
+                                .testTag("editor_raw_decode_progress_bar")
+                        )
+                        Spacer(modifier = Modifier.height(spacing.xs))
+                        Text(
+                            text = stringResource(
+                                R.string.editor_raw_decode_progress_percent,
+                                (clamped * 100f).toInt().coerceIn(0, 100)
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF9AA2B1)
+                        )
+                    } else {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.height(spacing.md))
+                        Text(
+                            text = stringResource(R.string.editor_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF9AA2B1)
+                        )
+                    }
                 }
             }
             is EditorCanvasState.Error -> {
@@ -379,6 +417,7 @@ fun EditorScreen(
                         offset = Offset(uiState.viewport.panX, uiState.viewport.panY),
                         memoryPressureEvents = viewModel.memoryPressureEvents,
                         onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
+                        linearRgba16F = state.linearRgba16F,
                         modifier = Modifier.fillMaxSize()
                     )
 

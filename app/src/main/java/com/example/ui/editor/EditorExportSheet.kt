@@ -103,12 +103,19 @@ fun EditorExportSheet(
             scaleMode = options.scaleMode
         )
     }
-    val estBytes = remember(dimPlan.outputWidth, dimPlan.outputHeight, options.format, options.quality) {
+    val estBytes = remember(
+        dimPlan.outputWidth,
+        dimPlan.outputHeight,
+        options.format,
+        options.quality,
+        options.tiffDeflateCompression
+    ) {
         ExportPlanner.estimateOutputBytes(
             outputWidth = dimPlan.outputWidth,
             outputHeight = dimPlan.outputHeight,
             format = options.format,
-            quality = options.quality
+            quality = options.quality,
+            tiffDeflateCompression = options.tiffDeflateCompression
         )
     }
     val estLabel = remember(estBytes) { ExportPlanner.formatEstimatedSize(estBytes) }
@@ -232,6 +239,19 @@ fun EditorExportSheet(
                         modifier = Modifier.testTag("export_quality_slider")
                     )
                 }
+            }
+
+            AnimatedVisibility(visible = options.format == ExportFormat.TIFF_16) {
+                ExportSwitchRow(
+                    title = stringResource(R.string.editor_export_tiff_deflate_title),
+                    subtitle = stringResource(R.string.editor_export_tiff_deflate_desc),
+                    checked = options.tiffDeflateCompression,
+                    enabled = controlsEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdateOptions { it.copy(tiffDeflateCompression = checked) }
+                    },
+                    testTag = "export_tiff_deflate_switch"
+                )
             }
 
             ExportSectionLabel(text = stringResource(R.string.editor_export_resolution))

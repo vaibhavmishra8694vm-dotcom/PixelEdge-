@@ -217,6 +217,13 @@ data class EditGraph(
             node.hasActiveMask
     }
 
+    fun sceneToneRollOffAmount(fallbackEnabled: Boolean = true): Float {
+        val expNode = nodes.firstOrNull { it.kind == EditNodeKind.EXPOSURE_TONE }
+            ?: return if (fallbackEnabled) 1f else 0f
+        if (!expNode.isEnabled || expNode.clampedOpacity <= 0.001f) return 0f
+        return expNode.floatParam(PARAM_SCENE_TONE_ROLLOFF, if (fallbackEnabled) 1f else 0f).coerceIn(0f, 1f)
+    }
+
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
@@ -229,6 +236,7 @@ data class EditGraph(
         const val PARAM_SHADOWS = "shadows"
         const val PARAM_WHITES = "whites"
         const val PARAM_BLACKS = "blacks"
+        const val PARAM_SCENE_TONE_ROLLOFF = "sceneToneRollOff"
         const val PARAM_CURVE_MASTER = "curveMaster"
         const val PARAM_CURVE_RED = "curveRed"
         const val PARAM_CURVE_GREEN = "curveGreen"
@@ -341,7 +349,8 @@ data class EditGraph(
                     PARAM_HIGHLIGHTS to NodeParamValue.FloatValue(0f),
                     PARAM_SHADOWS to NodeParamValue.FloatValue(0f),
                     PARAM_WHITES to NodeParamValue.FloatValue(0f),
-                    PARAM_BLACKS to NodeParamValue.FloatValue(0f)
+                    PARAM_BLACKS to NodeParamValue.FloatValue(0f),
+                    PARAM_SCENE_TONE_ROLLOFF to NodeParamValue.FloatValue(1f)
                 )
             )
             EditNodeKind.CURVE -> EditNode(

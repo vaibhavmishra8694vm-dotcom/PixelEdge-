@@ -155,7 +155,9 @@ internal object EditorMaskMutations {
                     maskHeight = result.height,
                     alphaB64 = result.alphaB64,
                     confidence = result.confidence,
-                    isFallback = result.isFallback
+                    isFallback = result.isFallback,
+                    engineLabel = result.engineLabel,
+                    usedMlModel = result.usedMlModel
                 ).sanitized()
             }
             graph.setNodeMaskStack(nodeId, updatedStack) to existing.id
@@ -173,7 +175,9 @@ internal object EditorMaskMutations {
                 maskHeight = result.height,
                 alphaB64 = result.alphaB64,
                 confidence = result.confidence,
-                isFallback = result.isFallback
+                isFallback = result.isFallback,
+                engineLabel = result.engineLabel,
+                usedMlModel = result.usedMlModel
             ).sanitized()
             graph.setNodeMaskStack(nodeId, stack.addComponent(created)) to created.id
         }

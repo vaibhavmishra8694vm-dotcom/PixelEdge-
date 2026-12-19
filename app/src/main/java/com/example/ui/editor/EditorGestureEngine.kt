@@ -115,6 +115,7 @@ object EditorGestureEngine {
             AdjustableParamSpec(EditGraph.PARAM_SHADOWS, "Shadows", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
             AdjustableParamSpec(EditGraph.PARAM_WHITES, "Whites", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
             AdjustableParamSpec(EditGraph.PARAM_BLACKS, "Blacks", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_SCENE_TONE_ROLLOFF, "Tone Roll-off", 0f, 1f, 1f, ParamValueFormat.UNSIGNED_PERCENT),
             opacitySpec()
         )
         EditNodeKind.CURVE -> buildCurveAndLevelsParams(node, curveChannel)

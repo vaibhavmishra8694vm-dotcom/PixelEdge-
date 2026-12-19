@@ -125,11 +125,11 @@ class Phase10AiRestoreFoundationTest {
         assertTrue(manager.state.value.status is AiRuntimeStatus.Idle)
         assertEquals(0L, tracker.snapshot().loadedBytes)
 
-        // Lazy load falls through NPU -> GPU -> CPU
+        // Lazy load falls through GPU -> CPU (NPU skipped in default order)
         val loaded = manager.ensureLoaded()
         assertTrue(loaded is AppResult.Success)
         assertEquals(
-            listOf(AiDelegateType.NPU_NNAPI, AiDelegateType.GPU, AiDelegateType.CPU),
+            listOf(AiDelegateType.GPU, AiDelegateType.CPU),
             attemptedDelegates
         )
         assertEquals(AiDelegateType.CPU, manager.currentActiveDelegate())
@@ -167,7 +167,7 @@ class Phase10AiRestoreFoundationTest {
         val handle = (res as AppResult.Success).data
         assertEquals(AiDelegateType.FALLBACK_DSP, handle.delegate)
         val status = manager.state.value.status as AiRuntimeStatus.Ready
-        assertTrue(status.fallbackNotice.orEmpty().contains("DSP", ignoreCase = true))
+        assertEquals(AiRuntimeManager.CLASSIC_FALLBACK_LABEL, status.fallbackNotice)
     }
 
     @Test

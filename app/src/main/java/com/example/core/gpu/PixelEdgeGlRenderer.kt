@@ -15,6 +15,7 @@ import com.example.core.imaging.DisplayColorTarget
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.InputColorProfile
 import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.raw.LinearRgba16FBuffer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +55,7 @@ class PixelEdgeGlRenderer(
     private val contextActive = AtomicBoolean(false)
 
     private var pendingBitmap: Bitmap? = null
+    private var pendingLinearRgba16F: LinearRgba16FBuffer? = null
     private var bitmapVersion: Long = 0L
     private var uploadedBitmapVersion: Long = -1L
 
@@ -132,9 +134,14 @@ class PixelEdgeGlRenderer(
         releaseGlResources()
     }
 
-    fun setSourceImage(bitmap: Bitmap, transform: ColorPipelineTransform) {
+    fun setSourceImage(
+        bitmap: Bitmap,
+        transform: ColorPipelineTransform,
+        linearRgba16F: LinearRgba16FBuffer? = null
+    ) {
         synchronized(lock) {
             pendingBitmap = if (!bitmap.isRecycled) bitmap else null
+            pendingLinearRgba16F = linearRgba16F
             colorTransform = transform
             bitmapVersion++
             scenePassDirty = true
@@ -145,6 +152,7 @@ class PixelEdgeGlRenderer(
     fun clearPendingBitmap() {
         synchronized(lock) {
             pendingBitmap = null
+            pendingLinearRgba16F = null
         }
     }
 
@@ -275,6 +283,7 @@ class PixelEdgeGlRenderer(
         val p2 = pass2Program ?: return
 
         val bitmapToUpload: Bitmap?
+        val linearToUpload: LinearRgba16FBuffer?
         val targetVersion: Long
         val activeTransform: ColorPipelineTransform
         val currentGraph: EditGraph?
@@ -287,23 +296,33 @@ class PixelEdgeGlRenderer(
 
         synchronized(lock) {
             targetVersion = bitmapVersion
-            bitmapToUpload = if (targetVersion != uploadedBitmapVersion) pendingBitmap else null
+            val needsUpload = targetVersion != uploadedBitmapVersion
+            bitmapToUpload = if (needsUpload) pendingBitmap else null
+            linearToUpload = if (needsUpload) pendingLinearRgba16F else null
             activeTransform = colorTransform
             currentGraph = activeGraph
             bypassOriginal = showBeforeOriginal
             cropEnabled = applyCropWindow
             overlayNodeId = maskOverlayNodeId
             overlayEnabled = showMaskOverlay
-            runPass1 = scenePassDirty || bitmapToUpload != null || activeBaseSceneTarget == null
+            runPass1 = scenePassDirty || bitmapToUpload != null || linearToUpload != null || activeBaseSceneTarget == null
             runGraphPass = runPass1 || graphDirty || activeFinalSceneTarget == null
         }
 
-        if (bitmapToUpload != null && !bitmapToUpload.isRecycled) {
-            if (uploadSourceTexture(bitmapToUpload)) {
+        if (linearToUpload != null || (bitmapToUpload != null && !bitmapToUpload.isRecycled)) {
+            val uploaded = if (linearToUpload != null && uploadLinearSourceTexture(linearToUpload)) {
+                true
+            } else if (bitmapToUpload != null && !bitmapToUpload.isRecycled) {
+                uploadSourceTexture(bitmapToUpload)
+            } else {
+                false
+            }
+            if (uploaded) {
                 uploadedBitmapVersion = targetVersion
                 synchronized(lock) {
                     if (bitmapVersion == targetVersion && pendingBitmap === bitmapToUpload) {
                         pendingBitmap = null
+                        pendingLinearRgba16F = null
                     }
                 }
                 fboPool.releaseAll()
@@ -438,7 +457,13 @@ class PixelEdgeGlRenderer(
         }
 
         val finalTarget = activeFinalSceneTarget ?: baseScene
-        executeDisplayPass(p2, finalTarget, activeMaskOverlayTarget, activeTransform)
+        val rollOffAmount = if (bypassOriginal) {
+            if (activeTransform.enableSceneToneMapping) 1f else 0f
+        } else {
+            currentGraph?.sceneToneRollOffAmount(activeTransform.enableSceneToneMapping)
+                ?: if (activeTransform.enableSceneToneMapping) 1f else 0f
+        }
+        executeDisplayPass(p2, finalTarget, activeMaskOverlayTarget, activeTransform, rollOffAmount)
 
         val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000f
         _telemetry.value = _telemetry.value.copy(
@@ -528,9 +553,56 @@ class PixelEdgeGlRenderer(
         pass2Program = null
         synchronized(lock) {
             pendingBitmap = null
+            pendingLinearRgba16F = null
             uploadedBitmapVersion = -1L
             scenePassDirty = true
             graphDirty = true
+        }
+    }
+
+    private fun uploadLinearSourceTexture(buffer: LinearRgba16FBuffer): Boolean {
+        if (buffer.width <= 0 || buffer.height <= 0) return false
+        return try {
+            // Drain any stale GL errors before probing RGBA16F upload
+            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+                // drain
+            }
+            if (sourceTextureId == 0) {
+                val ids = IntArray(1)
+                GLES30.glGenTextures(1, ids, 0)
+                sourceTextureId = ids[0]
+            }
+            if (sourceTextureId == 0) return false
+            val halfBuf = buffer.halfFloatRgba
+            halfBuf.position(0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D,
+                0,
+                GLES30.GL_RGBA16F,
+                buffer.width,
+                buffer.height,
+                0,
+                GLES30.GL_RGBA,
+                GLES30.GL_HALF_FLOAT,
+                halfBuf
+            )
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            val err = GLES30.glGetError()
+            if (err != GLES30.GL_NO_ERROR) {
+                Log.w(TAG, "GL_RGBA16F linear upload error ($err), falling back to bitmap texture")
+                return false
+            }
+            sourceWidth = buffer.width
+            sourceHeight = buffer.height
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Skipped linear FP16 upload: ${t.localizedMessage ?: "error"}")
+            false
         }
     }
 
@@ -682,7 +754,8 @@ class PixelEdgeGlRenderer(
         program: GlShaderProgram,
         sceneTarget: GlFramebufferTarget,
         maskOverlayTarget: GlFramebufferTarget?,
-        transform: ColorPipelineTransform
+        transform: ColorPipelineTransform,
+        rollOffAmount: Float
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
@@ -708,7 +781,8 @@ class PixelEdgeGlRenderer(
         program.setInt("uMaskOverlayTex", 1)
         program.setFloat("uMaskOverlayAlpha", if (maskOverlayTarget != null) 0.46f else 0f)
         program.setMat3("uWorkingToOutputMatrix", outputMatrix)
-        program.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping) 1 else 0)
+        program.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping && rollOffAmount > 0.001f) 1 else 0)
+        program.setFloat("uToneRollOffAmount", rollOffAmount.coerceIn(0f, 1f))
         program.setFloat("uImageAspect", sceneTarget.width.toFloat() / sceneTarget.height.coerceAtLeast(1).toFloat())
         program.setFloat("uViewportAspect", viewportWidth.toFloat() / viewportHeight.coerceAtLeast(1).toFloat())
         program.setFloat("uScale", viewportScale)

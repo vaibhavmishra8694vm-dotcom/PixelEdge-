@@ -28,6 +28,7 @@ import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeId
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.DisplayColorTarget
+import com.example.core.imaging.raw.LinearRgba16FBuffer
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import javax.microedition.khronos.egl.EGL10
@@ -57,7 +58,8 @@ fun EditorGlCanvas(
     offset: Offset,
     memoryPressureEvents: SharedFlow<Int>,
     onTelemetryChanged: (GpuRenderTelemetry) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    linearRgba16F: LinearRgba16FBuffer? = null
 ) {
     val renderer = remember(budget.useHalfFloat16Bit) {
         PixelEdgeGlRenderer(
@@ -97,9 +99,9 @@ fun EditorGlCanvas(
         return
     }
 
-    LaunchedEffect(bitmap, colorTransform) {
+    LaunchedEffect(bitmap, colorTransform, linearRgba16F) {
         if (!bitmap.isRecycled) {
-            renderer.setSourceImage(bitmap, colorTransform)
+            renderer.setSourceImage(bitmap, colorTransform, linearRgba16F)
             glSurfaceViewRef?.requestRender()
         }
     }
@@ -183,7 +185,7 @@ fun EditorGlCanvas(
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     if (!bitmap.isRecycled) {
-                        renderer.setSourceImage(bitmap, colorTransform)
+                        renderer.setSourceImage(bitmap, colorTransform, linearRgba16F)
                     }
                     renderer.setEditGraph(
                         graph = editGraph,

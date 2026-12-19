@@ -18,12 +18,15 @@ import com.example.core.graph.EditGraphDirtyTracker
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.DisplayColorTarget
 import com.example.core.imaging.GeometryTransformEngine
+import com.example.core.imaging.raw.HalfFloatCodec
+import com.example.core.imaging.raw.LinearRgba16FBuffer
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
  * Source texture window `(srcLeft, srcTop, srcWidth, srcHeight)` in normalized `[0..1]²` input-image
@@ -181,6 +184,11 @@ class OffscreenTileRenderer(
                 StudioShaders.DISPLAY_VIEWPORT_VERTEX_SHADER,
                 StudioShaders.DISPLAY_VIEWPORT_FRAGMENT_SHADER
             ).getOrThrow()
+            val tiff16Pass = GlShaderProgram.compileAndLink(
+                "TileTiff16Pass",
+                StudioShaders.SCENE_LINEAR_VERTEX_SHADER,
+                StudioRawDemosaicShaders.LINEAR_TO_TIFF16_FRAGMENT_SHADER
+            ).getOrNull()
 
             AppResult.Success(
                 TileRenderSession(
@@ -191,6 +199,7 @@ class OffscreenTileRenderer(
                     maskPass = maskPass,
                     nodePass = nodePass,
                     pass2 = pass2,
+                    tiff16Pass = tiff16Pass,
                     budget = budget
                 )
             )
@@ -226,6 +235,7 @@ class OffscreenTileRenderer(
         private val maskPass: GlShaderProgram,
         private val nodePass: GlShaderProgram,
         private val pass2: GlShaderProgram,
+        private val tiff16Pass: GlShaderProgram? = null,
         budget: TileMemoryBudget? = null
     ) : AutoCloseable {
 
@@ -269,12 +279,199 @@ class OffscreenTileRenderer(
             fullOutputHeight: Int = tileSpec.paddedRect.bottom.coerceAtLeast(sourceBitmap.height),
             geomSourceWindowUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL,
             sourceCropUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL
+        ): AppResult<Bitmap> = renderTileInternal(
+            sourceBitmap = sourceBitmap,
+            sourceLinear = null,
+            tileSpec = tileSpec,
+            transform = transform,
+            preferHalfFloat16Bit = preferHalfFloat16Bit,
+            editGraph = editGraph,
+            compiledPlanOverride = compiledPlanOverride,
+            fullOutputWidth = fullOutputWidth,
+            fullOutputHeight = fullOutputHeight,
+            geomSourceWindowUv = geomSourceWindowUv,
+            sourceCropUv = sourceCropUv
+        )
+
+        fun renderTileFromLinearRgba16F(
+            sourceLinear: LinearRgba16FBuffer,
+            tileSpec: ImageTileSpec,
+            transform: ColorPipelineTransform,
+            preferHalfFloat16Bit: Boolean,
+            editGraph: EditGraph? = null,
+            compiledPlanOverride: CompiledGpuGraphPlan? = null,
+            fullOutputWidth: Int = tileSpec.paddedRect.right.coerceAtLeast(sourceLinear.width),
+            fullOutputHeight: Int = tileSpec.paddedRect.bottom.coerceAtLeast(sourceLinear.height),
+            geomSourceWindowUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL,
+            sourceCropUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL
+        ): AppResult<Bitmap> = renderTileInternal(
+            sourceBitmap = null,
+            sourceLinear = sourceLinear,
+            tileSpec = tileSpec,
+            transform = transform,
+            preferHalfFloat16Bit = preferHalfFloat16Bit,
+            editGraph = editGraph,
+            compiledPlanOverride = compiledPlanOverride,
+            fullOutputWidth = fullOutputWidth,
+            fullOutputHeight = fullOutputHeight,
+            geomSourceWindowUv = geomSourceWindowUv,
+            sourceCropUv = sourceCropUv
+        )
+
+        /**
+         * Renders a tile through the `GL_RGBA16F` EditGraph and reads back **true 16-bit unsigned
+         * interleaved RGB** samples (`R, G, B`) for streaming `Tiff16Writer` export.
+         */
+        fun renderTileToU16Rgb(
+            sourceBitmap: Bitmap?,
+            sourceLinear: LinearRgba16FBuffer?,
+            tileSpec: ImageTileSpec,
+            transform: ColorPipelineTransform,
+            preferHalfFloat16Bit: Boolean,
+            editGraph: EditGraph? = null,
+            compiledPlanOverride: CompiledGpuGraphPlan? = null,
+            fullOutputWidth: Int,
+            fullOutputHeight: Int,
+            geomSourceWindowUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL,
+            sourceCropUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL
+        ): AppResult<ShortArray> {
+            if (closed) {
+                return AppResult.Error("Offscreen GPU session already closed.", reason = ErrorReason.IO_FAILURE)
+            }
+            val srcW = sourceLinear?.width ?: sourceBitmap?.width ?: 0
+            val srcH = sourceLinear?.height ?: sourceBitmap?.height ?: 0
+            val outTileW = tileSpec.paddedRect.width
+            val outTileH = tileSpec.paddedRect.height
+            if (srcW <= 0 || srcH <= 0 || outTileW <= 0 || outTileH <= 0) {
+                return AppResult.Error("Invalid tile dimensions.", reason = ErrorReason.CORRUPTED_IMAGE)
+            }
+            if (!EGL14.eglMakeCurrent(display, surface, surface, eglContext)) {
+                return AppResult.Error("Lost offscreen EGL context.", reason = ErrorReason.IO_FAILURE)
+            }
+
+            var srcTexId = 0
+            return try {
+                srcTexId = uploadTileSourceTexture(sourceBitmap, sourceLinear)
+                    ?: return AppResult.Error("Failed to upload source tile texture.", reason = ErrorReason.IO_FAILURE)
+
+                val currentFbo = executeGraphOnTile(
+                    srcTexId = srcTexId,
+                    srcW = srcW,
+                    srcH = srcH,
+                    tileSpec = tileSpec,
+                    transform = transform,
+                    preferHalfFloat16Bit = preferHalfFloat16Bit,
+                    editGraph = editGraph,
+                    compiledPlanOverride = compiledPlanOverride,
+                    fullOutputWidth = fullOutputWidth,
+                    fullOutputHeight = fullOutputHeight,
+                    geomSourceWindowUv = geomSourceWindowUv,
+                    sourceCropUv = sourceCropUv
+                ) ?: return AppResult.Error("Failed to evaluate EditGraph on tile.", reason = ErrorReason.IO_FAILURE)
+
+                val coreW = tileSpec.coreRect.width.coerceIn(1, outTileW - tileSpec.insetLeft)
+                val coreH = tileSpec.coreRect.height.coerceIn(1, outTileH - tileSpec.insetTop)
+                val outRgb = ShortArray(coreW * coreH * 3)
+
+                val t16Program = tiff16Pass
+                if (t16Program != null && preferHalfFloat16Bit) {
+                    val f16Fbo = fboPool.acquireOrCreate(
+                        key = KEY_READBACK_RGBA16F,
+                        width = outTileW,
+                        height = outTileH,
+                        preferHalfFloat16Bit = true,
+                        protectedKeys = setOf(KEY_READBACK_RGBA16F)
+                    )
+                    if (f16Fbo != null && f16Fbo.precision == RenderTargetPrecision.RGBA16F_LINEAR) {
+                        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+                            // drain stale errors before probing half-float readback
+                        }
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, f16Fbo.fboId)
+                        GLES30.glViewport(0, 0, outTileW, outTileH)
+                        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+                        t16Program.use()
+                        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentFbo.textureId)
+                        t16Program.setInt("uSceneTex", 0)
+                        t16Program.setMat3("uWorkingToOutputMatrix", transform.workingToOutputMatrix3x3)
+                        val rollOff = editGraph?.sceneToneRollOffAmount(transform.enableSceneToneMapping)
+                            ?: if (transform.enableSceneToneMapping) 1f else 0f
+                        t16Program.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping && rollOff > 0.001f) 1 else 0)
+                        t16Program.setFloat("uToneRollOffAmount", rollOff)
+                        drawQuad(quad)
+
+                        val requiredBytes = coreW * coreH * 8 // 4 x uint16/half
+                        val halfBuf = acquireReadbackBuffer(requiredBytes)
+                        halfBuf.clear()
+                        halfBuf.limit(requiredBytes)
+                        val shortView = halfBuf.asShortBuffer()
+                        shortView.clear()
+                        GLES30.glReadPixels(
+                            tileSpec.insetLeft,
+                            tileSpec.insetTop,
+                            coreW,
+                            coreH,
+                            GLES30.GL_RGBA,
+                            GLES30.GL_HALF_FLOAT,
+                            halfBuf
+                        )
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+
+                        if (GLES30.glGetError() == GLES30.GL_NO_ERROR) {
+                            var dst = 0
+                            val pixelCount = coreW * coreH
+                            for (i in 0 until pixelCount) {
+                                val base = i * 4
+                                val r = HalfFloatCodec.halfToFloat(shortView.get(base)).coerceIn(0f, 1f)
+                                val g = HalfFloatCodec.halfToFloat(shortView.get(base + 1)).coerceIn(0f, 1f)
+                                val b = HalfFloatCodec.halfToFloat(shortView.get(base + 2)).coerceIn(0f, 1f)
+                                outRgb[dst++] = (r * 65535f).roundToInt().coerceIn(0, 65535).toShort()
+                                outRgb[dst++] = (g * 65535f).roundToInt().coerceIn(0, 65535).toShort()
+                                outRgb[dst++] = (b * 65535f).roundToInt().coerceIn(0, 65535).toShort()
+                            }
+                            return AppResult.Success(outRgb)
+                        }
+                    }
+                }
+
+                // Never silently write 8-bit data inside a 16-bit TIFF container.
+                return AppResult.Error(
+                    message = "True 16-bit GPU readback (GL_HALF_FLOAT) is unavailable on this device. " +
+                        "Export as PNG, JPEG, or WebP instead of 16-bit TIFF.",
+                    reason = ErrorReason.IO_FAILURE
+                )
+            } catch (t: Throwable) {
+                AppResult.Error(
+                    message = "Offscreen 16-bit TIFF tile render failed: ${t.localizedMessage ?: "unknown"}",
+                    cause = t,
+                    reason = ErrorReason.IO_FAILURE
+                )
+            } finally {
+                if (srcTexId != 0) {
+                    runCatching { GLES30.glDeleteTextures(1, intArrayOf(srcTexId), 0) }
+                }
+            }
+        }
+
+        private fun renderTileInternal(
+            sourceBitmap: Bitmap?,
+            sourceLinear: LinearRgba16FBuffer?,
+            tileSpec: ImageTileSpec,
+            transform: ColorPipelineTransform,
+            preferHalfFloat16Bit: Boolean,
+            editGraph: EditGraph? = null,
+            compiledPlanOverride: CompiledGpuGraphPlan? = null,
+            fullOutputWidth: Int,
+            fullOutputHeight: Int,
+            geomSourceWindowUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL,
+            sourceCropUv: GeometrySourceWindowUv = GeometrySourceWindowUv.FULL
         ): AppResult<Bitmap> {
             if (closed) {
                 return AppResult.Error("Offscreen GPU session already closed.", reason = ErrorReason.IO_FAILURE)
             }
-            val srcW = sourceBitmap.width
-            val srcH = sourceBitmap.height
+            val srcW = sourceLinear?.width ?: sourceBitmap?.width ?: 0
+            val srcH = sourceLinear?.height ?: sourceBitmap?.height ?: 0
             val outTileW = tileSpec.paddedRect.width
             val outTileH = tileSpec.paddedRect.height
             if (srcW <= 0 || srcH <= 0 || outTileW <= 0 || outTileH <= 0) {
@@ -287,201 +484,24 @@ class OffscreenTileRenderer(
 
             var srcTexId = 0
             return try {
-                val texIds = IntArray(1)
-                GLES30.glGenTextures(1, texIds, 0)
-                srcTexId = texIds[0]
-                if (srcTexId == 0) {
-                    return AppResult.Error("Failed to allocate GPU source tile texture.", reason = ErrorReason.IO_FAILURE)
-                }
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTexId)
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, sourceBitmap, 0)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                srcTexId = uploadTileSourceTexture(sourceBitmap, sourceLinear)
+                    ?: return AppResult.Error("Failed to allocate GPU source tile texture.", reason = ErrorReason.IO_FAILURE)
 
-                val compiledPlan = compiledPlanOverride ?: compileGraphPlan(
-                    editGraph = editGraph,
-                    fullImageWidth = fullOutputWidth,
-                    fullImageHeight = fullOutputHeight
-                )
-                val activeNodes = compiledPlan.activeNodes
-                val hasActiveGeomNode = activeNodes.any {
-                    it.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
-                }
-                val linearFboW = if (hasActiveGeomNode) srcW else outTileW
-                val linearFboH = if (hasActiveGeomNode) srcH else outTileH
-
-                val srcLinearFbo = fboPool.acquireOrCreate(
-                    key = KEY_SRC_LINEAR,
-                    width = linearFboW,
-                    height = linearFboH,
+                val currentFbo = executeGraphOnTile(
+                    srcTexId = srcTexId,
+                    srcW = srcW,
+                    srcH = srcH,
+                    tileSpec = tileSpec,
+                    transform = transform,
                     preferHalfFloat16Bit = preferHalfFloat16Bit,
-                    protectedKeys = setOf(KEY_SRC_LINEAR)
-                ) ?: return AppResult.Error("Failed to create source linear tile FBO.", reason = ErrorReason.IO_FAILURE)
-
-                // Pass 1: Source Tile -> Linear Scene-Referred FBO (GL_RGBA16F)
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, srcLinearFbo.fboId)
-                GLES30.glViewport(0, 0, linearFboW, linearFboH)
-                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-                pass1.use()
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTexId)
-                pass1.setInt("uSourceTex", 0)
-                pass1.setInt("uInputTransferId", transform.inputProfile.shaderTransferId)
-                pass1.setMat3("uInputToWorkingMatrix", transform.inputToWorkingMatrix3x3)
-                if (hasActiveGeomNode) {
-                    pass1.setVec4("uSourceCropUv", 0f, 0f, 1f, 1f)
-                } else {
-                    pass1.setVec4(
-                        "uSourceCropUv",
-                        sourceCropUv.left,
-                        sourceCropUv.top,
-                        sourceCropUv.width.coerceAtLeast(1e-4f),
-                        sourceCropUv.height.coerceAtLeast(1e-4f)
-                    )
-                }
-                drawQuad(quad)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-
-                val fullW = fullOutputWidth.coerceAtLeast(outTileW).toFloat()
-                val fullH = fullOutputHeight.coerceAtLeast(outTileH).toFloat()
-                val outTileUvLeft = (tileSpec.paddedRect.left / fullW).coerceIn(0f, 1f)
-                val outTileUvTop = (tileSpec.paddedRect.top / fullH).coerceIn(0f, 1f)
-                val outTileUvW = (outTileW / fullW).coerceIn(1e-4f, 1f)
-                val outTileUvH = (outTileH / fullH).coerceIn(1e-4f, 1f)
-                val fullAspect = fullW / fullH.coerceAtLeast(1f)
-
-                var currentFbo = srcLinearFbo
-                if (activeNodes.isNotEmpty()) {
-                    val pingA = fboPool.acquireOrCreate(
-                        key = KEY_PING_A,
-                        width = outTileW,
-                        height = outTileH,
-                        preferHalfFloat16Bit = preferHalfFloat16Bit,
-                        protectedKeys = setOf(KEY_SRC_LINEAR, KEY_PING_A, KEY_PING_B)
-                    ) ?: return AppResult.Error("Failed to create output ping FBO A.", reason = ErrorReason.IO_FAILURE)
-                    val pingB = fboPool.acquireOrCreate(
-                        key = KEY_PING_B,
-                        width = outTileW,
-                        height = outTileH,
-                        preferHalfFloat16Bit = preferHalfFloat16Bit,
-                        protectedKeys = setOf(KEY_SRC_LINEAR, KEY_PING_A, KEY_PING_B)
-                    ) ?: return AppResult.Error("Failed to create output ping FBO B.", reason = ErrorReason.IO_FAILURE)
-
-                    var nextFbo = pingA
-                    for (node in activeNodes) {
-                        val isGeomNode = node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
-                        val composedMask = if (!isGeomNode && node.mask.hasMaskStack && node.mask.maskStack != null) {
-                            maskComposer.composeMask(
-                                program = maskPass,
-                                quadBuffer = quad,
-                                stack = node.mask.maskStack,
-                                stackFingerprint = node.mask.maskStackFingerprint,
-                                sceneInputTextureId = currentFbo.textureId,
-                                targetWidth = outTileW,
-                                targetHeight = outTileH,
-                                fullImageAspect = fullAspect,
-                                preferHalfFloat = preferHalfFloat16Bit,
-                                uvLeft = outTileUvLeft,
-                                uvTop = outTileUvTop,
-                                uvWidth = outTileUvW,
-                                uvHeight = outTileUvH
-                            )
-                        } else {
-                            null
-                        }
-
-                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, nextFbo.fboId)
-                        GLES30.glViewport(0, 0, nextFbo.width, nextFbo.height)
-                        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-                        nodePass.use()
-
-                        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentFbo.textureId)
-                        nodePass.setInt("uInputTex", 0)
-                        curveLutTex.bindAndSync(node.curveLut, preferHalfFloat16Bit, GLES30.GL_TEXTURE1)
-                        nodePass.setInt("uCurveLutTex", 1)
-
-                        val hasMaskTex = composedMask != null && composedMask.textureId != 0
-                        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-                        GLES30.glBindTexture(
-                            GLES30.GL_TEXTURE_2D,
-                            composedMask?.textureId?.takeIf { hasMaskTex } ?: maskComposer.fallbackWhiteTextureId()
-                        )
-                        nodePass.setInt("uNodeMaskTex", 2)
-                        nodePass.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
-
-                        nodePass.setInt("uNodeKind", node.shaderKindId)
-                        nodePass.setInt("uBlendMode", node.blendModeId)
-                        nodePass.setFloat("uOpacity", node.opacity)
-
-                        if (isGeomNode) {
-                            // Map local tile texCoord into sub-window inside full cropped geometry output
-                            val subCropLeft = node.p0 + outTileUvLeft * node.p2
-                            val subCropTop = node.p1 + outTileUvTop * node.p3
-                            val subCropWidth = outTileUvW * node.p2
-                            val subCropHeight = outTileUvH * node.p3
-                            nodePass.setVec4("uParams", subCropLeft, subCropTop, subCropWidth, subCropHeight)
-                            nodePass.setVec4(
-                                "uGeomSourceWindow",
-                                geomSourceWindowUv.left,
-                                geomSourceWindowUv.top,
-                                geomSourceWindowUv.width.coerceAtLeast(1e-4f),
-                                geomSourceWindowUv.height.coerceAtLeast(1e-4f)
-                            )
-                        } else {
-                            nodePass.setVec4("uParams", node.p0, node.p1, node.p2, node.p3)
-                            nodePass.setVec4("uGeomSourceWindow", 0f, 0f, 1f, 1f)
-                        }
-                        nodePass.setVec4("uParams2", node.p4, node.p5, node.p6, 0f)
-                        nodePass.setVec4("uMaskParams", node.mask.maskType.toFloat(), node.mask.inverted, node.mask.feather, 0f)
-
-                        val wheels = node.colorWheels
-                        if (wheels != null) {
-                            val s = wheels.shadowsRgba
-                            val m = wheels.midtonesRgba
-                            val h = wheels.highlightsRgba
-                            nodePass.setVec4("uWheelShadows", s[0], s[1], s[2], s[3])
-                            nodePass.setVec4("uWheelMidtones", m[0], m[1], m[2], m[3])
-                            nodePass.setVec4("uWheelHighlights", h[0], h[1], h[2], h[3])
-                        } else {
-                            nodePass.setVec4("uWheelShadows", 0f, 0f, 0f, 0f)
-                            nodePass.setVec4("uWheelMidtones", 0f, 0f, 0f, 0f)
-                            nodePass.setVec4("uWheelHighlights", 0f, 0f, 0f, 0f)
-                        }
-                        nodePass.setMat3(
-                            "uGeomMatrix",
-                            node.geometry?.inverseHomographyColMajor3x3 ?: GeometryTransformEngine.MATRIX_IDENTITY_3X3
-                        )
-                        val heal = node.healPayload
-                        if (heal != null && heal.count > 0) {
-                            nodePass.setInt("uHealCount", heal.count)
-                            nodePass.setVec4Array("uHealGeom", heal.geomVec4, heal.count)
-                            nodePass.setVec4Array("uHealPatch", heal.patchVec4, heal.count)
-                            nodePass.setVec4Array("uHealMeta", heal.metaVec4, heal.count)
-                        } else {
-                            nodePass.setInt("uHealCount", 0)
-                        }
-                        val selective = node.selectivePayload
-                        if (selective != null && selective.count > 0) {
-                            nodePass.setInt("uSelectiveCount", selective.count)
-                            nodePass.setVec4Array("uSelectiveGeom", selective.geomVec4, selective.count)
-                            nodePass.setVec4Array("uSelectiveSample", selective.sampleVec4, selective.count)
-                            nodePass.setVec4Array("uSelectiveAdj", selective.adjVec4, selective.count)
-                        } else {
-                            nodePass.setInt("uSelectiveCount", 0)
-                        }
-                        nodePass.setVec2("uTexelSize", 1f / nextFbo.width, 1f / nextFbo.height)
-                        nodePass.setVec4("uTileUvWindow", outTileUvLeft, outTileUvTop, outTileUvW, outTileUvH)
-                        nodePass.setFloat("uFullImageAspect", fullAspect)
-                        drawQuad(quad)
-
-                        currentFbo = nextFbo
-                        nextFbo = if (currentFbo === pingA) pingB else pingA
-                    }
-                }
+                    editGraph = editGraph,
+                    compiledPlanOverride = compiledPlanOverride,
+                    fullOutputWidth = fullOutputWidth,
+                    fullOutputHeight = fullOutputHeight,
+                    geomSourceWindowUv = geomSourceWindowUv,
+                    sourceCropUv = sourceCropUv
+                ) ?: return AppResult.Error("Failed to evaluate EditGraph on tile.", reason = ErrorReason.IO_FAILURE)
+                // Continue directly to Pass 2 readback using currentFbo
 
                 // Pass 2: Final Scene Linear FBO -> RGBA8 Readback FBO matching exact output tile size
                 val readbackFbo = fboPool.acquireOrCreate(
@@ -504,7 +524,10 @@ class OffscreenTileRenderer(
                 pass2.setInt("uMaskOverlayTex", 1)
                 pass2.setFloat("uMaskOverlayAlpha", 0f)
                 pass2.setMat3("uWorkingToOutputMatrix", transform.workingToOutputMatrix3x3)
-                pass2.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping) 1 else 0)
+                val rollOff = editGraph?.sceneToneRollOffAmount(transform.enableSceneToneMapping)
+                    ?: if (transform.enableSceneToneMapping) 1f else 0f
+                pass2.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping && rollOff > 0.001f) 1 else 0)
+                pass2.setFloat("uToneRollOffAmount", rollOff)
                 pass2.setFloat("uImageAspect", 1f)
                 pass2.setFloat("uViewportAspect", 1f)
                 pass2.setFloat("uScale", 1f)
@@ -546,6 +569,243 @@ class OffscreenTileRenderer(
             }
         }
 
+        private fun uploadTileSourceTexture(
+            sourceBitmap: Bitmap?,
+            sourceLinear: LinearRgba16FBuffer?
+        ): Int? {
+            val texIds = IntArray(1)
+            GLES30.glGenTextures(1, texIds, 0)
+            val srcTexId = texIds[0]
+            if (srcTexId == 0) return null
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTexId)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            if (sourceLinear != null) {
+                val halfBuf = sourceLinear.halfFloatRgba
+                halfBuf.position(0)
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D,
+                    0,
+                    GLES30.GL_RGBA16F,
+                    sourceLinear.width,
+                    sourceLinear.height,
+                    0,
+                    GLES30.GL_RGBA,
+                    GLES30.GL_HALF_FLOAT,
+                    halfBuf
+                )
+            } else if (sourceBitmap != null && !sourceBitmap.isRecycled) {
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, sourceBitmap, 0)
+            } else {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                GLES30.glDeleteTextures(1, intArrayOf(srcTexId), 0)
+                return null
+            }
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            return srcTexId
+        }
+
+        private fun executeGraphOnTile(
+            srcTexId: Int,
+            srcW: Int,
+            srcH: Int,
+            tileSpec: ImageTileSpec,
+            transform: ColorPipelineTransform,
+            preferHalfFloat16Bit: Boolean,
+            editGraph: EditGraph?,
+            compiledPlanOverride: CompiledGpuGraphPlan?,
+            fullOutputWidth: Int,
+            fullOutputHeight: Int,
+            geomSourceWindowUv: GeometrySourceWindowUv,
+            sourceCropUv: GeometrySourceWindowUv
+        ): GlFramebufferTarget? {
+            val outTileW = tileSpec.paddedRect.width
+            val outTileH = tileSpec.paddedRect.height
+            val compiledPlan = compiledPlanOverride ?: compileGraphPlan(
+                editGraph = editGraph,
+                fullImageWidth = fullOutputWidth,
+                fullImageHeight = fullOutputHeight
+            )
+            val activeNodes = compiledPlan.activeNodes
+            val hasActiveGeomNode = activeNodes.any {
+                it.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
+            }
+            val linearFboW = if (hasActiveGeomNode) srcW else outTileW
+            val linearFboH = if (hasActiveGeomNode) srcH else outTileH
+
+            val srcLinearFbo = fboPool.acquireOrCreate(
+                key = KEY_SRC_LINEAR,
+                width = linearFboW,
+                height = linearFboH,
+                preferHalfFloat16Bit = preferHalfFloat16Bit,
+                protectedKeys = setOf(KEY_SRC_LINEAR)
+            ) ?: return null
+
+            // Pass 1: Source Tile -> Linear Scene-Referred FBO (GL_RGBA16F)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, srcLinearFbo.fboId)
+            GLES30.glViewport(0, 0, linearFboW, linearFboH)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            pass1.use()
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTexId)
+            pass1.setInt("uSourceTex", 0)
+            pass1.setInt("uInputTransferId", transform.inputProfile.shaderTransferId)
+            pass1.setMat3("uInputToWorkingMatrix", transform.inputToWorkingMatrix3x3)
+            if (hasActiveGeomNode) {
+                pass1.setVec4("uSourceCropUv", 0f, 0f, 1f, 1f)
+            } else {
+                pass1.setVec4(
+                    "uSourceCropUv",
+                    sourceCropUv.left,
+                    sourceCropUv.top,
+                    sourceCropUv.width.coerceAtLeast(1e-4f),
+                    sourceCropUv.height.coerceAtLeast(1e-4f)
+                )
+            }
+            drawQuad(quad)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+
+            val fullW = fullOutputWidth.coerceAtLeast(outTileW).toFloat()
+            val fullH = fullOutputHeight.coerceAtLeast(outTileH).toFloat()
+            val outTileUvLeft = (tileSpec.paddedRect.left / fullW).coerceIn(0f, 1f)
+            val outTileUvTop = (tileSpec.paddedRect.top / fullH).coerceIn(0f, 1f)
+            val outTileUvW = (outTileW / fullW).coerceIn(1e-4f, 1f)
+            val outTileUvH = (outTileH / fullH).coerceIn(1e-4f, 1f)
+            val fullAspect = fullW / fullH.coerceAtLeast(1f)
+
+            var currentFbo = srcLinearFbo
+            if (activeNodes.isNotEmpty()) {
+                val pingA = fboPool.acquireOrCreate(
+                    key = KEY_PING_A,
+                    width = outTileW,
+                    height = outTileH,
+                    preferHalfFloat16Bit = preferHalfFloat16Bit,
+                    protectedKeys = setOf(KEY_SRC_LINEAR, KEY_PING_A, KEY_PING_B)
+                ) ?: return null
+                val pingB = fboPool.acquireOrCreate(
+                    key = KEY_PING_B,
+                    width = outTileW,
+                    height = outTileH,
+                    preferHalfFloat16Bit = preferHalfFloat16Bit,
+                    protectedKeys = setOf(KEY_SRC_LINEAR, KEY_PING_A, KEY_PING_B)
+                ) ?: return null
+
+                var nextFbo = pingA
+                for (node in activeNodes) {
+                    val isGeomNode = node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
+                    val composedMask = if (!isGeomNode && node.mask.hasMaskStack && node.mask.maskStack != null) {
+                        maskComposer.composeMask(
+                            program = maskPass,
+                            quadBuffer = quad,
+                            stack = node.mask.maskStack,
+                            stackFingerprint = node.mask.maskStackFingerprint,
+                            sceneInputTextureId = currentFbo.textureId,
+                            targetWidth = outTileW,
+                            targetHeight = outTileH,
+                            fullImageAspect = fullAspect,
+                            preferHalfFloat = preferHalfFloat16Bit,
+                            uvLeft = outTileUvLeft,
+                            uvTop = outTileUvTop,
+                            uvWidth = outTileUvW,
+                            uvHeight = outTileUvH
+                        )
+                    } else {
+                        null
+                    }
+
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, nextFbo.fboId)
+                    GLES30.glViewport(0, 0, nextFbo.width, nextFbo.height)
+                    GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+                    nodePass.use()
+
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentFbo.textureId)
+                    nodePass.setInt("uInputTex", 0)
+                    curveLutTex.bindAndSync(node.curveLut, preferHalfFloat16Bit, GLES30.GL_TEXTURE1)
+                    nodePass.setInt("uCurveLutTex", 1)
+
+                    val hasMaskTex = composedMask != null && composedMask.textureId != 0
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+                    GLES30.glBindTexture(
+                        GLES30.GL_TEXTURE_2D,
+                        composedMask?.textureId?.takeIf { hasMaskTex } ?: maskComposer.fallbackWhiteTextureId()
+                    )
+                    nodePass.setInt("uNodeMaskTex", 2)
+                    nodePass.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
+
+                    nodePass.setInt("uNodeKind", node.shaderKindId)
+                    nodePass.setInt("uBlendMode", node.blendModeId)
+                    nodePass.setFloat("uOpacity", node.opacity)
+
+                    if (isGeomNode) {
+                        val subCropLeft = node.p0 + outTileUvLeft * node.p2
+                        val subCropTop = node.p1 + outTileUvTop * node.p3
+                        val subCropWidth = outTileUvW * node.p2
+                        val subCropHeight = outTileUvH * node.p3
+                        nodePass.setVec4("uParams", subCropLeft, subCropTop, subCropWidth, subCropHeight)
+                        nodePass.setVec4(
+                            "uGeomSourceWindow",
+                            geomSourceWindowUv.left,
+                            geomSourceWindowUv.top,
+                            geomSourceWindowUv.width.coerceAtLeast(1e-4f),
+                            geomSourceWindowUv.height.coerceAtLeast(1e-4f)
+                        )
+                    } else {
+                        nodePass.setVec4("uParams", node.p0, node.p1, node.p2, node.p3)
+                        nodePass.setVec4("uGeomSourceWindow", 0f, 0f, 1f, 1f)
+                    }
+                    nodePass.setVec4("uParams2", node.p4, node.p5, node.p6, 0f)
+                    nodePass.setVec4("uMaskParams", node.mask.maskType.toFloat(), node.mask.inverted, node.mask.feather, 0f)
+
+                    val wheels = node.colorWheels
+                    if (wheels != null) {
+                        val s = wheels.shadowsRgba
+                        val m = wheels.midtonesRgba
+                        val h = wheels.highlightsRgba
+                        nodePass.setVec4("uWheelShadows", s[0], s[1], s[2], s[3])
+                        nodePass.setVec4("uWheelMidtones", m[0], m[1], m[2], m[3])
+                        nodePass.setVec4("uWheelHighlights", h[0], h[1], h[2], h[3])
+                    } else {
+                        nodePass.setVec4("uWheelShadows", 0f, 0f, 0f, 0f)
+                        nodePass.setVec4("uWheelMidtones", 0f, 0f, 0f, 0f)
+                        nodePass.setVec4("uWheelHighlights", 0f, 0f, 0f, 0f)
+                    }
+                    nodePass.setMat3(
+                        "uGeomMatrix",
+                        node.geometry?.inverseHomographyColMajor3x3 ?: GeometryTransformEngine.MATRIX_IDENTITY_3X3
+                    )
+                    val heal = node.healPayload
+                    if (heal != null && heal.count > 0) {
+                        nodePass.setInt("uHealCount", heal.count)
+                        nodePass.setVec4Array("uHealGeom", heal.geomVec4, heal.count)
+                        nodePass.setVec4Array("uHealPatch", heal.patchVec4, heal.count)
+                        nodePass.setVec4Array("uHealMeta", heal.metaVec4, heal.count)
+                    } else {
+                        nodePass.setInt("uHealCount", 0)
+                    }
+                    val selective = node.selectivePayload
+                    if (selective != null && selective.count > 0) {
+                        nodePass.setInt("uSelectiveCount", selective.count)
+                        nodePass.setVec4Array("uSelectiveGeom", selective.geomVec4, selective.count)
+                        nodePass.setVec4Array("uSelectiveSample", selective.sampleVec4, selective.count)
+                        nodePass.setVec4Array("uSelectiveAdj", selective.adjVec4, selective.count)
+                    } else {
+                        nodePass.setInt("uSelectiveCount", 0)
+                    }
+                    nodePass.setVec2("uTexelSize", 1f / nextFbo.width, 1f / nextFbo.height)
+                    nodePass.setVec4("uTileUvWindow", outTileUvLeft, outTileUvTop, outTileUvW, outTileUvH)
+                    nodePass.setFloat("uFullImageAspect", fullAspect)
+                    drawQuad(quad)
+
+                    currentFbo = nextFbo
+                    nextFbo = if (currentFbo === pingA) pingB else pingA
+                }
+            }
+            return currentFbo
+        }
+
         private fun acquireReadbackBuffer(requiredBytes: Int): ByteBuffer {
             val existing = readbackPixelBuffer
             if (existing != null && existing.capacity() >= requiredBytes) {
@@ -569,6 +829,7 @@ class OffscreenTileRenderer(
                 maskPass.release()
                 nodePass.release()
                 pass2.release()
+                tiff16Pass?.release()
                 if (display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
                     if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
@@ -636,5 +897,6 @@ class OffscreenTileRenderer(
         const val KEY_PING_A = "tile_ping_a"
         const val KEY_PING_B = "tile_ping_b"
         const val KEY_READBACK_RGBA8 = "tile_readback_rgba8"
+        const val KEY_READBACK_RGBA16F = "tile_readback_rgba16f"
     }
 }

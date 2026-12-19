@@ -144,6 +144,12 @@ internal object PxeMaskCodec {
                 base["maskHeight"] = comp.maskHeight
                 base["confidence"] = comp.confidence.toDouble()
                 base["isFallback"] = comp.isFallback
+                if (comp.engineLabel.isNotBlank()) {
+                    base["engineLabel"] = comp.engineLabel
+                }
+                if (comp.usedMlModel) {
+                    base["usedMlModel"] = true
+                }
                 if (comp.alphaB64.isNotBlank()) {
                     base["alphaB64"] = comp.alphaB64
                 }
@@ -320,6 +326,8 @@ internal object PxeMaskCodec {
                 val maskH = (map["maskHeight"] as? Number)?.toInt() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE
                 val confidence = readFiniteFloat(map, "confidence", 0f) ?: return null
                 val isFallback = map["isFallback"] as? Boolean ?: false
+                val engineLabel = (map["engineLabel"] as? String).orEmpty()
+                val usedMlModel = map["usedMlModel"] as? Boolean ?: false
                 val rawB64 = (map["alphaB64"] as? String).orEmpty()
                 val validB64 = if (rawB64.isNotBlank() &&
                     SubjectSegmentationEngine.decodeAlphaB64(rawB64, maskW, maskH) != null
@@ -340,7 +348,9 @@ internal object PxeMaskCodec {
                     maskHeight = maskH,
                     alphaB64 = validB64,
                     confidence = confidence,
-                    isFallback = isFallback
+                    isFallback = isFallback,
+                    engineLabel = engineLabel,
+                    usedMlModel = usedMlModel
                 ).sanitized()
             }
             else -> null

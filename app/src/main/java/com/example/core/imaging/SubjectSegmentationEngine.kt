@@ -40,7 +40,9 @@ data class SubjectSegmentationResult(
     val alphaGrid: FloatArray,
     val alphaB64: String,
     val confidence: Float,
-    val isFallback: Boolean
+    val isFallback: Boolean,
+    val engineLabel: String = "",
+    val usedMlModel: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -50,6 +52,8 @@ data class SubjectSegmentationResult(
             alphaB64 == other.alphaB64 &&
             confidence == other.confidence &&
             isFallback == other.isFallback &&
+            engineLabel == other.engineLabel &&
+            usedMlModel == other.usedMlModel &&
             alphaGrid.contentEquals(other.alphaGrid)
     }
 
@@ -60,6 +64,8 @@ data class SubjectSegmentationResult(
         result = 31 * result + alphaB64.hashCode()
         result = 31 * result + confidence.hashCode()
         result = 31 * result + isFallback.hashCode()
+        result = 31 * result + engineLabel.hashCode()
+        result = 31 * result + usedMlModel.hashCode()
         return result
     }
 }

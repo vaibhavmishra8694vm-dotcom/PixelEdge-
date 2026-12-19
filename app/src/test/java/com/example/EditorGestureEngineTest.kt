@@ -154,13 +154,14 @@ class EditorGestureEngineTest {
         val exposureNode = graph.findNode(EditNodeId("node_exposure"))!!
         val params = EditorGestureEngine.paramsForNode(exposureNode)
         assertEquals(
-            listOf("Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks", "Opacity"),
+            listOf("Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks", "Tone Roll-off", "Opacity"),
             params.map { it.label }
         )
         assertEquals(1.25f, EditorGestureEngine.readParamValue(exposureNode, params[0]), 0.001f)
         assertEquals("+1.25 EV", EditorGestureEngine.formatParamValue(params[0], 1.25f))
-        assertEquals(0.8f, EditorGestureEngine.readParamValue(exposureNode, params[6]), 0.001f)
-        assertEquals("80%", EditorGestureEngine.formatParamValue(params[6], 0.8f))
+        assertEquals(1.0f, EditorGestureEngine.readParamValue(exposureNode, params[6]), 0.001f)
+        assertEquals(0.8f, EditorGestureEngine.readParamValue(exposureNode, params[7]), 0.001f)
+        assertEquals("80%", EditorGestureEngine.formatParamValue(params[7], 0.8f))
 
         val curveNode = graph.findNode(EditNodeId("node_tone_curve"))!!
         val curveParams = EditorGestureEngine.paramsForNode(curveNode)

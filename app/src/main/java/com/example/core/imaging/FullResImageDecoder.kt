@@ -13,8 +13,18 @@ import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.UriFileHelper
+import com.example.core.imaging.raw.DngMetadata
+import com.example.core.imaging.raw.DngRawDecoder
+import com.example.core.imaging.raw.FileChannelRandomAccessReader
+import com.example.core.imaging.raw.HalfFloatCodec
+import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawColorMath
+import com.example.core.imaging.raw.RawDecodePath
+import com.example.core.imaging.raw.RawDecodeProgress
 import com.example.domain.model.ImageFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import java.io.FileInputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -27,6 +37,18 @@ class FullResImageDecoder(
         uri: Uri,
         maxTextureDimension: Int,
         lowMemoryMode: Boolean
+    ): AppResult<DecodedPreviewImage> = decodePreview(
+        uri = uri,
+        maxTextureDimension = maxTextureDimension,
+        lowMemoryMode = lowMemoryMode,
+        onRawProgress = null
+    )
+
+    override suspend fun decodePreview(
+        uri: Uri,
+        maxTextureDimension: Int,
+        lowMemoryMode: Boolean,
+        onRawProgress: ((RawDecodeProgress) -> Unit)?
     ): AppResult<DecodedPreviewImage> = withContext(dispatchers.io) {
         val validated = when (val result = UriFileHelper.validateImageUri(context, uri)) {
             is AppResult.Success -> result.data
@@ -41,11 +63,34 @@ class FullResImageDecoder(
         }.coerceAtLeast(1024)
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                decodeWithImageDecoder(uri, validated.format, safeMaxDim)
-            } else {
-                decodeWithBitmapFactory(uri, validated.format, safeMaxDim)
+            var rawFallbackReason: String? = null
+            var rawPath = RawDecodePath.STANDARD
+
+            if (validated.format == ImageFormat.DNG) {
+                onRawProgress?.invoke(RawDecodeProgress(0.05f, "Inspecting DNG metadata…"))
+                val rawAttempt = tryDecodeDngLinearProxy(uri, safeMaxDim, onRawProgress)
+                when (rawAttempt) {
+                    is AppResult.Success -> return@withContext rawAttempt
+                    is AppResult.Error -> {
+                        rawPath = RawDecodePath.PREVIEW_FALLBACK
+                        rawFallbackReason = rawAttempt.message
+                        onRawProgress?.invoke(RawDecodeProgress(0.85f, "Using embedded RAW preview…"))
+                    }
+                    AppResult.Loading -> Unit
+                }
+            } else if (validated.format.isRaw) {
+                rawPath = RawDecodePath.PREVIEW_FALLBACK
+                rawFallbackReason = "${validated.format.displayLabel} uses embedded preview fallback (pure-Kotlin decoder supports DNG only)."
             }
+
+            val fallbackRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                decodeWithImageDecoder(uri, validated.format, safeMaxDim, rawPath, rawFallbackReason)
+            } else {
+                decodeWithBitmapFactory(uri, validated.format, safeMaxDim, rawPath, rawFallbackReason)
+            }
+            fallbackRes
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (se: SecurityException) {
             AppResult.Error(
                 message = "Permission to access this photo was revoked.",
@@ -67,13 +112,134 @@ class FullResImageDecoder(
         }
     }
 
+    private suspend fun tryDecodeDngLinearProxy(
+        uri: Uri,
+        safeMaxDim: Int,
+        onRawProgress: ((RawDecodeProgress) -> Unit)?
+    ): AppResult<DecodedPreviewImage> {
+        val pfd = try {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        } catch (t: Throwable) {
+            return AppResult.Error(
+                message = "Could not open DNG descriptor: ${t.localizedMessage ?: "I/O error"}",
+                cause = t,
+                reason = ErrorReason.IO_FAILURE
+            )
+        } ?: return AppResult.Error(
+            message = "DNG file descriptor unavailable.",
+            reason = ErrorReason.FILE_NOT_FOUND
+        )
+
+        val fis = FileInputStream(pfd.fileDescriptor)
+        return FileChannelRandomAccessReader(fis.channel, owner = pfd).use { reader ->
+            val decoder = when (val opened = DngRawDecoder.open(reader)) {
+                is AppResult.Success -> opened.data
+                is AppResult.Error -> return@use opened
+                AppResult.Loading -> return@use AppResult.Loading
+            }
+            val meta = decoder.metadata
+            val proxyDim = safeMaxDim.coerceIn(1024, 2048)
+            val bayerRes = decoder.decodeSubsampledBayerProxy(
+                targetMaxDim = proxyDim,
+                onProgress = { prog ->
+                    onRawProgress?.invoke(
+                        RawDecodeProgress(
+                            fraction = (0.08f + prog.fraction * 0.72f).coerceIn(0f, 0.85f),
+                            stageLabel = prog.stageLabel
+                        )
+                    )
+                }
+            )
+            val bayer = when (bayerRes) {
+                is AppResult.Success -> bayerRes.data
+                is AppResult.Error -> return@use bayerRes
+                AppResult.Loading -> return@use AppResult.Loading
+            }
+
+            onRawProgress?.invoke(RawDecodeProgress(0.86f, "Demosaicing 16-bit linear RAW…"))
+            val target = ColorSpaceManager.detectDisplayTarget(context)
+            val devParams = RawColorMath.buildDevelopParams(meta, target)
+            val linear16F = RawColorMath.demosaicToLinearRgba16F(
+                region = bayer,
+                params = devParams,
+                orientation = meta.orientation,
+                useMalvarHeCutler = true
+            )
+
+            onRawProgress?.invoke(RawDecodeProgress(0.96f, "Preparing studio preview…"))
+            val previewBitmap = buildPreviewBitmapFromLinear16F(linear16F, maxDim = 1024)
+            val descriptor = ImageMetadataDescriptor(
+                width = meta.orientedCropWidth,
+                height = meta.orientedCropHeight,
+                format = ImageFormat.DNG,
+                bitDepth = BitDepth.fromRawBits(meta.bitsPerSample),
+                colorSpace = ColorSpaceDescriptor(
+                    name = if (target == DisplayColorTarget.DISPLAY_P3_WIDE) "Linear RAW → Display P3" else "Linear RAW → sRGB",
+                    isWideGamut = true,
+                    transferFunction = "Linear 16-bit FP16"
+                ),
+                decodedWidth = linear16F.width,
+                decodedHeight = linear16F.height,
+                isSubsampledForPreview = linear16F.width < meta.orientedCropWidth ||
+                    linear16F.height < meta.orientedCropHeight,
+                rawDecodePath = RawDecodePath.RAW_LINEAR,
+                rawFallbackReason = null,
+                dngMetadata = meta
+            )
+            AppResult.Success(
+                DecodedPreviewImage(
+                    bitmap = previewBitmap,
+                    descriptor = descriptor,
+                    linearRgba16F = linear16F
+                )
+            )
+        }
+    }
+
+    private fun buildPreviewBitmapFromLinear16F(
+        buffer: LinearRgba16FBuffer,
+        maxDim: Int
+    ): Bitmap {
+        val srcW = buffer.width.coerceAtLeast(1)
+        val srcH = buffer.height.coerceAtLeast(1)
+        val maxSide = max(srcW, srcH)
+        val scale = if (maxSide > maxDim) maxDim.toFloat() / maxSide.toFloat() else 1f
+        val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+        val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+        val pixels = IntArray(dstW * dstH)
+        val half = buffer.halfFloatRgba
+        for (y in 0 until dstH) {
+            val sy = ((y * srcH) / dstH).coerceIn(0, srcH - 1)
+            val srcRow = sy * srcW
+            val dstRow = y * dstW
+            for (x in 0 until dstW) {
+                val sx = ((x * srcW) / dstW).coerceIn(0, srcW - 1)
+                val idx = (srcRow + sx) * 4
+                val r = HalfFloatCodec.halfToFloat(half.get(idx))
+                val g = HalfFloatCodec.halfToFloat(half.get(idx + 1))
+                val b = HalfFloatCodec.halfToFloat(half.get(idx + 2))
+                // Gentle neutral tone shoulder strictly for the fallback/analysis Bitmap
+                val tr = r / (1f + 0.35f * r)
+                val tg = g / (1f + 0.35f * g)
+                val tb = b / (1f + 0.35f * b)
+                val ri = RawColorMath.linearToSrgbByte(tr)
+                val gi = RawColorMath.linearToSrgbByte(tg)
+                val bi = RawColorMath.linearToSrgbByte(tb)
+                pixels[dstRow + x] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+            }
+        }
+        return Bitmap.createBitmap(pixels, dstW, dstH, Bitmap.Config.ARGB_8888)
+    }
+
     private fun decodeWithImageDecoder(
         uri: Uri,
         format: ImageFormat,
-        safeMaxDim: Int
+        safeMaxDim: Int,
+        rawDecodePath: RawDecodePath,
+        rawFallbackReason: String?
     ): AppResult<DecodedPreviewImage> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            return decodeWithBitmapFactory(uri, format, safeMaxDim)
+            return decodeWithBitmapFactory(uri, format, safeMaxDim, rawDecodePath, rawFallbackReason)
         }
 
         val source = ImageDecoder.createSource(context.contentResolver, uri)
@@ -104,11 +270,13 @@ class FullResImageDecoder(
             width = origWidth.takeIf { it > 0 } ?: bitmap.width,
             height = origHeight.takeIf { it > 0 } ?: bitmap.height,
             format = format,
-            bitDepth = resolveBitDepth(format, bitmap.config),
+            bitDepth = resolveBitDepth(format, bitmap.config, rawDecodePath),
             colorSpace = describeColorSpace(cs),
             decodedWidth = bitmap.width,
             decodedHeight = bitmap.height,
-            isSubsampledForPreview = isSubsampled
+            isSubsampledForPreview = isSubsampled,
+            rawDecodePath = rawDecodePath,
+            rawFallbackReason = rawFallbackReason
         )
         return AppResult.Success(DecodedPreviewImage(bitmap = bitmap, descriptor = descriptor))
     }
@@ -116,7 +284,9 @@ class FullResImageDecoder(
     private fun decodeWithBitmapFactory(
         uri: Uri,
         format: ImageFormat,
-        safeMaxDim: Int
+        safeMaxDim: Int,
+        rawDecodePath: RawDecodePath,
+        rawFallbackReason: String?
     ): AppResult<DecodedPreviewImage> {
         val resolver = context.contentResolver
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -154,11 +324,13 @@ class FullResImageDecoder(
             width = origW,
             height = origH,
             format = format,
-            bitDepth = resolveBitDepth(format, orientedBitmap.config),
+            bitDepth = resolveBitDepth(format, orientedBitmap.config, rawDecodePath),
             colorSpace = describeColorSpace(orientedBitmap.colorSpace),
             decodedWidth = orientedBitmap.width,
             decodedHeight = orientedBitmap.height,
-            isSubsampledForPreview = sampleSize > 1
+            isSubsampledForPreview = sampleSize > 1,
+            rawDecodePath = rawDecodePath,
+            rawFallbackReason = rawFallbackReason
         )
         return AppResult.Success(DecodedPreviewImage(bitmap = orientedBitmap, descriptor = descriptor))
     }
@@ -210,11 +382,17 @@ class FullResImageDecoder(
         return sample
     }
 
-    private fun resolveBitDepth(format: ImageFormat, config: Bitmap.Config?): BitDepth {
+    private fun resolveBitDepth(
+        format: ImageFormat,
+        config: Bitmap.Config?,
+        rawDecodePath: RawDecodePath
+    ): BitDepth {
+        if (rawDecodePath == RawDecodePath.PREVIEW_FALLBACK) {
+            // Honest reporting: OS-decoded embedded RAW previews are 8-bit ARGB_8888 (unless RGBA_F16).
+            return if (config == Bitmap.Config.RGBA_F16) BitDepth.BIT_16_FLOAT else BitDepth.BIT_8
+        }
         if (config == Bitmap.Config.RGBA_F16) return BitDepth.BIT_16_FLOAT
         return when {
-            format == ImageFormat.DNG -> BitDepth.BIT_14
-            format.isRaw -> BitDepth.BIT_14
             format == ImageFormat.HEIC -> BitDepth.BIT_10
             else -> BitDepth.BIT_8
         }

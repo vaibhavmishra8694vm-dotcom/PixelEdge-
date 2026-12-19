@@ -115,7 +115,8 @@ class ExifMetadataReader(
     }
 
     private fun resolveColorSpaceTag(exif: ExifInterface?, format: ImageFormat): String? {
-        if (format.isRaw) return "Linear Sensor RAW"
+        if (format == ImageFormat.DNG) return "Linear DNG RAW (pure-Kotlin 16F)"
+        if (format.isRaw) return "Embedded Preview Fallback (non-DNG RAW)"
         val csTag = exif?.getAttributeInt(ExifInterface.TAG_COLOR_SPACE, -1) ?: -1
         return when (csTag) {
             ExifInterface.COLOR_SPACE_S_RGB -> "sRGB IEC61966-2.1"

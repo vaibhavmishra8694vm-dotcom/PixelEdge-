@@ -44,6 +44,7 @@ class SettingsDataStore(
         val EXPORT_COLOR_PROFILE = stringPreferencesKey("export_color_profile")
         val EXPORT_METADATA_MODE = stringPreferencesKey("export_metadata_mode")
         val EXPORT_USE_16_BIT = booleanPreferencesKey("export_use_16_bit")
+        val EXPORT_TIFF_DEFLATE = booleanPreferencesKey("export_tiff_deflate")
         val EXPORT_NAMING_TEMPLATE = stringPreferencesKey("export_naming_template")
         val EXPORT_NAMING_PREFIX = stringPreferencesKey("export_naming_prefix")
         val EXPORT_NAMING_SUFFIX = stringPreferencesKey("export_naming_suffix")
@@ -116,7 +117,8 @@ class SettingsDataStore(
                     metadataMode = metaMode,
                     use16BitPipeline = prefs[Keys.EXPORT_USE_16_BIT] ?: true,
                     activePresetId = storedPreset?.id,
-                    namingConfig = namingConfig
+                    namingConfig = namingConfig,
+                    tiffDeflateCompression = prefs[Keys.EXPORT_TIFF_DEFLATE] ?: true
                 ).withAutoMatchedPreset()
                 ExportPreferences(
                     presetId = options.activePresetId,
@@ -150,6 +152,7 @@ class SettingsDataStore(
             prefs[Keys.EXPORT_COLOR_PROFILE] = clean.colorProfile.name
             prefs[Keys.EXPORT_METADATA_MODE] = clean.effectiveMetadataMode.name
             prefs[Keys.EXPORT_USE_16_BIT] = clean.use16BitPipeline
+            prefs[Keys.EXPORT_TIFF_DEFLATE] = clean.tiffDeflateCompression
             prefs[Keys.EXPORT_NAMING_TEMPLATE] = naming.template.id
             prefs[Keys.EXPORT_NAMING_PREFIX] = naming.prefix
             prefs[Keys.EXPORT_NAMING_SUFFIX] = naming.suffix

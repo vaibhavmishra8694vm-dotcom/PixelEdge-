@@ -1,6 +1,8 @@
 package com.example.ui.editor
 
 import android.graphics.Bitmap
+import com.example.core.ai.FloatRgbImage
+import com.example.core.ai.MlSubjectSegmentationRunner
 import com.example.core.common.MonotonicGeneration
 import com.example.core.common.ResourceLeaseManager
 import com.example.core.graph.EditGraphHistoryManager
@@ -40,7 +42,8 @@ internal class EditorMaskController(
     private val historyManager: EditGraphHistoryManager,
     private val proxyBitmapLeases: ResourceLeaseManager<Bitmap>,
     private val sampleLinearColorAtCanvasUv: (Float, Float) -> Triple<Float, Float, Float>,
-    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit
+    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit,
+    private val mlSubjectSegmentationRunner: MlSubjectSegmentationRunner? = null
 ) {
     private var cachedSubjectSegmentation: SubjectSegmentationResult? = null
     private var cachedSkySegmentation: SubjectSegmentationResult? = null
@@ -321,14 +324,22 @@ internal class EditorMaskController(
 
         smartMaskJob = scope.launch {
             val segmented = withContext(Dispatchers.Default) {
-                proxyBitmapLeases.withLease { bmp, leaseGen ->
-                    val segResult = if (target == SubjectMaskTarget.SKY) {
-                        SkyZoneSegmentationEngine.segmentSkyBitmap(bmp)
+                val lease = proxyBitmapLeases.acquireLease() ?: return@withContext null
+                val leaseGen = proxyBitmapLeases.currentGeneration()
+                val segResult = try {
+                    val bmp = lease.value
+                    if (target == SubjectMaskTarget.SKY) {
+                        SkyZoneSegmentationEngine.segmentSkyBitmap(bmp).copy(
+                            engineLabel = "Classic (Sky)",
+                            usedMlModel = false
+                        )
                     } else {
-                        SubjectSegmentationEngine.segmentBitmap(bmp)
+                        segmentSubjectWithMlFallback(bmp)
                     }
-                    leaseGen to segResult
+                } finally {
+                    proxyBitmapLeases.releaseLease(lease)
                 }
+                leaseGen to segResult
             }
             if (!smartMaskGen.isCurrent(maskToken)) return@launch
             val (leaseGen, result) = segmented ?: run {
@@ -453,15 +464,24 @@ internal class EditorMaskController(
         hydrateMaskJob?.cancel()
         hydrateMaskJob = scope.launch {
             val computed = withContext(Dispatchers.Default) {
-                proxyBitmapLeases.withLease { bmp, leaseGen ->
+                val lease = proxyBitmapLeases.acquireLease() ?: return@withContext null
+                val leaseGen = proxyBitmapLeases.currentGeneration()
+                val resTriple = try {
+                    val bmp = lease.value
                     val subjRes = if (needSubject) {
-                        cachedSubjectSegmentation ?: SubjectSegmentationEngine.segmentBitmap(bmp)
+                        cachedSubjectSegmentation ?: segmentSubjectWithMlFallback(bmp)
                     } else null
                     val skyRes = if (needSky) {
-                        cachedSkySegmentation ?: SkyZoneSegmentationEngine.segmentSkyBitmap(bmp)
+                        cachedSkySegmentation ?: SkyZoneSegmentationEngine.segmentSkyBitmap(bmp).copy(
+                            engineLabel = "Classic (Sky)",
+                            usedMlModel = false
+                        )
                     } else null
                     Triple(leaseGen, subjRes, skyRes)
+                } finally {
+                    proxyBitmapLeases.releaseLease(lease)
                 }
+                resTriple
             } ?: return@launch
             if (!hydrateMaskGen.isCurrent(hydrateToken)) return@launch
             val (leaseGen, subjRes, skyRes) = computed
@@ -484,7 +504,9 @@ internal class EditorMaskController(
                                     maskHeight = res.height,
                                     alphaB64 = res.alphaB64,
                                     confidence = res.confidence,
-                                    isFallback = res.isFallback
+                                    isFallback = res.isFallback,
+                                    engineLabel = res.engineLabel,
+                                    usedMlModel = res.usedMlModel
                                 ).sanitized()
                             } else comp
                         } else {
@@ -883,5 +905,63 @@ internal class EditorMaskController(
     fun clearActiveNodeMask() {
         val nodeId = uiState.value.selectedNodeId ?: return
         clearNodeMask(nodeId)
+    }
+
+    private suspend fun segmentSubjectWithMlFallback(bitmap: Bitmap): SubjectSegmentationResult {
+        val runner = mlSubjectSegmentationRunner
+        if (runner != null && runner.isAvailableInManifest() && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
+            val rgb = downsampleBitmapToFloatRgb(bitmap, SubjectSegmentationEngine.DEFAULT_ANALYSIS_LONG_EDGE)
+            val mlOut = runCatching {
+                runner.segmentOrNull(rgb, SubjectSegmentationEngine.DEFAULT_ANALYSIS_LONG_EDGE)
+            }.getOrNull()
+            if (mlOut != null) {
+                return SubjectSegmentationResult(
+                    width = mlOut.width,
+                    height = mlOut.height,
+                    alphaGrid = mlOut.alphaGrid,
+                    alphaB64 = SubjectSegmentationEngine.encodeAlphaB64(mlOut.alphaGrid),
+                    confidence = mlOut.confidence,
+                    isFallback = false,
+                    engineLabel = "ML",
+                    usedMlModel = true
+                )
+            }
+        }
+        return SubjectSegmentationEngine.segmentBitmap(bitmap).copy(
+            engineLabel = "Classic",
+            usedMlModel = false
+        )
+    }
+
+    private fun downsampleBitmapToFloatRgb(source: Bitmap, maxEdge: Int): FloatRgbImage {
+        val srcW = source.width.coerceAtLeast(1)
+        val srcH = source.height.coerceAtLeast(1)
+        val scale = maxEdge.toFloat() / maxOf(srcW, srcH).toFloat()
+        val dstW = if (scale < 1f) (srcW * scale).toInt().coerceAtLeast(8) else srcW
+        val dstH = if (scale < 1f) (srcH * scale).toInt().coerceAtLeast(8) else srcH
+        val target = if (dstW != srcW || dstH != srcH) {
+            Bitmap.createScaledBitmap(source, dstW, dstH, true)
+        } else {
+            source
+        }
+        return try {
+            val count = dstW * dstH
+            val argb = IntArray(count)
+            target.getPixels(argb, 0, dstW, 0, 0, dstW, dstH)
+            val rgb = FloatArray(count * 3)
+            val inv255 = 1f / 255f
+            for (i in 0 until count) {
+                val px = argb[i]
+                val o = i * 3
+                rgb[o] = ((px shr 16) and 0xFF) * inv255
+                rgb[o + 1] = ((px shr 8) and 0xFF) * inv255
+                rgb[o + 2] = (px and 0xFF) * inv255
+            }
+            FloatRgbImage(dstW, dstH, rgb)
+        } finally {
+            if (target !== source && !target.isRecycled) {
+                runCatching { target.recycle() }
+            }
+        }
     }
 }

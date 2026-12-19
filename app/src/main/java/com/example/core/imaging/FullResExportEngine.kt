@@ -31,6 +31,11 @@ import com.example.core.gpu.TileMemoryBudget
 import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeKind
+import com.example.core.imaging.raw.DngMetadata
+import com.example.core.imaging.raw.DngRawDecoder
+import com.example.core.imaging.raw.FileChannelRandomAccessReader
+import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawColorMath
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.ExportFileWriter
@@ -39,6 +44,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
@@ -254,6 +261,29 @@ class FullResExportEngine(
                 )
             }
 
+            if (cleanOptions.format == ExportFormat.TIFF_16) {
+                return exportStreamingTiff16(
+                    sourceUri = sourceUri,
+                    sourceDisplayName = sourceDisplayName,
+                    sourceInfo = sourceInfo,
+                    regionSource = regionSource,
+                    preparedGraph = preparedGraph,
+                    dimPlan = dimPlan,
+                    budget = budget,
+                    colorTransform = colorTransform,
+                    preferHalfFloat = preferHalfFloat,
+                    liveTier = liveTier,
+                    cleanOptions = cleanOptions,
+                    destinationMode = destinationMode,
+                    safDestinationUri = safDestinationUri,
+                    itemSequence = itemSequence,
+                    namingTimestampMillis = namingTimestampMillis,
+                    startTimeMs = startTimeMs,
+                    maxTexSize = hardwareProfile.gpu.maxTextureSize.coerceAtLeast(1024),
+                    onProgress = onProgress
+                )
+            }
+
             outputBitmap = createExportOutputBitmap(
                 width = dimPlan.outputWidth,
                 height = dimPlan.outputHeight,
@@ -323,35 +353,59 @@ class FullResExportEngine(
                     )
 
                     var srcTileBitmap: Bitmap? = null
+                    var srcTileLinear: LinearRgba16FBuffer? = null
                     var renderedCoreBitmap: Bitmap? = null
                     try {
-                        srcTileBitmap = withContext(dispatchers.io) {
-                            regionSource.decodeOrientedRegion(
+                        srcTileLinear = withContext(dispatchers.io) {
+                            regionSource.decodeOrientedLinearRegion(
                                 orientedRect = tileMapping.srcRect,
                                 maxTargetDimension = maxTexSize
                             )
                         }
+                        if (srcTileLinear == null) {
+                            srcTileBitmap = withContext(dispatchers.io) {
+                                regionSource.decodeOrientedRegion(
+                                    orientedRect = tileMapping.srcRect,
+                                    maxTargetDimension = maxTexSize
+                                )
+                            }
+                        }
                         coroutineContext.ensureActive()
 
-                        if (srcTileBitmap == null) {
+                        if (srcTileLinear == null && srcTileBitmap == null) {
                             return@withExportSession AppResult.Error(
                                 message = "Failed to decode full-resolution tile ${index + 1}.",
                                 reason = ErrorReason.CORRUPTED_IMAGE
                             )
                         }
 
-                        val tileRes = session.renderTile(
-                            sourceBitmap = srcTileBitmap,
-                            tileSpec = tile,
-                            transform = colorTransform,
-                            preferHalfFloat16Bit = preferHalfFloat,
-                            editGraph = preparedGraph,
-                            compiledPlanOverride = compiledPlan,
-                            fullOutputWidth = dimPlan.outputWidth,
-                            fullOutputHeight = dimPlan.outputHeight,
-                            geomSourceWindowUv = tileMapping.geomSourceWindow,
-                            sourceCropUv = tileMapping.sourceCropUv
-                        )
+                        val tileRes = if (srcTileLinear != null) {
+                            session.renderTileFromLinearRgba16F(
+                                sourceLinear = srcTileLinear,
+                                tileSpec = tile,
+                                transform = colorTransform,
+                                preferHalfFloat16Bit = preferHalfFloat,
+                                editGraph = preparedGraph,
+                                compiledPlanOverride = compiledPlan,
+                                fullOutputWidth = dimPlan.outputWidth,
+                                fullOutputHeight = dimPlan.outputHeight,
+                                geomSourceWindowUv = tileMapping.geomSourceWindow,
+                                sourceCropUv = tileMapping.sourceCropUv
+                            )
+                        } else {
+                            session.renderTile(
+                                sourceBitmap = srcTileBitmap!!,
+                                tileSpec = tile,
+                                transform = colorTransform,
+                                preferHalfFloat16Bit = preferHalfFloat,
+                                editGraph = preparedGraph,
+                                compiledPlanOverride = compiledPlan,
+                                fullOutputWidth = dimPlan.outputWidth,
+                                fullOutputHeight = dimPlan.outputHeight,
+                                geomSourceWindowUv = tileMapping.geomSourceWindow,
+                                sourceCropUv = tileMapping.sourceCropUv
+                            )
+                        }
                         when (tileRes) {
                             is AppResult.Success -> {
                                 renderedCoreBitmap = tileRes.data
@@ -455,6 +509,252 @@ class FullResExportEngine(
         } finally {
             runCatching { regionSource?.close() }
             recycleSafely(outputBitmap)
+        }
+    }
+
+    /**
+     * Streams a full-resolution 16-bit RGB TIFF strip-by-strip straight to disk via [Tiff16Writer].
+     * Never allocates a full-resolution 50MP `Bitmap` in RAM.
+     */
+    private suspend fun exportStreamingTiff16(
+        sourceUri: Uri,
+        sourceDisplayName: String,
+        sourceInfo: ProbedSourceInfo,
+        regionSource: ExportSourceAccessor,
+        preparedGraph: EditGraph,
+        dimPlan: ExportDimensionPlan,
+        budget: TileMemoryBudget,
+        colorTransform: ColorPipelineTransform,
+        preferHalfFloat: Boolean,
+        liveTier: MemoryPressureTier,
+        cleanOptions: ExportOptions,
+        destinationMode: ExportDestinationMode,
+        safDestinationUri: Uri?,
+        itemSequence: Int,
+        namingTimestampMillis: Long,
+        startTimeMs: Long,
+        maxTexSize: Int,
+        onProgress: (ExportProgressState) -> Unit
+    ): AppResult<ExportSuccessResult> {
+        val outW = dimPlan.outputWidth
+        val outH = dimPlan.outputHeight
+        val rowsPerStrip = Tiff16Writer.recommendedRowsPerStrip(outW, outH)
+        val tileWidth = budget.tileSizePx.coerceIn(256, 2048)
+        val haloPx = budget.overlapHaloPx.coerceAtLeast(8)
+        val stripCount = ((outH + rowsPerStrip - 1) / rowsPerStrip).coerceAtLeast(1)
+        val cols = ((outW + tileWidth - 1) / tileWidth).coerceAtLeast(1)
+        val totalTiles = stripCount * cols
+
+        val tempTiffFile = File.createTempFile("pixeledge_tiff16_", ".tiff", context.cacheDir)
+        var writerTransferred = false
+        return try {
+            val activeGeomPayload = preparedGraph
+                .nodes
+                .firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled }
+                ?.let { node ->
+                    val geomParams = GeometryTransformParams.fromNode(node)
+                    if (geomParams.isNeutral(ignoreCropWindow = false)) null
+                    else GeometryTransformEngine.compileForGpu(
+                        params = geomParams,
+                        inputWidth = sourceInfo.orientedWidth,
+                        inputHeight = sourceInfo.orientedHeight,
+                        applyCropWindow = true
+                    )
+                }
+            val hasActiveAiNode = preparedGraph.nodes.any { node ->
+                node.kind == EditNodeKind.AI_RESTORE &&
+                    node.isEnabled &&
+                    node.clampedOpacity > 0.001f &&
+                    !AiRestorationParams.fromNode(node).isNeutral()
+            }
+
+            // Hold at most one horizontal strip of 16-bit RGB samples in RAM at a time
+            val stripBuffer = ShortArray(rowsPerStrip * outW * Tiff16Writer.SAMPLES_PER_PIXEL)
+            val iccProfileBytes = IccProfileBuilder.forColorTarget(cleanOptions.colorProfile.displayColorTarget)
+            Tiff16Writer(
+                outputFile = tempTiffFile,
+                width = outW,
+                height = outH,
+                rowsPerStrip = rowsPerStrip,
+                useDeflate = cleanOptions.tiffDeflateCompression,
+                iccProfileBytes = iccProfileBytes
+            ).use { tiffWriter ->
+                val sessionRes = offscreenTileRenderer.withExportSession(budget = budget) { session ->
+                    val compiledPlan = session.compileGraphPlan(
+                        editGraph = preparedGraph,
+                        fullImageWidth = outW,
+                        fullImageHeight = outH
+                    )
+                    var completedTiles = 0
+                    for (stripIdx in 0 until stripCount) {
+                        coroutineContext.ensureActive()
+                        val stripTop = stripIdx * rowsPerStrip
+                        val stripRows = min(rowsPerStrip, outH - stripTop)
+                        val stripBottom = stripTop + stripRows
+
+                        for (col in 0 until cols) {
+                            coroutineContext.ensureActive()
+                            val coreLeft = col * tileWidth
+                            val coreRight = min(coreLeft + tileWidth, outW)
+                            val coreRect = PixelRect(coreLeft, stripTop, coreRight, stripBottom)
+                            val padL = (coreLeft - haloPx).coerceAtLeast(0)
+                            val padT = (stripTop - haloPx).coerceAtLeast(0)
+                            val padR = (coreRight + haloPx).coerceAtMost(outW)
+                            val padB = (stripBottom + haloPx).coerceAtMost(outH)
+                            val paddedRect = PixelRect(padL, padT, padR, padB)
+                            val tileSpec = com.example.core.gpu.ImageTileSpec(
+                                tileIndex = completedTiles,
+                                row = stripIdx,
+                                col = col,
+                                coreRect = coreRect,
+                                paddedRect = paddedRect
+                            )
+
+                            val outTileUvLeft = (paddedRect.left / outW.toFloat()).coerceIn(0f, 1f)
+                            val outTileUvTop = (paddedRect.top / outH.toFloat()).coerceIn(0f, 1f)
+                            val outTileUvW = (paddedRect.width / outW.toFloat()).coerceIn(1e-4f, 1f)
+                            val outTileUvH = (paddedRect.height / outH.toFloat()).coerceIn(1e-4f, 1f)
+
+                            val tileMapping = computeSourceMapping(
+                                sourceWidth = sourceInfo.orientedWidth,
+                                sourceHeight = sourceInfo.orientedHeight,
+                                outWidth = outW,
+                                outHeight = outH,
+                                paddedOutRect = paddedRect,
+                                outTileUvLeft = outTileUvLeft,
+                                outTileUvTop = outTileUvTop,
+                                outTileUvWidth = outTileUvW,
+                                outTileUvHeight = outTileUvH,
+                                geomPayload = activeGeomPayload
+                            )
+
+                            var srcBitmap: Bitmap? = null
+                            try {
+                                val srcLinear = withContext(dispatchers.io) {
+                                    regionSource.decodeOrientedLinearRegion(tileMapping.srcRect, maxTexSize)
+                                }
+                                if (srcLinear == null) {
+                                    srcBitmap = withContext(dispatchers.io) {
+                                        regionSource.decodeOrientedRegion(tileMapping.srcRect, maxTexSize)
+                                    }
+                                }
+                                coroutineContext.ensureActive()
+                                if (srcLinear == null && srcBitmap == null) {
+                                    return@withExportSession AppResult.Error(
+                                        message = "Failed to decode tile ${completedTiles + 1} for 16-bit TIFF export.",
+                                        reason = ErrorReason.CORRUPTED_IMAGE
+                                    )
+                                }
+
+                                val rgbRes = session.renderTileToU16Rgb(
+                                    sourceBitmap = srcBitmap,
+                                    sourceLinear = srcLinear,
+                                    tileSpec = tileSpec,
+                                    transform = colorTransform,
+                                    preferHalfFloat16Bit = preferHalfFloat,
+                                    editGraph = preparedGraph,
+                                    compiledPlanOverride = compiledPlan,
+                                    fullOutputWidth = outW,
+                                    fullOutputHeight = outH,
+                                    geomSourceWindowUv = tileMapping.geomSourceWindow,
+                                    sourceCropUv = tileMapping.sourceCropUv
+                                )
+                                when (rgbRes) {
+                                    is AppResult.Success -> {
+                                        val tileRgb = rgbRes.data
+                                        val coreW = coreRect.width
+                                        val tileRowStride = coreW * 3
+                                        val stripRowStride = outW * 3
+                                        for (ry in 0 until stripRows) {
+                                            val srcOff = ry * tileRowStride
+                                            val dstOff = ry * stripRowStride + coreLeft * 3
+                                            System.arraycopy(tileRgb, srcOff, stripBuffer, dstOff, tileRowStride)
+                                        }
+                                    }
+                                    is AppResult.Error -> return@withExportSession rgbRes
+                                    AppResult.Loading -> Unit
+                                }
+                            } finally {
+                                recycleSafely(srcBitmap)
+                            }
+
+                            completedTiles++
+                            onProgress(
+                                ExportProgressState(
+                                    phase = ExportPhase.RENDERING_TILES,
+                                    completedTiles = completedTiles,
+                                    totalTiles = totalTiles,
+                                    statusMessage = "Writing TIFF strip ${stripIdx + 1}/$stripCount…"
+                                )
+                            )
+                            if (completedTiles < totalTiles) {
+                                val cooldownMs = AiThermalPolicy.computeExportInterTileCooldownMs(
+                                    thermalSnapshot = thermalStatusProvider.currentSnapshot(),
+                                    memoryTier = liveTier,
+                                    hasActiveAiUpscaleOrRestore = hasActiveAiNode
+                                )
+                                if (cooldownMs > 0L) delay(cooldownMs)
+                            }
+                        }
+
+                        // Flush completed horizontal strip straight to disk (with optional Deflate)
+                        withContext(dispatchers.io) {
+                            tiffWriter.writeStripU16(stripBuffer, stripRows)
+                        }
+                    }
+                    AppResult.Success(Unit)
+                }
+                if (sessionRes is AppResult.Error) return sessionRes
+                withContext(dispatchers.io) { tiffWriter.finish() }
+            }
+
+            coroutineContext.ensureActive()
+            onProgress(
+                ExportProgressState(
+                    phase = ExportPhase.ENCODING,
+                    completedTiles = totalTiles,
+                    totalTiles = totalTiles,
+                    statusMessage = "Saving 16-bit TIFF…"
+                )
+            )
+            val suggestedName = ExportPlanner.buildSuggestedFileName(
+                sourceDisplayName = sourceDisplayName,
+                options = cleanOptions,
+                itemSequence = itemSequence,
+                timestampMillis = namingTimestampMillis
+            )
+            writerTransferred = true
+            when (destinationMode) {
+                ExportDestinationMode.MEDIA_STORE_GALLERY -> exportFileWriter.writePreEncodedTempFileToMediaStore(
+                    tempFile = tempTiffFile,
+                    outputWidth = outW,
+                    outputHeight = outH,
+                    fileName = suggestedName,
+                    options = cleanOptions,
+                    startTimeMillis = startTimeMs,
+                    sourceDisplayName = sourceDisplayName,
+                    namingSequence = itemSequence,
+                    namingTimestampMillis = namingTimestampMillis
+                )
+                ExportDestinationMode.SAF_DOCUMENT -> {
+                    val dest = safDestinationUri ?: return AppResult.Error(
+                        message = "No destination document URI selected.",
+                        reason = ErrorReason.UNSUPPORTED_MIME
+                    )
+                    exportFileWriter.writePreEncodedTempFileToSafUri(
+                        tempFile = tempTiffFile,
+                        outputWidth = outW,
+                        outputHeight = outH,
+                        destinationUri = dest,
+                        options = cleanOptions,
+                        startTimeMillis = startTimeMs
+                    )
+                }
+            }
+        } finally {
+            if (!writerTransferred) {
+                runCatching { tempTiffFile.delete() }
+            }
         }
     }
 
@@ -687,6 +987,34 @@ class FullResExportEngine(
             )
         }
 
+        if (validated.format == ImageFormat.DNG) {
+            val dngProbe = runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { fis ->
+                        val reader = FileChannelRandomAccessReader(fis.channel)
+                        when (val opened = DngRawDecoder.open(reader)) {
+                            is AppResult.Success -> opened.data.metadata
+                            else -> null
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (dngProbe != null) {
+                return AppResult.Success(
+                    ProbedSourceInfo(
+                        format = ImageFormat.DNG,
+                        rawWidth = dngProbe.effectiveWidth,
+                        rawHeight = dngProbe.effectiveHeight,
+                        orientedWidth = dngProbe.orientedCropWidth.coerceAtLeast(1),
+                        orientedHeight = dngProbe.orientedCropHeight.coerceAtLeast(1),
+                        exifOrientation = dngProbe.orientation,
+                        inputProfile = InputColorProfile.RAW_LINEAR,
+                        dngMetadata = dngProbe
+                    )
+                )
+            }
+        }
+
         val inputProfile = ColorSpaceManager.resolveInputProfile(
             androidColorSpace = detectedColorSpace,
             format = validated.format
@@ -710,6 +1038,22 @@ class FullResExportEngine(
         info: ProbedSourceInfo,
         fallbackMaxDim: Int = 4096
     ): ExportSourceAccessor {
+        if (info.format == ImageFormat.DNG && info.dngMetadata != null) {
+            val rawAccessor = runCatching {
+                val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
+                val fis = FileInputStream(pfd.fileDescriptor)
+                val reader = FileChannelRandomAccessReader(fis.channel)
+                val opened = DngRawDecoder.open(reader)
+                if (opened is AppResult.Success) {
+                    DngRawExportAccessor(pfd, fis, opened.data, info)
+                } else {
+                    runCatching { fis.close() }
+                    runCatching { pfd.close() }
+                    null
+                }
+            }.getOrNull()
+            if (rawAccessor != null) return rawAccessor
+        }
         val regionDecoder: BitmapRegionDecoder? = if (!info.format.isRaw) {
             createRegionDecoder(uri)
         } else {
@@ -797,11 +1141,102 @@ class FullResExportEngine(
         val orientedWidth: Int,
         val orientedHeight: Int,
         val exifOrientation: Int,
-        val inputProfile: InputColorProfile
+        val inputProfile: InputColorProfile,
+        val dngMetadata: DngMetadata? = null
     )
 
     private interface ExportSourceAccessor : AutoCloseable {
-        fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap?
+        suspend fun decodeOrientedLinearRegion(orientedRect: PixelRect, maxTargetDimension: Int): LinearRgba16FBuffer? = null
+        suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap?
+    }
+
+    private inner class DngRawExportAccessor(
+        private val pfd: android.os.ParcelFileDescriptor,
+        private val fis: FileInputStream,
+        private val decoder: DngRawDecoder,
+        private val info: ProbedSourceInfo
+    ) : ExportSourceAccessor {
+
+        private val developParams = RawColorMath.buildDevelopParams(decoder.metadata)
+
+        override suspend fun decodeOrientedLinearRegion(
+            orientedRect: PixelRect,
+            maxTargetDimension: Int
+        ): LinearRgba16FBuffer? {
+            val meta = decoder.metadata
+            val cropW = meta.effectiveWidth
+            val cropH = meta.effectiveHeight
+            val cropX0 = meta.defaultCropOriginX.roundToInt().coerceIn(0, meta.activeArea.width - 1)
+            val cropY0 = meta.defaultCropOriginY.roundToInt().coerceIn(0, meta.activeArea.height - 1)
+
+            val rawRect = ExifRegionMapper.orientedRectToRawRect(
+                orientedRect = orientedRect,
+                rawWidth = cropW,
+                rawHeight = cropH,
+                exifOrientation = meta.orientation
+            )
+            // Pad by 2px for Malvar-He-Cutler demosaic halo and align origin to even Bayer parity
+            val padL = (cropX0 + rawRect.left - 2).coerceIn(0, meta.activeArea.width - 1) and 1.inv()
+            val padT = (cropY0 + rawRect.top - 2).coerceIn(0, meta.activeArea.height - 1) and 1.inv()
+            val padR = (cropX0 + rawRect.right + 2).coerceIn(padL + 1, meta.activeArea.width)
+            val padB = (cropY0 + rawRect.bottom + 2).coerceIn(padT + 1, meta.activeArea.height)
+
+            val regionRes = decoder.decodeBayerRegion(
+                activeLeft = padL,
+                activeTop = padT,
+                activeRight = padR,
+                activeBottom = padB,
+                alignEvenParity = true
+            )
+            val bayer = (regionRes as? AppResult.Success)?.data ?: return null
+            val fullLinear = RawColorMath.demosaicToLinearRgba16F(
+                region = bayer,
+                params = developParams,
+                orientation = 1 // apply exact target orientation cropping below
+            )
+
+            // Crop exact unpadded sub-rect and apply orientation mapping
+            val subL = (cropX0 + rawRect.left - bayer.originX).coerceIn(0, fullLinear.width - 1)
+            val subT = (cropY0 + rawRect.top - bayer.originY).coerceIn(0, fullLinear.height - 1)
+            val subW = rawRect.width.coerceIn(1, fullLinear.width - subL)
+            val subH = rawRect.height.coerceIn(1, fullLinear.height - subT)
+            val swaps = DngMetadata.swapsAxes(meta.orientation)
+            val dstW = if (swaps) subH else subW
+            val dstH = if (swaps) subW else subH
+            val out = LinearRgba16FBuffer.allocateDirect(dstW, dstH)
+            val srcBuf = fullLinear.halfFloatRgba
+            val dstBuf = out.halfFloatRgba
+
+            for (sy in 0 until subH) {
+                for (sx in 0 until subW) {
+                    val srcIdx = ((subT + sy) * fullLinear.width + (subL + sx)) * 4
+                    val (dx, dy) = when (meta.orientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> (subH - 1 - sy) to sx
+                        ExifInterface.ORIENTATION_ROTATE_180 -> (subW - 1 - sx) to (subH - 1 - sy)
+                        ExifInterface.ORIENTATION_ROTATE_270 -> sy to (subW - 1 - sx)
+                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> (subW - 1 - sx) to sy
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> sx to (subH - 1 - sy)
+                        ExifInterface.ORIENTATION_TRANSPOSE -> sy to sx
+                        ExifInterface.ORIENTATION_TRANSVERSE -> (subH - 1 - sy) to (subW - 1 - sx)
+                        else -> sx to sy
+                    }
+                    val dstIdx = (dy * dstW + dx) * 4
+                    dstBuf.put(dstIdx, srcBuf.get(srcIdx))
+                    dstBuf.put(dstIdx + 1, srcBuf.get(srcIdx + 1))
+                    dstBuf.put(dstIdx + 2, srcBuf.get(srcIdx + 2))
+                    dstBuf.put(dstIdx + 3, srcBuf.get(srcIdx + 3))
+                }
+            }
+            dstBuf.position(0)
+            return out
+        }
+
+        override suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? = null
+
+        override fun close() {
+            runCatching { fis.close() }
+            runCatching { pfd.close() }
+        }
     }
 
     private inner class RegionDecoderAccessor(
@@ -809,7 +1244,7 @@ class FullResExportEngine(
         private val info: ProbedSourceInfo
     ) : ExportSourceAccessor {
 
-        override fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? {
+        override suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? {
             val decW = decoder.width.coerceAtLeast(1)
             val decH = decoder.height.coerceAtLeast(1)
             val rawRect = ExifRegionMapper.orientedRectToRawRect(
@@ -868,7 +1303,7 @@ class FullResExportEngine(
         private val info: ProbedSourceInfo
     ) : ExportSourceAccessor {
 
-        override fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? {
+        override suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? {
             val src = fullBitmap ?: return null
             if (src.isRecycled) return null
             val scaleX = src.width.toFloat() / info.orientedWidth.coerceAtLeast(1).toFloat()

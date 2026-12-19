@@ -41,6 +41,7 @@ import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.core.imaging.StudioLookCatalog
 import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.core.imaging.raw.RawDecodePath
 import com.example.ui.theme.MonoBadgeStyle
 
 @Composable
@@ -237,6 +238,48 @@ internal fun BoxScope.EditorTopStatusHud(
                         onRevertOriginal = viewModel::revertRecoveredDraftToOriginal,
                         onDismiss = viewModel::dismissRecoveryBanner
                     )
+                }
+
+                val readyCanvas = uiState.canvasState as? EditorCanvasState.Ready
+                val rawPath = readyCanvas?.descriptor?.rawDecodePath ?: RawDecodePath.STANDARD
+                if (readyCanvas != null &&
+                    rawPath != RawDecodePath.STANDARD &&
+                    !showParamOrLookPill &&
+                    !uiState.recoveryBanner.visible
+                ) {
+                    val isLinear = rawPath.isLinearRaw
+                    val container = if (isLinear) {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+                    } else {
+                        Color(0xD93B2A14)
+                    }
+                    val border = if (isLinear) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    } else {
+                        Color(0xFFF59E0B).copy(alpha = 0.7f)
+                    }
+                    val contentColor = if (isLinear) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color(0xFFFBBF24)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = container,
+                        border = BorderStroke(1.dp, border),
+                        modifier = Modifier.testTag("editor_raw_path_pill")
+                    ) {
+                        Text(
+                            text = if (isLinear) {
+                                "${stringResource(R.string.editor_raw_badge_linear)} • ${readyCanvas.descriptor.bitDepth.label}"
+                            } else {
+                                stringResource(R.string.editor_raw_badge_fallback)
+                            },
+                            style = MonoBadgeStyle,
+                            color = contentColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

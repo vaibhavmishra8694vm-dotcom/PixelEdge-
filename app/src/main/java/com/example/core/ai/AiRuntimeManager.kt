@@ -24,6 +24,34 @@ interface AiModelHandle : AutoCloseable {
     val residentBytes: Long
     val isHardwareAccelerated: Boolean
         get() = delegate.isHardwareAccelerated
+    val isMlModel: Boolean
+        get() = false
+    val engineDisplayName: String
+        get() = AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+}
+
+/**
+ * Real ML model handle driven by [AiModelManifestEntry] tensor specs.
+ * Implemented by the LiteRT backend on Android and by deterministic fakes in JVM unit tests.
+ */
+interface TensorAiModelHandle : AiModelHandle {
+    val manifestEntry: AiModelManifestEntry
+    override val isMlModel: Boolean
+        get() = true
+    override val engineDisplayName: String
+        get() = manifestEntry.displayName
+
+    /**
+     * Runs inference on a single RGB tile and returns an RGB tile of size
+     * `(input.width * scale) x (input.height * scale)`, or `null` if execution fails.
+     */
+    fun runImageTile(input: FloatRgbImage): FloatRgbImage?
+
+    /**
+     * Runs segmentation inference on an RGB image and returns a row-major `[0, 1]` foreground
+     * alpha matte resized to `input.width x input.height`, or `null` if execution fails.
+     */
+    fun runSegmentation(input: FloatRgbImage): FloatArray? = null
 }
 
 /**
@@ -36,7 +64,8 @@ sealed interface AiBackendLoadResult {
 }
 
 /**
- * Pluggable offline inference backend (LiteRT GPU/NPU/CPU when packaged, or DSP fallback).
+ * Pluggable offline inference backend (LiteRT GPU/CPU when `.tflite` weights are bundled,
+ * or deterministic DSP fallback).
  */
 interface AiInferenceBackend {
     val backendName: String
@@ -48,12 +77,33 @@ interface AiInferenceBackend {
     fun inspectBundledModelBytes(spec: AiModelSpec): Long?
 
     /**
+     * Returns the parsed manifest entry for [role] if configured in `assets/models/models.json`.
+     */
+    fun manifestEntryForRole(role: AiModelRole): AiModelManifestEntry? = null
+
+    /**
+     * Returns the full loaded manifest, if available.
+     */
+    fun loadedManifest(): AiModelManifest? = null
+
+    /**
      * Loads and warms up the model for a single delegate preference. Must never be called on Main.
      */
     suspend fun loadWithDelegate(
         spec: AiModelSpec,
         delegate: AiDelegateType
     ): AiBackendLoadResult
+
+    /**
+     * Loads a manifest-described model by [AiModelRole] (e.g., [AiModelRole.SUBJECT_SEGMENTATION]).
+     */
+    suspend fun loadRoleWithDelegate(
+        role: AiModelRole,
+        delegate: AiDelegateType
+    ): AiBackendLoadResult = AiBackendLoadResult.Unavailable(
+        reason = "Model role ${role.id} not available",
+        isAssetMissing = true
+    )
 }
 
 sealed interface AiRuntimeStatus {
@@ -63,7 +113,9 @@ sealed interface AiRuntimeStatus {
         val modelId: AiModelId,
         val activeDelegate: AiDelegateType,
         val fallbackNotice: String? = null,
-        val warmUpMs: Long = 0L
+        val warmUpMs: Long = 0L,
+        val engineLabel: String = activeDelegate.label,
+        val isMlModel: Boolean = activeDelegate != AiDelegateType.FALLBACK_DSP
     ) : AiRuntimeStatus
     data class Error(val message: String, val recoverable: Boolean = true) : AiRuntimeStatus
 }
@@ -197,13 +249,20 @@ class AiRuntimeManager(
                             throw CancellationException("AI model load cancelled before attach.")
                         }
                         activeHandle = loadResult.handle
-                        val notice = buildFallbackNotice(modelId, delegate, failureNotes)
+                        val notice = buildFallbackNotice(modelId, loadResult.handle.delegate, failureNotes)
+                        val label = if (loadResult.handle.isMlModel) {
+                            loadResult.handle.engineDisplayName
+                        } else {
+                            CLASSIC_FALLBACK_LABEL
+                        }
                         emitStatus(
                             AiRuntimeStatus.Ready(
                                 modelId = modelId,
                                 activeDelegate = loadResult.handle.delegate,
                                 fallbackNotice = notice,
-                                warmUpMs = loadResult.warmUpMs
+                                warmUpMs = loadResult.warmUpMs,
+                                engineLabel = label,
+                                isMlModel = loadResult.handle.isMlModel
                             )
                         )
                         return@withContext AppResult.Success(loadResult.handle)
@@ -327,17 +386,20 @@ class AiRuntimeManager(
         }
     }
 
+    fun createSubjectSegmentationRunner(): MlSubjectSegmentationRunner =
+        MlSubjectSegmentationRunner(
+            backend = backend,
+            preferredDelegates = preferredDelegates.filter { it == AiDelegateType.GPU || it == AiDelegateType.CPU },
+            inferenceDispatcher = inferenceDispatcher
+        )
+
     private fun buildFallbackNotice(
         modelId: AiModelId,
         activeDelegate: AiDelegateType,
         failures: List<String>
     ): String? {
         if (activeDelegate == AiDelegateType.FALLBACK_DSP) {
-            return if (failures.any { it.contains("not bundled", ignoreCase = true) || it.contains("missing", ignoreCase = true) }) {
-                "Offline DSP engine active for ${modelId.displayName} (no .tflite weight pack bundled)"
-            } else {
-                "Offline DSP fallback active for ${modelId.displayName}"
-            }
+            return CLASSIC_FALLBACK_LABEL
         }
         return if (failures.isNotEmpty() && activeDelegate == AiDelegateType.CPU) {
             "Running ${modelId.displayName} on CPU fallback"
@@ -360,8 +422,9 @@ class AiRuntimeManager(
     }
 
     companion object {
+        const val CLASSIC_FALLBACK_LABEL = "Classic filter (AI model not available)"
+
         val DEFAULT_DELEGATE_ORDER: List<AiDelegateType> = listOf(
-            AiDelegateType.NPU_NNAPI,
             AiDelegateType.GPU,
             AiDelegateType.CPU,
             AiDelegateType.FALLBACK_DSP

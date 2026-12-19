@@ -400,7 +400,9 @@ sealed interface MaskComponent {
         val maskHeight: Int = SubjectSegmentationEngine.FALLBACK_GRID_SIZE,
         val alphaB64: String = "",
         val confidence: Float = 0f,
-        val isFallback: Boolean = false
+        val isFallback: Boolean = false,
+        val engineLabel: String = "",
+        val usedMlModel: Boolean = false
     ) : MaskComponent {
         @Transient
         private var cachedDecodedGrid: FloatArray? = null
@@ -445,7 +447,9 @@ sealed interface MaskComponent {
                     label = defaultLabel,
                     alphaB64 = "",
                     confidence = 0f,
-                    isFallback = false
+                    isFallback = false,
+                    engineLabel = "",
+                    usedMlModel = false
                 ).sanitized()
             }
         }

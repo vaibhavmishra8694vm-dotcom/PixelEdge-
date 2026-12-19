@@ -361,7 +361,8 @@ internal class EditorSavedStateStore(
             metadataMode = mode,
             use16BitPipeline = handle.get<Boolean>(KEY_EXPORT_USE_16_BIT) ?: true,
             activePresetId = preset?.id,
-            namingConfig = naming
+            namingConfig = naming,
+            tiffDeflateCompression = handle.get<Boolean>(KEY_EXPORT_TIFF_DEFLATE) ?: true
         ).withAutoMatchedPreset()
     }
 
@@ -376,6 +377,7 @@ internal class EditorSavedStateStore(
         handle[KEY_EXPORT_PRESERVE_EXIF] = clean.preserveExif
         handle[KEY_EXPORT_METADATA_MODE] = clean.effectiveMetadataMode.name
         handle[KEY_EXPORT_USE_16_BIT] = clean.use16BitPipeline
+        handle[KEY_EXPORT_TIFF_DEFLATE] = clean.tiffDeflateCompression
         handle[KEY_EXPORT_NAMING_TEMPLATE] = naming.template.id
         handle[KEY_EXPORT_NAMING_PREFIX] = naming.prefix
         handle[KEY_EXPORT_NAMING_SUFFIX] = naming.suffix
@@ -499,6 +501,7 @@ internal class EditorSavedStateStore(
         private const val KEY_EXPORT_PRESERVE_EXIF = "editor_export_preserve_exif"
         private const val KEY_EXPORT_METADATA_MODE = "editor_export_metadata_mode"
         private const val KEY_EXPORT_USE_16_BIT = "editor_export_use_16_bit"
+        private const val KEY_EXPORT_TIFF_DEFLATE = "editor_export_tiff_deflate"
         private const val KEY_EXPORT_NAMING_TEMPLATE = "editor_export_naming_template"
         private const val KEY_EXPORT_NAMING_PREFIX = "editor_export_naming_prefix"
         private const val KEY_EXPORT_NAMING_SUFFIX = "editor_export_naming_suffix"

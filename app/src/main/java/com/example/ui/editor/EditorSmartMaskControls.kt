@@ -130,24 +130,37 @@ internal fun SubjectMaskControlsRow(
     )
 
     if (component != null && !isGenerating) {
-        val statusText = if (component.isFallback) {
-            "FALLBACK"
-        } else {
-            "${(component.confidence * 100f).roundToInt()}% FIT"
+        val statusText = when {
+            component.isFallback -> "FALLBACK"
+            component.usedMlModel -> {
+                val shortEngine = component.engineLabel.ifBlank { "ML" }
+                "$shortEngine • ${(component.confidence * 100f).roundToInt()}%"
+            }
+            else -> "CLASSIC • ${(component.confidence * 100f).roundToInt()}%"
         }
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = Color(0xFF171C27),
             border = BorderStroke(
                 1.dp,
-                if (component.isFallback) Color(0xFFF59E0B) else Color(0xFF2E3646)
+                when {
+                    component.isFallback -> Color(0xFFF59E0B)
+                    component.usedMlModel -> accent
+                    else -> Color(0xFF2E3646)
+                }
             ),
             modifier = Modifier.testTag("mask_subject_confidence_badge")
         ) {
             Text(
                 text = statusText,
                 style = MonoBadgeStyle,
-                color = if (component.isFallback) Color(0xFFF59E0B) else Color(0xFF9AA2B1),
+                color = when {
+                    component.isFallback -> Color(0xFFF59E0B)
+                    component.usedMlModel -> accent
+                    else -> Color(0xFF9AA2B1)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
             )
         }

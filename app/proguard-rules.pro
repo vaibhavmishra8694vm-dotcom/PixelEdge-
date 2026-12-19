@@ -24,9 +24,10 @@
     <methods>;
 }
 
-# LiteRT classes loaded dynamically via Class.forName in AndroidAiModelLoader.kt
+# LiteRT native-backed runtime classes (compile-time backend in AndroidAiModelLoader.kt)
 -keep class com.google.ai.edge.litert.CompiledModel { *; }
 -keep class com.google.ai.edge.litert.CompiledModel$Options { *; }
+-keep class com.google.ai.edge.litert.TensorBuffer { *; }
 -keep enum com.google.ai.edge.litert.Accelerator { *; }
 -dontwarn com.google.ai.edge.litert.**
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.RenderTargetPrecision
+import com.example.core.imaging.raw.RawDecodePath
 import com.example.ui.theme.MonoSpecStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -98,6 +99,32 @@ fun EditorTelemetryHud(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (state.descriptor.rawDecodePath != RawDecodePath.STANDARD) {
+                val badgeColor = if (state.descriptor.rawDecodePath.isLinearRaw) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color(0xFFF59E0B)
+                }
+                val rawInfo = buildString {
+                    append(state.descriptor.rawDecodePath.hudBadge)
+                    append(" • ")
+                    append(state.descriptor.bitDepth.label)
+                    state.descriptor.dngMetadata?.let { meta ->
+                        append(" • ")
+                        append(meta.cfaPattern.label)
+                        append(" • ")
+                        append(meta.compression.displayName)
+                    }
+                }
+                Text(
+                    text = rawInfo,
+                    style = MonoSpecStyle,
+                    color = badgeColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("editor_raw_decode_badge")
+                )
+            }
         }
     }
 }

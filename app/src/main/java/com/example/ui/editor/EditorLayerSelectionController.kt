@@ -1,0 +1,389 @@
+package com.example.ui.editor
+
+import com.example.core.graph.BlendMode
+import com.example.core.graph.EditGraphHistoryManager
+import com.example.core.graph.EditNodeId
+import com.example.core.graph.EditNodeKind
+import com.example.core.imaging.ColorWheelZone
+import com.example.core.imaging.CurveChannel
+import com.example.core.imaging.HslBand
+import com.example.ui.gallery.ExifInspectorState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Coordinates node/parameter selection, gesture/HUD/viewport toggles, sheet navigation,
+ * layer stack mutations, and undo/redo/before-after state transitions for [EditorViewModel].
+ */
+internal class EditorLayerSelectionController(
+    private val scope: CoroutineScope,
+    private val uiState: MutableStateFlow<EditorUiState>,
+    private val effects: MutableSharedFlow<EditorEffect>,
+    private val stateStore: EditorSavedStateStore,
+    private val historyManager: EditGraphHistoryManager,
+    private val aiRestoreController: EditorAiRestoreController,
+    private val exitLooksMode: () -> Unit,
+    private val exitMaskMode: () -> Unit,
+    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit
+) {
+
+    fun selectNode(nodeId: EditNodeId) {
+        val currentState = uiState.value
+        val nextParamIndex = if (currentState.selectedNodeId == nodeId) {
+            stateStore.clampParamIndex(
+                graph = currentState.historyState.currentGraph,
+                nodeId = nodeId,
+                curveChannel = currentState.selectedCurveChannel,
+                wheelZone = currentState.selectedColorWheelZone,
+                hslBand = currentState.selectedHslBand,
+                selectivePointIndex = currentState.selectedSelectivePointIndex,
+                requestedIndex = currentState.selectedParamIndex
+            )
+        } else {
+            0
+        }
+        stateStore.saveSelectedNode(nodeId, nextParamIndex)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        val node = currentState.historyState.currentGraph.findNode(nodeId)
+        val exitMask = node?.kind == EditNodeKind.CROP_TRANSFORM
+        val nextMaskCompId = if (exitMask) null else node?.effectiveMaskStack()?.components?.lastOrNull()?.id
+        if (exitMask) stateStore.saveIsMaskEditingMode(false)
+        stateStore.saveSelectedMaskComponentId(nextMaskCompId)
+        val prevNodeKind = currentState.selectedNodeId?.let { currentState.historyState.currentGraph.findNode(it)?.kind }
+        val nextNodeKind = node?.kind
+        if (nextNodeKind == EditNodeKind.AI_RESTORE && prevNodeKind != EditNodeKind.AI_RESTORE) {
+            aiRestoreController.onAiRestoreToolEntered()
+        } else if (prevNodeKind == EditNodeKind.AI_RESTORE && nextNodeKind != EditNodeKind.AI_RESTORE) {
+            aiRestoreController.onAiRestoreToolExited()
+        }
+        uiState.update { state ->
+            state.copy(
+                selectedNodeId = nodeId,
+                selectedParamIndex = nextParamIndex,
+                interactionMode = EditorInteractionMode.TUNE,
+                isMaskEditingMode = if (exitMask) false else state.isMaskEditingMode,
+                selectedMaskComponentId = nextMaskCompId,
+                gestureOverlay = state.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun selectToolFromHub(kind: EditNodeKind) {
+        val currentGraph = historyManager.state().currentGraph
+        val (nextGraph, targetId) = EditorGraphMutations.selectOrInsertToolNode(currentGraph, kind)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Add ${kind.displayName}")
+            syncHistoryToUiState(true)
+        }
+        exitLooksMode()
+        exitMaskMode()
+        selectNode(targetId)
+        openSheet(EditorActiveSheet.NONE)
+    }
+
+    fun selectParameterIndex(index: Int) {
+        val state = uiState.value
+        val clamped = stateStore.clampParamIndex(
+            graph = state.historyState.currentGraph,
+            nodeId = state.selectedNodeId,
+            curveChannel = state.selectedCurveChannel,
+            wheelZone = state.selectedColorWheelZone,
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex,
+            requestedIndex = index
+        )
+        stateStore.saveSelectedParamIndex(clamped)
+        uiState.update { current ->
+            current.copy(
+                selectedParamIndex = clamped,
+                gestureOverlay = current.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun selectCurveChannel(channel: CurveChannel) {
+        stateStore.saveCurveChannel(channel)
+        val state = uiState.value
+        val clamped = stateStore.clampParamIndex(
+            graph = state.historyState.currentGraph,
+            nodeId = state.selectedNodeId,
+            curveChannel = channel,
+            wheelZone = state.selectedColorWheelZone,
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex,
+            requestedIndex = state.selectedParamIndex
+        )
+        stateStore.saveSelectedParamIndex(clamped)
+        uiState.update { current ->
+            current.copy(
+                selectedCurveChannel = channel,
+                selectedParamIndex = clamped,
+                gestureOverlay = current.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun selectColorWheelZone(zone: ColorWheelZone) {
+        stateStore.saveColorWheelZone(zone)
+        val state = uiState.value
+        val clamped = stateStore.clampParamIndex(
+            graph = state.historyState.currentGraph,
+            nodeId = state.selectedNodeId,
+            curveChannel = state.selectedCurveChannel,
+            wheelZone = zone,
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex,
+            requestedIndex = state.selectedParamIndex
+        )
+        stateStore.saveSelectedParamIndex(clamped)
+        uiState.update { current ->
+            current.copy(
+                selectedColorWheelZone = zone,
+                selectedParamIndex = clamped,
+                gestureOverlay = current.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun selectHslBand(band: HslBand) {
+        stateStore.saveHslBand(band)
+        val state = uiState.value
+        val clamped = stateStore.clampParamIndex(
+            graph = state.historyState.currentGraph,
+            nodeId = state.selectedNodeId,
+            curveChannel = state.selectedCurveChannel,
+            wheelZone = state.selectedColorWheelZone,
+            hslBand = band,
+            selectivePointIndex = state.selectedSelectivePointIndex,
+            requestedIndex = state.selectedParamIndex
+        )
+        stateStore.saveSelectedParamIndex(clamped)
+        uiState.update { current ->
+            current.copy(
+                selectedHslBand = band,
+                selectedParamIndex = clamped,
+                gestureOverlay = current.gestureOverlay.copy(showParamHud = true)
+            )
+        }
+    }
+
+    fun toggleCurveMiniGraph() {
+        val next = !uiState.value.showCurveMiniGraph
+        stateStore.saveShowCurveMiniGraph(next)
+        uiState.update { it.copy(showCurveMiniGraph = next) }
+    }
+
+    fun applyActiveParameterValue(value: Float) {
+        val state = uiState.value
+        val graph = state.historyState.currentGraph
+        val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
+        val params = EditorGestureEngine.paramsForNode(
+            node = node,
+            curveChannel = state.selectedCurveChannel,
+            wheelZone = state.selectedColorWheelZone,
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex
+        )
+        val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
+        val nextGraph = EditorGraphMutations.applyParamValue(
+            graph = graph,
+            node = node,
+            spec = spec,
+            curveChannel = state.selectedCurveChannel,
+            value = value,
+            selectivePointIndex = state.selectedSelectivePointIndex
+        )
+        historyManager.commit(nextGraph, actionLabel = "${node.label}: ${spec.label}", coalesceSameAction = true)
+        syncHistoryToUiState(true)
+    }
+
+    fun resetActiveParameter() {
+        val state = uiState.value
+        val graph = state.historyState.currentGraph
+        val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
+        val params = EditorGestureEngine.paramsForNode(
+            node = node,
+            curveChannel = state.selectedCurveChannel,
+            wheelZone = state.selectedColorWheelZone,
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex
+        )
+        val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
+        val nextGraph = EditorGraphMutations.applyParamValue(
+            graph = graph,
+            node = node,
+            spec = spec,
+            curveChannel = state.selectedCurveChannel,
+            value = spec.defaultValue,
+            selectivePointIndex = state.selectedSelectivePointIndex
+        )
+        historyManager.commit(nextGraph, actionLabel = "Reset ${spec.label}")
+        syncHistoryToUiState(true)
+        uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
+    }
+
+    fun onGestureStarted(axisLock: GestureAxisLock) {
+        uiState.update { state ->
+            state.copy(
+                gestureOverlay = state.gestureOverlay.copy(
+                    isDragging = true,
+                    axisLock = axisLock,
+                    showParamHud = true,
+                    hasInteractedWithGesture = true
+                )
+            )
+        }
+    }
+
+    fun onGestureEnded() = uiState.update {
+        it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = false, axisLock = GestureAxisLock.NONE))
+    }
+
+    fun hideParamHud() = uiState.update { state ->
+        if (state.gestureOverlay.isDragging) state
+        else state.copy(gestureOverlay = state.gestureOverlay.copy(showParamHud = false))
+    }
+
+    fun toggleInteractionMode() {
+        val nextMode = if (uiState.value.interactionMode == EditorInteractionMode.TUNE) {
+            EditorInteractionMode.INSPECT
+        } else {
+            EditorInteractionMode.TUNE
+        }
+        stateStore.saveInteractionMode(nextMode)
+        uiState.update { state ->
+            state.copy(
+                interactionMode = nextMode,
+                gestureOverlay = state.gestureOverlay.copy(
+                    isDragging = false,
+                    axisLock = GestureAxisLock.NONE,
+                    showParamHud = nextMode == EditorInteractionMode.TUNE
+                )
+            )
+        }
+    }
+
+    fun updateViewport(viewport: CanvasViewportState) {
+        stateStore.saveViewport(viewport)
+        uiState.update { it.copy(viewport = viewport) }
+    }
+
+    fun resetViewport() = updateViewport(CanvasViewportState())
+
+    fun toggleNodeEnabled(nodeId: EditNodeId) {
+        val current = historyManager.state().currentGraph
+        val label = current.findNode(nodeId)?.label ?: "Node"
+        historyManager.commit(current.toggleNodeEnabled(nodeId), "Toggle $label")
+        syncHistoryToUiState(true)
+    }
+
+    fun adjustNodeOpacity(nodeId: EditNodeId, delta: Float) {
+        val current = historyManager.state().currentGraph
+        val node = current.findNode(nodeId) ?: return
+        val nextOpacity = (node.clampedOpacity + delta).coerceIn(0f, 1f)
+        val nextGraph = current.setNodeOpacity(nodeId, nextOpacity)
+        if (nextGraph != current) {
+            historyManager.commit(nextGraph, "${node.label} Opacity", coalesceSameAction = true)
+            syncHistoryToUiState(true)
+        }
+    }
+
+    fun removeLayerNode(nodeId: EditNodeId) {
+        val current = historyManager.state().currentGraph
+        if (current.nodes.size <= 1) return
+        val idx = current.indexOfNode(nodeId)
+        if (idx < 0) return
+        val label = current.nodes[idx].label
+        val nextGraph = current.removeNode(nodeId)
+        if (nextGraph == current || nextGraph.nodes.isEmpty()) return
+        val nextSelected = nextGraph.nodes.getOrNull((idx - 1).coerceAtLeast(0))?.id
+            ?: nextGraph.nodes.first().id
+        val nextExitMask = nextGraph.findNode(nextSelected)?.kind == EditNodeKind.CROP_TRANSFORM
+        stateStore.saveSelectedNode(nextSelected, 0)
+        if (nextExitMask || uiState.value.selectedNodeId == nodeId) {
+            stateStore.saveIsMaskEditingMode(false)
+        }
+        uiState.update { state ->
+            state.copy(
+                selectedNodeId = nextSelected,
+                selectedParamIndex = 0,
+                isMaskEditingMode = if (nextExitMask || state.selectedNodeId == nodeId) false else state.isMaskEditingMode
+            )
+        }
+        historyManager.commit(nextGraph, "Remove $label")
+        syncHistoryToUiState(true)
+    }
+
+    fun setNodeBlendMode(nodeId: EditNodeId, blendMode: BlendMode) {
+        val current = historyManager.state().currentGraph
+        val label = current.findNode(nodeId)?.label ?: "Node"
+        historyManager.commit(current.setNodeBlendMode(nodeId, blendMode), "$label Blend: ${blendMode.displayName}")
+        syncHistoryToUiState(true)
+    }
+
+    fun moveNode(nodeId: EditNodeId, delta: Int) {
+        val current = historyManager.state().currentGraph
+        val idx = current.indexOfNode(nodeId)
+        val target = idx + delta
+        if (idx < 0 || target !in current.nodes.indices) return
+        historyManager.commit(current.reorderNode(idx, target), "Reorder ${current.nodes[idx].label}")
+        syncHistoryToUiState(true)
+    }
+
+    fun resetNode(nodeId: EditNodeId) {
+        historyManager.resetNode(nodeId)
+        syncHistoryToUiState(true)
+        uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
+    }
+
+    fun resetAllNodes() {
+        historyManager.resetAll()
+        syncHistoryToUiState(true)
+        scope.launch { effects.emit(EditorEffect.ShowMessage("All edits reset")) }
+    }
+
+    fun undo() {
+        historyManager.undo()
+        syncHistoryToUiState(true)
+    }
+
+    fun redo() {
+        historyManager.redo()
+        syncHistoryToUiState(true)
+    }
+
+    fun toggleBeforeAfter() {
+        historyManager.toggleBeforeAfter()
+        syncHistoryToUiState(false)
+    }
+
+    fun setHoldBeforeAfter(holding: Boolean) {
+        if (historyManager.state().showBeforeOriginal == holding) return
+        historyManager.setBeforeAfter(holding)
+        syncHistoryToUiState(false)
+    }
+
+    fun openSheet(sheet: EditorActiveSheet) {
+        stateStore.saveActiveSheet(sheet)
+        uiState.update { it.copy(activeSheet = sheet) }
+    }
+
+    fun dismissSheet() = openSheet(EditorActiveSheet.NONE)
+
+    fun toggleGridOverlay() {
+        val next = !uiState.value.showGridOverlay
+        stateStore.saveShowGridOverlay(next)
+        uiState.update { it.copy(showGridOverlay = next) }
+    }
+
+    fun toggleTelemetryHud() {
+        val next = !uiState.value.showTelemetryHud
+        stateStore.saveShowTelemetryHud(next)
+        uiState.update { it.copy(showTelemetryHud = next) }
+    }
+
+    fun dismissExifInspector() = uiState.update { it.copy(exifInspector = ExifInspectorState.Hidden) }
+}

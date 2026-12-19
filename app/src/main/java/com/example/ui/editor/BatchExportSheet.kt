@@ -186,6 +186,19 @@ fun BatchExportBottomSheet(
                 }
             }
 
+            AnimatedVisibility(visible = options.format == ExportFormat.TIFF_16) {
+                ExportSwitchRow(
+                    title = stringResource(R.string.editor_export_tiff_deflate_title),
+                    subtitle = stringResource(R.string.editor_export_tiff_deflate_desc),
+                    checked = options.tiffDeflateCompression,
+                    enabled = controlsEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdateOptions { it.copy(tiffDeflateCompression = checked) }
+                    },
+                    testTag = "batch_tiff_deflate_switch"
+                )
+            }
+
             ExportSectionLabel(text = stringResource(R.string.editor_export_resolution))
             Row(
                 modifier = Modifier.fillMaxWidth(),

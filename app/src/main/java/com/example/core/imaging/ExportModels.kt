@@ -37,6 +37,13 @@ enum class ExportFormat(
         mimeType = "image/webp",
         supportsQuality = true,
         supportsExif = true
+    ),
+    TIFF_16(
+        displayName = "TIFF 16",
+        extension = "tiff",
+        mimeType = "image/tiff",
+        supportsQuality = false,
+        supportsExif = false
     );
 
     companion object {
@@ -166,6 +173,18 @@ enum class ExportPresetProfile(
         colorProfile = ExportColorProfileOption.SRGB,
         metadataMode = ExportMetadataMode.STRIP_ALL,
         use16BitPipeline = true
+    ),
+    ARCHIVAL_TIFF_16(
+        id = "archival_tiff_16",
+        displayName = "Archival 16-bit TIFF",
+        shortLabel = "TIFF 16-bit",
+        subtitle = "Original • 16-bit RGB TIFF • Deflate",
+        format = ExportFormat.TIFF_16,
+        quality = 100,
+        scaleMode = ExportScaleMode.ORIGINAL,
+        colorProfile = ExportColorProfileOption.SRGB,
+        metadataMode = ExportMetadataMode.STRIP_ALL,
+        use16BitPipeline = true
     );
 
     fun toExportOptions(): ExportOptions = ExportOptions(
@@ -176,7 +195,8 @@ enum class ExportPresetProfile(
         preserveExif = metadataMode != ExportMetadataMode.STRIP_ALL,
         metadataMode = metadataMode,
         use16BitPipeline = use16BitPipeline,
-        activePresetId = id
+        activePresetId = id,
+        tiffDeflateCompression = true
     ).sanitized()
 
     fun matches(options: ExportOptions): Boolean {
@@ -192,6 +212,9 @@ enum class ExportPresetProfile(
             return false
         }
         if (format.supportsExif && metadataMode != clean.effectiveMetadataMode) {
+            return false
+        }
+        if (format == ExportFormat.TIFF_16 && !clean.tiffDeflateCompression) {
             return false
         }
         return true
@@ -219,7 +242,8 @@ data class ExportOptions(
     },
     val use16BitPipeline: Boolean = true,
     val activePresetId: String? = null,
-    val namingConfig: ExportNamingConfig = ExportNamingConfig()
+    val namingConfig: ExportNamingConfig = ExportNamingConfig(),
+    val tiffDeflateCompression: Boolean = true
 ) {
     val effectiveMetadataMode: ExportMetadataMode
         get() = if (!preserveExif && metadataMode == ExportMetadataMode.PRESERVE_ESSENTIAL) {
@@ -415,12 +439,14 @@ object ExportPlanner {
         outputWidth: Int,
         outputHeight: Int,
         format: ExportFormat,
-        quality: Int
+        quality: Int,
+        tiffDeflateCompression: Boolean = true
     ): Long {
         val pixels = outputWidth.toLong().coerceAtLeast(1L) * outputHeight.toLong().coerceAtLeast(1L)
         val q = quality.coerceIn(ExportOptions.MIN_QUALITY, ExportOptions.MAX_QUALITY)
         val bpp = when (format) {
             ExportFormat.PNG -> 1.85
+            ExportFormat.TIFF_16 -> if (tiffDeflateCompression) 4.2 else 6.0
             ExportFormat.JPEG -> {
                 val t = (q - 40) / 60.0
                 0.14 + 0.68 * t * t

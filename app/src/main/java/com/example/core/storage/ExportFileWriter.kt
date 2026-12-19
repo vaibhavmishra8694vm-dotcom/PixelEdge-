@@ -264,6 +264,219 @@ class ExportFileWriter(
         }
     }
 
+    suspend fun writePreEncodedTempFileToMediaStore(
+        tempFile: File,
+        outputWidth: Int,
+        outputHeight: Int,
+        fileName: String,
+        options: ExportOptions,
+        startTimeMillis: Long,
+        sourceDisplayName: String? = null,
+        namingSequence: Int = options.namingConfig.sequenceStart,
+        namingTimestampMillis: Long = startTimeMillis
+    ): AppResult<ExportSuccessResult> = withContext(dispatchers.io) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return@withContext AppResult.Error(
+                message = "Direct Gallery export requires Android 10+. Use Save As… to save anywhere on Android 8–9.",
+                reason = ErrorReason.PERMISSION_DENIED
+            )
+        }
+        val cleanOpts = options.sanitized()
+        val cleanNaming = cleanOpts.namingConfig.sanitized()
+        val relativePath = "${Environment.DIRECTORY_PICTURES}/${cleanNaming.outputSubfolder}"
+        val resolver = context.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        var insertedUri: Uri? = null
+        try {
+            coroutineContext.ensureActive()
+            val existingNamesLower = queryExistingMediaStoreNames(relativePath)
+            val presetTag = ExportPresetProfile.fromStoredId(cleanOpts.activePresetId)?.shortLabel
+                ?: ExportPresetProfile.matchBuiltIn(cleanOpts)?.shortLabel
+            var targetName = if (!sourceDisplayName.isNullOrBlank()) {
+                ExportNamingEngine.resolveCollisionSafeFileName(
+                    sourceDisplayName = sourceDisplayName,
+                    config = cleanNaming,
+                    format = cleanOpts.format,
+                    existingNamesLower = existingNamesLower,
+                    presetShortTag = presetTag,
+                    itemSequence = namingSequence,
+                    timestampMillis = namingTimestampMillis
+                )
+            } else {
+                deduplicateProvidedFileName(fileName, cleanOpts.format, existingNamesLower)
+            }
+            val fileSize = tempFile.length()
+
+            for (attempt in 0..4) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, targetName)
+                    put(MediaStore.Images.Media.MIME_TYPE, cleanOpts.format.mimeType)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Images.Media.WIDTH, outputWidth)
+                    put(MediaStore.Images.Media.HEIGHT, outputHeight)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val candidateUri = try {
+                    resolver.insert(collection, values)
+                } catch (_: SQLiteConstraintException) {
+                    null
+                }
+                if (candidateUri != null) {
+                    insertedUri = candidateUri
+                    break
+                }
+                existingNamesLower += targetName.lowercase(Locale.US)
+                targetName = if (!sourceDisplayName.isNullOrBlank()) {
+                    ExportNamingEngine.resolveCollisionSafeFileName(
+                        sourceDisplayName = sourceDisplayName,
+                        config = cleanNaming,
+                        format = cleanOpts.format,
+                        existingNamesLower = existingNamesLower,
+                        presetShortTag = presetTag,
+                        itemSequence = namingSequence,
+                        timestampMillis = namingTimestampMillis
+                    )
+                } else {
+                    deduplicateProvidedFileName(fileName, cleanOpts.format, existingNamesLower)
+                }
+            }
+            val finalUri = insertedUri
+                ?: return@withContext AppResult.Error(
+                    message = "Unable to create Gallery media entry.",
+                    reason = ErrorReason.IO_FAILURE
+                )
+
+            resolver.openOutputStream(finalUri)?.use { out ->
+                BufferedOutputStream(out, IO_BUFFER_BYTES).use { bos ->
+                    tempFile.inputStream().use { input ->
+                        val buffer = ByteArray(IO_BUFFER_BYTES)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            bos.write(buffer, 0, read)
+                        }
+                        bos.flush()
+                    }
+                }
+            } ?: throw IllegalStateException("Failed to open destination MediaStore stream.")
+
+            coroutineContext.ensureActive()
+            resolver.update(finalUri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+
+            val durationMs = (System.currentTimeMillis() - startTimeMillis).coerceAtLeast(1L)
+            AppResult.Success(
+                ExportSuccessResult(
+                    uriString = finalUri.toString(),
+                    displayName = targetName,
+                    format = cleanOpts.format,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
+                    fileSizeBytes = fileSize,
+                    colorProfile = cleanOpts.colorProfile,
+                    durationMs = durationMs,
+                    destinationMode = ExportDestinationMode.MEDIA_STORE_GALLERY,
+                    outputSubfolder = cleanNaming.outputSubfolder
+                )
+            )
+        } catch (ce: CancellationException) {
+            cleanupPendingMediaStoreEntry(insertedUri)
+            throw ce
+        } catch (se: SecurityException) {
+            cleanupPendingMediaStoreEntry(insertedUri)
+            AppResult.Error(
+                message = "Permission denied while saving to Gallery.",
+                cause = se,
+                reason = ErrorReason.PERMISSION_DENIED
+            )
+        } catch (t: Throwable) {
+            cleanupPendingMediaStoreEntry(insertedUri)
+            AppResult.Error(
+                message = "Export failed while saving file: ${t.localizedMessage ?: "I/O error"}",
+                cause = t,
+                reason = ErrorReason.IO_FAILURE
+            )
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
+
+    suspend fun writePreEncodedTempFileToSafUri(
+        tempFile: File,
+        outputWidth: Int,
+        outputHeight: Int,
+        destinationUri: Uri,
+        options: ExportOptions,
+        startTimeMillis: Long
+    ): AppResult<ExportSuccessResult> = withContext(dispatchers.io) {
+        val cleanOpts = options.sanitized()
+        val resolver = context.contentResolver
+        try {
+            coroutineContext.ensureActive()
+            val fileSize = tempFile.length()
+            resolver.openOutputStream(destinationUri, "w")?.use { out ->
+                BufferedOutputStream(out, IO_BUFFER_BYTES).use { bos ->
+                    tempFile.inputStream().use { input ->
+                        val buffer = ByteArray(IO_BUFFER_BYTES)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            bos.write(buffer, 0, read)
+                        }
+                        bos.flush()
+                    }
+                }
+            } ?: return@withContext AppResult.Error(
+                message = "Unable to open selected destination file.",
+                reason = ErrorReason.IO_FAILURE
+            )
+
+            val resolvedName = runCatching {
+                resolver.query(destinationUri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) com.example.core.common.UriFileHelper.sanitizeDisplayName(cursor.getString(idx)) else null
+                        } else null
+                    }
+            }.getOrNull()
+                ?: destinationUri.lastPathSegment?.let { com.example.core.common.UriFileHelper.sanitizeDisplayName(it) }
+                ?: "Exported.${cleanOpts.format.extension}"
+            val durationMs = (System.currentTimeMillis() - startTimeMillis).coerceAtLeast(1L)
+            AppResult.Success(
+                ExportSuccessResult(
+                    uriString = destinationUri.toString(),
+                    displayName = resolvedName,
+                    format = cleanOpts.format,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
+                    fileSizeBytes = fileSize,
+                    colorProfile = cleanOpts.colorProfile,
+                    durationMs = durationMs,
+                    destinationMode = ExportDestinationMode.SAF_DOCUMENT,
+                    outputSubfolder = "SAF Document"
+                )
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (se: SecurityException) {
+            AppResult.Error(
+                message = "Destination folder access was denied or revoked.",
+                cause = se,
+                reason = ErrorReason.PERMISSION_DENIED
+            )
+        } catch (t: Throwable) {
+            AppResult.Error(
+                message = "Save As failed: ${t.localizedMessage ?: "I/O error"}",
+                cause = t,
+                reason = ErrorReason.IO_FAILURE
+            )
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
+
     private fun encodeBitmapToTempFile(
         bitmap: Bitmap,
         sourceUri: Uri,
@@ -346,6 +559,7 @@ class ExportFileWriter(
         } else {
             Bitmap.CompressFormat.WEBP
         }
+        ExportFormat.TIFF_16 -> throw IllegalStateException("TIFF_16 uses streaming Tiff16Writer, not Bitmap.compress")
     }
 
     private fun queryExistingMediaStoreNames(relativePath: String): MutableSet<String> {

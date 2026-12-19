@@ -34,7 +34,8 @@ class ExportHistoryRepository(
         sourceUri: String,
         sourceDisplayName: String,
         options: ExportOptions,
-        result: ExportSuccessResult
+        result: ExportSuccessResult,
+        extraDiagnosticNote: String? = null
     ) = withContext(dispatchers.io) {
         val cleanOpts = options.sanitized()
         val presetId = cleanOpts.activePresetId ?: ExportPresetProfile.matchBuiltIn(cleanOpts)?.id ?: "custom"
@@ -43,7 +44,8 @@ class ExportHistoryRepository(
         } else {
             result.outputSubfolder.ifBlank { ExportNamingConfig.DEFAULT_SUBFOLDER }
         }
-        val diagSummary = "Saved to ${if (result.destinationMode == ExportDestinationMode.SAF_DOCUMENT) "Files (SAF)" else "Pictures/$destLabel"} • ${cleanOpts.effectiveMetadataMode.shortLabel} • ${result.durationMs}ms"
+        val engineSuffix = extraDiagnosticNote?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+        val diagSummary = "Saved to ${if (result.destinationMode == ExportDestinationMode.SAF_DOCUMENT) "Files (SAF)" else "Pictures/$destLabel"} • ${cleanOpts.effectiveMetadataMode.shortLabel} • ${result.durationMs}ms$engineSuffix"
         writeMutex.withLock {
             exportHistoryDao.insertEntry(
                 ExportHistoryEntity(

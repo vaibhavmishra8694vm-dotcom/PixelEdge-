@@ -56,7 +56,9 @@ data class AiTileProcessingStats(
     val outputWidth: Int = 0,
     val outputHeight: Int = 0,
     val scaleFactor: Int = 1,
-    val mode: AiRestoreMode = AiRestoreMode.BALANCED
+    val mode: AiRestoreMode = AiRestoreMode.BALANCED,
+    val usedMlModel: Boolean = false,
+    val engineLabel: String = AiRuntimeManager.CLASSIC_FALLBACK_LABEL
 )
 
 /**
@@ -222,26 +224,56 @@ object TiledAiInferenceEngine {
         val deblurGain = cleanParams.effectiveDeblurGain()
         val denoiseGain = cleanParams.effectiveDenoiseGain()
         val detailPreserve = cleanParams.detailPreserve
+        val blend = cleanParams.effectiveBlend()
+        val tensorHandle = handle as? TensorAiModelHandle
+        val effCoreSize = tensorHandle?.manifestEntry?.coreTileSize()?.coerceAtMost(tileCoreSize) ?: tileCoreSize
+        val effHaloPx = tensorHandle?.manifestEntry?.overlap?.coerceAtLeast(haloPx) ?: haloPx
+        var ranMlTile = false
 
-        return runTiledSameScale(
+        val (img, stats) = runTiledSameScale(
             source = source,
             handle = handle,
             mode = cleanParams.mode,
-            tileCoreSize = tileCoreSize,
-            haloPx = haloPx,
+            tileCoreSize = effCoreSize,
+            haloPx = effHaloPx,
             interTileCooldownMs = interTileCooldownMs,
             onProgress = onProgress
         ) { input, output, w, h ->
-            DspFallbackRestorationKernel.processTile(
-                input = input,
-                output = output,
-                width = w,
-                height = h,
-                deblurGain = deblurGain,
-                denoiseGain = denoiseGain,
-                detailPreserve = detailPreserve
-            )
+            val mlOut = if (tensorHandle != null) {
+                val len = w * h * 3
+                val tileIn = if (input.size == len) input else input.copyOf(len)
+                tensorHandle.runImageTile(FloatRgbImage(w, h, tileIn))
+                    ?.takeIf { it.width == w && it.height == h }
+            } else {
+                null
+            }
+            if (mlOut != null) {
+                ranMlTile = true
+                for (i in 0 until w * h * 3) {
+                    val srcV = sanitizeChannel(input[i])
+                    val mlV = sanitizeChannel(mlOut.rgb[i])
+                    output[i] = srcV + (mlV - srcV) * blend
+                }
+            } else {
+                DspFallbackRestorationKernel.processTile(
+                    input = input,
+                    output = output,
+                    width = w,
+                    height = h,
+                    deblurGain = deblurGain,
+                    denoiseGain = denoiseGain,
+                    detailPreserve = detailPreserve
+                )
+            }
         }
+        return img to stats.copy(
+            usedMlModel = ranMlTile,
+            engineLabel = if (ranMlTile && tensorHandle != null) {
+                tensorHandle.engineDisplayName
+            } else {
+                AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+            }
+        )
     }
 
     /**
@@ -339,6 +371,7 @@ object TiledAiInferenceEngine {
         var totalTilesAllStages = 0
         var processedTilesAllStages = 0
         var sanitizedAny = false
+        var ranMlUpscale = false
         val stages = if (requestedScale == 4) 2 else 1
 
         for (stage in 0 until stages) {
@@ -349,7 +382,10 @@ object TiledAiInferenceEngine {
             val targetH = (stageInput.height * remainingFactor).toInt().coerceAtLeast(stageInput.height)
             if (targetW == stageInput.width && targetH == stageInput.height) break
 
-            val tiles = planTiles(stageInput.width, stageInput.height, tileCoreSize, haloPx)
+            val tensorHandleForStage = handle as? TensorAiModelHandle
+            val effTileCore = tensorHandleForStage?.manifestEntry?.coreTileSize()?.coerceAtMost(tileCoreSize) ?: tileCoreSize
+            val effHaloPx = tensorHandleForStage?.manifestEntry?.overlap?.coerceAtLeast(haloPx) ?: haloPx
+            val tiles = planTiles(stageInput.width, stageInput.height, effTileCore, effHaloPx)
             totalTilesAllStages += tiles.size
             val accumRgb = FloatArray(targetW * targetH * 3)
             val accumWeight = FloatArray(targetW * targetH)
@@ -391,17 +427,30 @@ object TiledAiInferenceEngine {
                 val outLen = outTileW * outTileH * 3
                 if (scratchOut.size < outLen) scratchOut = FloatArray(outLen)
 
-                SuperResUpscaleKernel.upscaleTile(
-                    input = scratchIn,
-                    inW = tile.paddedWidth,
-                    inH = tile.paddedHeight,
-                    output = scratchOut,
-                    outW = outTileW,
-                    outH = outTileH,
-                    deblurGain = deblurGain,
-                    denoiseGain = denoiseGain,
-                    detailPreserve = clean.detailPreserve
-                )
+                val tensorHandle = handle as? TensorAiModelHandle
+                val mlOut = if (tensorHandle != null) {
+                    val inExact = if (scratchIn.size == inLen) scratchIn else scratchIn.copyOf(inLen)
+                    tensorHandle.runImageTile(FloatRgbImage(tile.paddedWidth, tile.paddedHeight, inExact))
+                        ?.takeIf { it.width == outTileW && it.height == outTileH }
+                } else {
+                    null
+                }
+                if (mlOut != null) {
+                    ranMlUpscale = true
+                    System.arraycopy(mlOut.rgb, 0, scratchOut, 0, outLen)
+                } else {
+                    SuperResUpscaleKernel.upscaleTile(
+                        input = scratchIn,
+                        inW = tile.paddedWidth,
+                        inH = tile.paddedHeight,
+                        output = scratchOut,
+                        outW = outTileW,
+                        outH = outTileH,
+                        deblurGain = deblurGain,
+                        denoiseGain = denoiseGain,
+                        detailPreserve = clean.detailPreserve
+                    )
+                }
 
                 val haloOutL = ((tile.coreLeft - tile.paddedLeft) * scaleX).toInt()
                 val haloOutT = ((tile.coreTop - tile.paddedTop) * scaleY).toInt()
@@ -460,7 +509,13 @@ object TiledAiInferenceEngine {
             outputWidth = stageInput.width,
             outputHeight = stageInput.height,
             scaleFactor = effectiveScale,
-            mode = clean.mode
+            mode = clean.mode,
+            usedMlModel = ranMlUpscale,
+            engineLabel = if (ranMlUpscale && handle is TensorAiModelHandle) {
+                handle.engineDisplayName
+            } else {
+                AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+            }
         )
     }
 

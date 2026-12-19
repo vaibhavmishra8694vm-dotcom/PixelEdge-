@@ -15,6 +15,9 @@ import com.example.core.gpu.ImageTileSpec
 import com.example.core.gpu.TileGridPlan
 import com.example.core.gpu.TileMemoryBudget
 import com.example.core.gpu.TilePyramidScheduler
+import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawDecodePath
+import com.example.core.imaging.raw.RawDecodeProgress
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -25,7 +28,8 @@ data class DecodedStudioSession(
     val colorTransform: ColorPipelineTransform,
     val pyramidPlan: ImagePyramidPlan,
     val tileGridPlan: TileGridPlan,
-    val budget: TileMemoryBudget
+    val budget: TileMemoryBudget,
+    val linearRgba16F: LinearRgba16FBuffer? = null
 )
 
 /**
@@ -40,12 +44,14 @@ class PyramidProxyGenerator(
 
     suspend fun prepareStudioSession(
         uri: Uri,
-        budget: TileMemoryBudget
+        budget: TileMemoryBudget,
+        onRawProgress: ((RawDecodeProgress) -> Unit)? = null
     ): AppResult<DecodedStudioSession> = withContext(dispatchers.io) {
         val decodedResult = baseDecoder.decodePreview(
             uri = uri,
             maxTextureDimension = budget.pyramidMaxPreviewDimPx,
-            lowMemoryMode = budget.tileSizePx <= 512
+            lowMemoryMode = budget.tileSizePx <= 512,
+            onRawProgress = onRawProgress
         )
 
         when (decodedResult) {
@@ -53,10 +59,16 @@ class PyramidProxyGenerator(
             AppResult.Loading -> AppResult.Loading
             is AppResult.Success -> {
                 val decoded = decodedResult.data
-                val inputProfile = ColorSpaceManager.resolveInputProfile(
-                    androidColorSpace = decoded.bitmap.colorSpace,
-                    format = decoded.descriptor.format
-                )
+                val isLinearRaw = decoded.linearRgba16F != null &&
+                    decoded.descriptor.rawDecodePath == RawDecodePath.RAW_LINEAR
+                val inputProfile = if (isLinearRaw) {
+                    InputColorProfile.RAW_LINEAR
+                } else {
+                    ColorSpaceManager.resolveInputProfile(
+                        androidColorSpace = decoded.bitmap.colorSpace,
+                        format = decoded.descriptor.format
+                    )
+                }
                 val displayTarget = ColorSpaceManager.detectDisplayTarget(context)
                 val transform = ColorSpaceManager.buildTransform(
                     inputProfile = inputProfile,
@@ -82,11 +94,14 @@ class PyramidProxyGenerator(
                 ).coerceAtMost(budget.pyramidMaxPreviewDimPx)
 
                 val proxyBitmap = downscaleIfNeeded(decoded.bitmap, targetDim)
+                val linear = decoded.linearRgba16F
+                val effectiveW = if (isLinearRaw && linear != null) linear.width else proxyBitmap.width
+                val effectiveH = if (isLinearRaw && linear != null) linear.height else proxyBitmap.height
                 val updatedDescriptor = decoded.descriptor.copy(
-                    decodedWidth = proxyBitmap.width,
-                    decodedHeight = proxyBitmap.height,
-                    isSubsampledForPreview = proxyBitmap.width < decoded.descriptor.width ||
-                        proxyBitmap.height < decoded.descriptor.height
+                    decodedWidth = effectiveW,
+                    decodedHeight = effectiveH,
+                    isSubsampledForPreview = effectiveW < decoded.descriptor.width ||
+                        effectiveH < decoded.descriptor.height
                 )
 
                 AppResult.Success(
@@ -96,7 +111,8 @@ class PyramidProxyGenerator(
                         colorTransform = transform,
                         pyramidPlan = pyramid,
                         tileGridPlan = tileGrid,
-                        budget = budget
+                        budget = budget,
+                        linearRgba16F = decoded.linearRgba16F
                     )
                 )
             }

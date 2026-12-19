@@ -28,6 +28,8 @@ import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.StudioLookPreset
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawDecodeProgress
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.ui.gallery.ExifInspectorState
 
@@ -128,7 +130,8 @@ sealed interface EditorCanvasState {
         val tileGridPlan: TileGridPlan,
         val budget: TileMemoryBudget,
         val displayName: String,
-        val graph: EditGraph
+        val graph: EditGraph,
+        val linearRgba16F: LinearRgba16FBuffer? = null
     ) : EditorCanvasState
 
     data class Error(val message: String) : EditorCanvasState
@@ -199,7 +202,8 @@ data class EditorUiState(
     val draftSaveStatus: DraftAutoSaveStatus = DraftAutoSaveStatus.IDLE,
     val lastSavedDraftAtMillis: Long = 0L,
     val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState(),
-    val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState()
+    val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState(),
+    val rawDecodeProgress: RawDecodeProgress? = null
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->

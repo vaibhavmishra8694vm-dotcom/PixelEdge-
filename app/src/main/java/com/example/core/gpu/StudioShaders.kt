@@ -118,6 +118,7 @@ object StudioShaders {
         uniform sampler2D uMaskOverlayTex;
         uniform mat3 uWorkingToOutputMatrix;
         uniform int uToneMapEnabled;
+        uniform float uToneRollOffAmount;
         uniform float uMaskOverlayAlpha;
 
         float softShoulder(float x) {
@@ -149,12 +150,13 @@ object StudioShaders {
             vec4 scene = texture(uSceneTex, vTexCoord);
             vec3 working = sanitizeDisplayLinear(scene.rgb);
 
-            if (uToneMapEnabled == 1) {
-                working = vec3(
+            if (uToneMapEnabled == 1 && uToneRollOffAmount > 0.001) {
+                vec3 shoulder = vec3(
                     softShoulder(working.r),
                     softShoulder(working.g),
                     softShoulder(working.b)
                 );
+                working = mix(working, shoulder, clamp(uToneRollOffAmount, 0.0, 1.0));
             }
 
             vec3 linearOut = uWorkingToOutputMatrix * working;

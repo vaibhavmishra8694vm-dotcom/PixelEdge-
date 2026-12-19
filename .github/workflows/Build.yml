@@ -63,6 +63,9 @@ jobs:
             echo "has_release_key=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Build debug APK
         run: >
           ./gradlew assembleDebug --no-daemon

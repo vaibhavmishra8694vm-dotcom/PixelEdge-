@@ -155,10 +155,10 @@ internal fun ExportMetadataModeSelector(
             }
         }
         Text(
-            text = if (format.supportsExif) {
-                metadataMode.description
-            } else {
-                stringResource(R.string.editor_export_exif_unsupported)
+            text = when {
+                format.supportsExif -> metadataMode.description
+                format == ExportFormat.TIFF_16 -> stringResource(R.string.editor_export_exif_unsupported_tiff)
+                else -> stringResource(R.string.editor_export_exif_unsupported)
             },
             style = MaterialTheme.typography.labelSmall,
             color = Color(0xFF8B93A3)

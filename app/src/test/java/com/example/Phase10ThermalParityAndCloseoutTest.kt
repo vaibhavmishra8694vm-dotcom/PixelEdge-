@@ -58,7 +58,7 @@ class Phase10ThermalParityAndCloseoutTest {
         )
         assertFalse(nominal.shouldAbortForThermalSafety)
         assertEquals(0L, nominal.interTileCooldownMs)
-        assertEquals(AiDelegateType.NPU_NNAPI, nominal.preferredDelegates.first())
+        assertEquals(AiDelegateType.GPU, nominal.preferredDelegates.first())
         assertTrue(nominal.haloPx >= AiThermalPolicy.MIN_SAFE_HALO_PX)
 
         val batterySaver = AiThermalPolicy.computeTuning(

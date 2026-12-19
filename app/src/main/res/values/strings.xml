@@ -425,9 +425,19 @@
     <string name="editor_ai_restore_cancel">Cancel</string>
     <string name="editor_ai_restore_bypass">Bypass AI Restore</string>
     <string name="editor_ai_restore_running">Restoring… %1$d%%</string>
-    <string name="editor_ai_restore_status_ready">100%% Offline • %1$s Ready</string>
+    <string name="editor_ai_restore_status_ready">100%% Offline • %1$s</string>
+    <string name="editor_ai_restore_classic_fallback">Classic filter (AI model not available)</string>
     <string name="editor_ai_restore_budget_badge">%1$s • %2$s</string>
     <string name="editor_ai_restore_face_guard_badge">85% CAP</string>
     <string name="editor_ai_restore_upscale_badge">%1$dx SR</string>
     <string name="editor_ai_restore_upscale_target">%1$dx → %2$s</string>
+
+    <!-- Step 2: Pure-Kotlin DNG RAW pipeline & 16-bit TIFF export -->
+    <string name="editor_raw_decode_progress_percent">%1$d%%</string>
+    <string name="editor_raw_badge_linear">RAW linear</string>
+    <string name="editor_raw_badge_fallback">Preview fallback</string>
+    <string name="editor_export_tiff_deflate_title">Deflate Compression (Lossless)</string>
+    <string name="editor_export_tiff_deflate_desc">Smaller 16-bit TIFF files using ZIP/Deflate without losing precision</string>
+    <string name="editor_export_exif_unsupported_tiff">16-bit TIFF writes core TIFF tags instead of camera EXIF</string>
+    <string name="exif_label_raw_pipeline">RAW Pipeline</string>
 </resources>
