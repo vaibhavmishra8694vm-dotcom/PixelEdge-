@@ -15,17 +15,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,15 +63,15 @@ private val FEATHER_PRESETS = listOf(
 )
 
 /**
- * Compact darkroom modal sheet for selecting GPU-evaluated non-destructive masks on the active node.
+ * Docked panel for selecting GPU-evaluated non-destructive masks on the active node.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorMaskSheet(
     visible: Boolean,
     selectedNode: EditNode?,
     onUpdateMask: (EditNodeId, StudioMaskPreset, Boolean, Float) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (!visible || selectedNode == null) return
 
@@ -79,37 +79,32 @@ fun EditorMaskSheet(
     val isInverted = selectedNode.maskRef?.inverted ?: false
     val currentFeather = selectedNode.maskRef?.featherPx ?: 0.5f
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF11141B),
-        contentColor = Color(0xFFF3F4F6)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("editor_mask_sheet"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
-                .testTag("editor_mask_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.editor_mask_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFFF3F4F6)
-                    )
-                    Text(
-                        text = stringResource(R.string.editor_mask_subtitle, selectedNode.label),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF8B94A6)
-                    )
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.editor_mask_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFFF3F4F6)
+                )
+                Text(
+                    text = stringResource(R.string.editor_mask_subtitle, selectedNode.label),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8B94A6)
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (currentPreset != StudioMaskPreset.NONE) {
                     TextButton(
                         onClick = {
@@ -120,7 +115,19 @@ fun EditorMaskSheet(
                         Text(stringResource(R.string.editor_mask_clear))
                     }
                 }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("mask_sheet_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = Color(0xFF9AA2B1),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
+        }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioMaskPreset.entries.forEach { preset ->
@@ -200,7 +207,7 @@ fun EditorMaskSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.editor_mask_feather),
-                        style = MonoBadgeStyle,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF9AA2B1)
                     )
                     Row(
@@ -221,7 +228,6 @@ fun EditorMaskSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-        }
+            Spacer(modifier = Modifier.height(6.dp))
     }
 }

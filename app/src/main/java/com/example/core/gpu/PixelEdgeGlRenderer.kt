@@ -331,6 +331,11 @@ class PixelEdgeGlRenderer(
                 graphDirtyTracker.invalidateAll()
                 runPass1 = true
                 runGraphPass = true
+            } else if (sourceTextureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+                _telemetry.value = _telemetry.value.copy(
+                    lastError = "Source texture upload failed"
+                )
+                return
             }
         }
 
@@ -343,7 +348,13 @@ class PixelEdgeGlRenderer(
                 height = sourceHeight,
                 preferHalfFloat16Bit = preferHalfFloat16Bit,
                 protectedKeys = setOf(SCENE_FBO_KEY)
-            ) ?: return
+            )
+            if (baseFbo == null) {
+                _telemetry.value = _telemetry.value.copy(
+                    lastError = "Scene framebuffer allocation failed"
+                )
+                return
+            }
             activeBaseSceneTarget = baseFbo
             activeBaseTargetKey = SCENE_FBO_KEY
             executeSceneLinearPass(p1, baseFbo, activeTransform)
@@ -610,20 +621,37 @@ class PixelEdgeGlRenderer(
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         val texWidth = bitmap.width
         val texHeight = bitmap.height
+        var tempCopy: Bitmap? = null
         return try {
+            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+                // drain stale GL errors
+            }
+            val uploadBitmap = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+                bitmap
+            } else {
+                val converted = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: return false
+                tempCopy = converted
+                converted
+            }
             if (sourceTextureId == 0) {
                 val ids = IntArray(1)
                 GLES30.glGenTextures(1, ids, 0)
                 sourceTextureId = ids[0]
             }
-            if (sourceTextureId == 0 || bitmap.isRecycled) return false
+            if (sourceTextureId == 0 || uploadBitmap.isRecycled) return false
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, uploadBitmap, 0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            val err = GLES30.glGetError()
+            if (err != GLES30.GL_NO_ERROR) {
+                Log.w(TAG, "GPU source texture upload GL error ($err)")
+                return false
+            }
 
             sourceWidth = texWidth
             sourceHeight = texHeight
@@ -631,6 +659,10 @@ class PixelEdgeGlRenderer(
         } catch (t: Throwable) {
             Log.w(TAG, "Skipped GPU source upload: ${t.localizedMessage ?: "bitmap unavailable"}")
             false
+        } finally {
+            if (tempCopy != null && !tempCopy.isRecycled) {
+                tempCopy.recycle()
+            }
         }
     }
 

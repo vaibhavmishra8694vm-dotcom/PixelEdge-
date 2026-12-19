@@ -24,22 +24,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -53,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -62,17 +60,17 @@ import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.MaskCombineMode
+import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Full Edit Stack & Layers modal sheet showing every non-destructive EditNode in evaluation order,
+ * Docked Edit Stack & Layers panel showing every non-destructive EditNode in evaluation order,
  * with enable/bypass switches, layer opacity, delete layer, blend modes, reorder controls,
  * selective mask stack management (via [NodeMasksSection]), and .pxe recipe export/import.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorLayersSheet(
     visible: Boolean,
@@ -90,6 +88,7 @@ fun EditorLayersSheet(
     onToggleBeforeAfter: () -> Unit,
     onEditNodeMask: (EditNodeId, String?) -> Unit,
     onAddSubjectMask: (EditNodeId, SubjectMaskTarget) -> Unit = { _, _ -> },
+    onQuickAddToolMask: (EditNodeId, MaskToolMode) -> Unit = { _, _ -> },
     onRefineNodeMask: (EditNodeId) -> Unit,
     onToggleMaskComponentEnabled: (EditNodeId, String) -> Unit,
     onToggleMaskComponentInverted: (EditNodeId, String) -> Unit,
@@ -101,50 +100,60 @@ fun EditorLayersSheet(
     onClearNodeMask: (EditNodeId) -> Unit,
     onExportRecipe: () -> Unit,
     onImportRecipe: () -> Unit,
-    onOpenExportSheet: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (!visible) return
 
-    val activeEditedCount = graph.nodes.count { it.isEnabled && EditorGestureEngine.isNodeEdited(it) }
+    val activeLayerCount = graph.nodes.count { it.isEnabled }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF11141B),
-        contentColor = Color(0xFFF3F4F6)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("editor_layers_sheet"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
-                .testTag("editor_layers_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = stringResource(R.string.editor_layers_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color(0xFFF3F4F6)
                 )
                 Text(
-                    text = stringResource(R.string.editor_layers_active_count, activeEditedCount),
-                    style = MonoBadgeStyle,
+                    text = stringResource(R.string.editor_layers_active_count, activeLayerCount),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 110.dp, max = 210.dp)
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("layers_close_button")
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = Color(0xFF9AA2B1),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 96.dp, max = 180.dp)
+        ) {
                 itemsIndexed(graph.nodes, key = { _, node -> node.id.value }) { index, node ->
                     val isSelected = selectedNode?.id == node.id
                     val isEdited = EditorGestureEngine.isNodeEdited(node)
@@ -173,8 +182,8 @@ fun EditorLayersSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${selectedNode.label.uppercase(Locale.US)}  •  ${stringResource(R.string.editor_blend_mode)}",
-                        style = MonoBadgeStyle,
+                        text = "${selectedNode.label} • ${stringResource(R.string.editor_blend_mode)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = Color(0xFF9AA2B1),
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
@@ -280,6 +289,10 @@ fun EditorLayersSheet(
                             onDismiss()
                             onAddSubjectMask(selectedNode.id, target)
                         },
+                        onQuickAddToolMask = { toolMode ->
+                            onDismiss()
+                            onQuickAddToolMask(selectedNode.id, toolMode)
+                        },
                         onRefineMask = {
                             onDismiss()
                             onRefineNodeMask(selectedNode.id)
@@ -301,21 +314,6 @@ fun EditorLayersSheet(
             }
 
             HorizontalDivider(color = Color(0xFF252B37))
-
-            Button(
-                onClick = {
-                    onDismiss()
-                    onOpenExportSheet()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("editor_layers_export_image_button")
-            ) {
-                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(stringResource(R.string.editor_export_layers_cta))
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -384,7 +382,6 @@ fun EditorLayersSheet(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
-        }
     }
 }
 

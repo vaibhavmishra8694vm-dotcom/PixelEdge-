@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -141,8 +142,16 @@ fun EditorGlCanvas(
         }
     }
 
+    val latestBitmap = rememberUpdatedState(bitmap)
+    val latestTransform = rememberUpdatedState(colorTransform)
+    val latestLinear = rememberUpdatedState(linearRgba16F)
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         glSurfaceViewRef?.let { view ->
+            val curBitmap = latestBitmap.value
+            if (!curBitmap.isRecycled) {
+                renderer.setSourceImage(curBitmap, latestTransform.value, latestLinear.value)
+            }
             view.onResume()
             view.requestRender()
         }

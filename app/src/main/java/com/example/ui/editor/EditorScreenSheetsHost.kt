@@ -7,7 +7,22 @@ import android.net.Uri
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.ui.gallery.ExifInspectorBottomSheet
@@ -23,8 +38,23 @@ internal object CreateExportDocumentContract : ActivityResultContract<Pair<Strin
         if (resultCode == Activity.RESULT_OK) intent?.data else null
 }
 
+internal fun EditorActiveSheet.isDockedPanel(): Boolean = when (this) {
+    EditorActiveSheet.TOOL_HUB,
+    EditorActiveSheet.LAYERS,
+    EditorActiveSheet.MASK,
+    EditorActiveSheet.EXPORT,
+    EditorActiveSheet.SNAPSHOTS -> true
+    EditorActiveSheet.NONE,
+    EditorActiveSheet.BATCH_EXPORT,
+    EditorActiveSheet.HISTORY -> false
+}
+
+/**
+ * Renders the active tool/layers/export/styles/snapshots/mask panel docked cleanly below the
+ * resized photo viewport (never covering or dimming the photo).
+ */
 @Composable
-internal fun EditorScreenSheetsHost(
+internal fun EditorDockedPanelHost(
     uiState: EditorUiState,
     readyState: EditorCanvasState.Ready?,
     currentGraph: EditGraph,
@@ -34,88 +64,219 @@ internal fun EditorScreenSheetsHost(
     onLaunchImportPxe: () -> Unit,
     onLaunchSafExport: (Pair<String, String>) -> Unit,
     onLaunchBatchPicker: (PickVisualMediaRequest) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
+        uiState.aiRestoreState.activeDelegateBadge != "CLASSIC" &&
+        uiState.aiRestoreState.activeDelegateBadge != "DSP"
+
+    val showMaskBar = uiState.isMaskEditingMode && selectedNode != null
+    val showDockedSheet = !showMaskBar && uiState.activeSheet.isDockedPanel() &&
+        (uiState.activeSheet != EditorActiveSheet.EXPORT || readyState != null)
+    val showLooks = !showMaskBar && !showDockedSheet && uiState.isLooksMode && !uiState.gestureOverlay.isDragging
+
+    if (!showMaskBar && !showDockedSheet && !showLooks) return
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        color = Color(0xFF11141B),
+        contentColor = Color(0xFFF3F4F6),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            HorizontalDivider(color = Color(0xFF242B38))
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp, bottom = 2.dp)
+                    .width(34.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF343C4D))
+            )
+
+            when {
+                showMaskBar && selectedNode != null -> {
+                    EditorMaskFloatingBar(
+                        selectedNode = selectedNode,
+                        activeTool = uiState.activeMaskTool,
+                        selectedComponentId = uiState.selectedMaskComponentId,
+                        showMaskOverlay = uiState.showMaskOverlay,
+                        isGeneratingSmartMask = uiState.isGeneratingSmartMask,
+                        activeSmartMaskTarget = uiState.activeSmartMaskTarget,
+                        brushSettings = uiState.maskBrushSettings,
+                        onSelectTool = viewModel::selectMaskTool,
+                        onAddComponent = { viewModel.addMaskComponentForActiveTool() },
+                        onSelectComponent = viewModel::selectMaskComponent,
+                        onToggleOverlay = viewModel::toggleMaskOverlay,
+                        onToggleInvert = viewModel::toggleActiveMaskInvert,
+                        onSetCombineMode = viewModel::setActiveMaskCombineMode,
+                        onAdjustFeather = viewModel::adjustActiveMaskFeather,
+                        onAdjustOpacity = viewModel::adjustActiveMaskOpacity,
+                        onAdjustBrushSize = { d -> viewModel.adjustMaskBrushSettings(sizeDelta = d) },
+                        onAdjustBrushFeather = { d -> viewModel.adjustMaskBrushSettings(featherDelta = d) },
+                        onAdjustBrushFlow = { d -> viewModel.adjustMaskBrushSettings(flowDelta = d) },
+                        onAdjustBrushOpacity = { d -> viewModel.adjustMaskBrushSettings(opacityDelta = d) },
+                        onUndoBrushStroke = viewModel::undoLastMaskBrushStroke,
+                        onUpdateLuminanceRange = viewModel::updateActiveLuminanceRange,
+                        onApplyLuminancePreset = viewModel::applyLuminanceRangePreset,
+                        onUpdateColorRange = viewModel::updateActiveColorRange,
+                        onSelectSubjectTarget = viewModel::setActiveSubjectMaskTarget,
+                        onRegenerateSubjectMask = viewModel::regenerateActiveSmartMask,
+                        activeRefinementParamIndex = uiState.activeMaskRefinementParamIndex,
+                        onSelectRefinementParam = viewModel::selectMaskRefinementParam,
+                        onUpdateRefinement = viewModel::updateActiveMaskRefinement,
+                        onResetRefinement = viewModel::resetActiveMaskRefinement,
+                        onClearMask = viewModel::clearActiveNodeMask,
+                        onDone = viewModel::exitMaskMode
+                    )
+                }
+                showDockedSheet && uiState.activeSheet == EditorActiveSheet.TOOL_HUB -> {
+                    EditorToolHubSheet(
+                        visible = true,
+                        graph = currentGraph,
+                        selectedNode = selectedNode,
+                        isLooksActive = uiState.isLooksMode,
+                        hasAiModel = hasAiModel,
+                        onSelectTool = viewModel::selectToolFromHub,
+                        onOpenLooks = viewModel::enterLooksMode,
+                        onDismiss = viewModel::dismissSheet
+                    )
+                }
+                showDockedSheet && uiState.activeSheet == EditorActiveSheet.MASK -> {
+                    EditorMaskSheet(
+                        visible = true,
+                        selectedNode = selectedNode,
+                        onUpdateMask = viewModel::updateNodeMask,
+                        onDismiss = viewModel::dismissSheet
+                    )
+                }
+                showDockedSheet && uiState.activeSheet == EditorActiveSheet.LAYERS -> {
+                    EditorLayersSheet(
+                        visible = true,
+                        graph = currentGraph,
+                        selectedNode = selectedNode,
+                        showBeforeOriginal = uiState.historyState.showBeforeOriginal,
+                        onSelectNode = viewModel::selectNode,
+                        onToggleNodeEnabled = viewModel::toggleNodeEnabled,
+                        onAdjustNodeOpacity = viewModel::adjustNodeOpacity,
+                        onRemoveNode = viewModel::removeLayerNode,
+                        onSetBlendMode = viewModel::setNodeBlendMode,
+                        onMoveNode = viewModel::moveNode,
+                        onResetNode = viewModel::resetNode,
+                        onResetAll = viewModel::resetAllNodes,
+                        onToggleBeforeAfter = viewModel::toggleBeforeAfter,
+                        onEditNodeMask = { nodeId, compId -> viewModel.enterMaskMode(nodeId, compId) },
+                        onAddSubjectMask = { nodeId, target ->
+                            viewModel.generateOrSelectSmartMask(nodeId = nodeId, target = target)
+                        },
+                        onQuickAddToolMask = { nodeId, toolMode ->
+                            viewModel.enterMaskMode(nodeId)
+                            viewModel.selectMaskTool(toolMode)
+                        },
+                        onRefineNodeMask = { nodeId -> viewModel.enterMaskRefineMode(nodeId) },
+                        onToggleMaskComponentEnabled = viewModel::toggleMaskComponentEnabled,
+                        onToggleMaskComponentInverted = viewModel::toggleMaskComponentInverted,
+                        onSetMaskComponentCombineMode = viewModel::setMaskComponentCombineMode,
+                        onDuplicateMaskComponent = viewModel::duplicateMaskComponent,
+                        onRemoveMaskComponent = viewModel::removeMaskComponent,
+                        onToggleGlobalMaskInverted = viewModel::toggleGlobalMaskInverted,
+                        onAdjustGlobalMaskOpacity = viewModel::adjustGlobalMaskOpacity,
+                        onClearNodeMask = viewModel::clearNodeMask,
+                        onExportRecipe = {
+                            val baseName = readyState?.displayName?.substringBeforeLast('.')
+                                ?.ifBlank { "pixeledge_edit" } ?: "pixeledge_edit"
+                            onLaunchExportPxe("$baseName.pxe")
+                        },
+                        onImportRecipe = onLaunchImportPxe,
+                        onDismiss = viewModel::dismissSheet
+                    )
+                }
+                showDockedSheet && uiState.activeSheet == EditorActiveSheet.EXPORT && readyState != null -> {
+                    EditorExportSheet(
+                        visible = true,
+                        displayName = readyState.displayName,
+                        sourceFullWidth = readyState.descriptor.width.takeIf { it > 0 } ?: readyState.bitmap.width,
+                        sourceFullHeight = readyState.descriptor.height.takeIf { it > 0 } ?: readyState.bitmap.height,
+                        hardwareSupports16Bit = uiState.hardwareProfile?.gpu?.supports16BitPipeline ?: true,
+                        graph = currentGraph,
+                        activePreset = uiState.activeExportPreset,
+                        options = uiState.exportOptions,
+                        exportState = uiState.exportState,
+                        exportHistory = uiState.exportHistory,
+                        onSelectPreset = viewModel::selectExportPreset,
+                        onUpdateOptions = viewModel::updateExportOptions,
+                        onStartMediaStoreExport = viewModel::startMediaStoreExport,
+                        onStartSafExport = { suggestedName, mimeType ->
+                            onLaunchSafExport(suggestedName to mimeType)
+                        },
+                        onOpenBatchPicker = {
+                            onLaunchBatchPicker(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onCancelExport = viewModel::cancelExport,
+                        onClearHistory = viewModel::clearExportHistory,
+                        onOpenDiagnostics = { viewModel.openSheet(EditorActiveSheet.HISTORY) },
+                        onDismiss = viewModel::dismissSheet
+                    )
+                }
+                showDockedSheet && uiState.activeSheet == EditorActiveSheet.SNAPSHOTS -> {
+                    EditorSnapshotsBottomSheet(
+                        visible = true,
+                        snapshots = uiState.historyState.snapshots,
+                        currentGraph = currentGraph,
+                        comparingSnapshotId = uiState.comparingSnapshotId,
+                        onCreateSnapshot = viewModel::createSnapshot,
+                        onRenameSnapshot = viewModel::renameSnapshot,
+                        onCompareSnapshot = viewModel::compareSnapshot,
+                        onClearComparison = viewModel::clearSnapshotComparison,
+                        onRestoreSnapshot = viewModel::restoreSnapshot,
+                        onDeleteSnapshot = viewModel::deleteSnapshot,
+                        onExportRecipe = {
+                            val baseName = readyState?.displayName?.substringBeforeLast('.')
+                                ?.ifBlank { "pixeledge_edit" } ?: "pixeledge_edit"
+                            onLaunchExportPxe("$baseName.pxe")
+                        },
+                        onImportRecipe = onLaunchImportPxe,
+                        onDismiss = viewModel::dismissSheet
+                    )
+                }
+                showLooks -> {
+                    EditorLooksStrip(
+                        activeLook = currentGraph.activeLook,
+                        selectedCategory = uiState.selectedLookCategory,
+                        customPresets = uiState.customPresets,
+                        canSaveCustomPreset = currentGraph.hasActiveAdjustments() || currentGraph.activeLook != null,
+                        onSelectCategory = viewModel::selectLookPackCategory,
+                        onApplyLook = viewModel::applyStudioLook,
+                        onStrengthChange = viewModel::adjustActiveLookStrength,
+                        onClearLook = { viewModel.clearActiveLook() },
+                        onOpenSavePreset = viewModel::openSavePresetDialog,
+                        onOpenPackManager = viewModel::openPresetPackDialog,
+                        onManageCustomPreset = viewModel::openManageCustomPreset,
+                        onDone = viewModel::exitLooksMode
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorScreenSheetsHost(
+    uiState: EditorUiState,
+    readyState: EditorCanvasState.Ready?,
+    currentGraph: EditGraph,
+    showHelpDialog: Boolean,
+    onDismissHelpDialog: () -> Unit,
+    viewModel: EditorViewModel,
     onLaunchExportSinglePreset: (String) -> Unit,
     onLaunchImportPresetPack: () -> Unit,
     onLaunchBackupPresetPack: (String) -> Unit
 ) {
-    EditorToolHubSheet(
-        visible = uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
-        graph = currentGraph,
-        selectedNode = selectedNode,
-        isLooksActive = uiState.isLooksMode,
-        onSelectTool = viewModel::selectToolFromHub,
-        onOpenLooks = viewModel::enterLooksMode,
-        onDismiss = viewModel::dismissSheet
-    )
-
-    EditorMaskSheet(
-        visible = uiState.activeSheet == EditorActiveSheet.MASK,
-        selectedNode = selectedNode,
-        onUpdateMask = viewModel::updateNodeMask,
-        onDismiss = viewModel::dismissSheet
-    )
-
-    EditorLayersSheet(
-        visible = uiState.activeSheet == EditorActiveSheet.LAYERS,
-        graph = currentGraph,
-        selectedNode = selectedNode,
-        showBeforeOriginal = uiState.historyState.showBeforeOriginal,
-        onSelectNode = viewModel::selectNode,
-        onToggleNodeEnabled = viewModel::toggleNodeEnabled,
-        onAdjustNodeOpacity = viewModel::adjustNodeOpacity,
-        onRemoveNode = viewModel::removeLayerNode,
-        onSetBlendMode = viewModel::setNodeBlendMode,
-        onMoveNode = viewModel::moveNode,
-        onResetNode = viewModel::resetNode,
-        onResetAll = viewModel::resetAllNodes,
-        onToggleBeforeAfter = viewModel::toggleBeforeAfter,
-        onEditNodeMask = { nodeId, compId -> viewModel.enterMaskMode(nodeId, compId) },
-        onAddSubjectMask = { nodeId, target -> viewModel.generateOrSelectSmartMask(nodeId = nodeId, target = target) },
-        onRefineNodeMask = { nodeId -> viewModel.enterMaskRefineMode(nodeId) },
-        onToggleMaskComponentEnabled = viewModel::toggleMaskComponentEnabled,
-        onToggleMaskComponentInverted = viewModel::toggleMaskComponentInverted,
-        onSetMaskComponentCombineMode = viewModel::setMaskComponentCombineMode,
-        onDuplicateMaskComponent = viewModel::duplicateMaskComponent,
-        onRemoveMaskComponent = viewModel::removeMaskComponent,
-        onToggleGlobalMaskInverted = viewModel::toggleGlobalMaskInverted,
-        onAdjustGlobalMaskOpacity = viewModel::adjustGlobalMaskOpacity,
-        onClearNodeMask = viewModel::clearNodeMask,
-        onExportRecipe = {
-            val baseName = readyState?.displayName?.substringBeforeLast('.')?.ifBlank { "pixeledge_edit" }
-                ?: "pixeledge_edit"
-            onLaunchExportPxe("$baseName.pxe")
-        },
-        onImportRecipe = onLaunchImportPxe,
-        onOpenExportSheet = viewModel::openExportSheet,
-        onDismiss = viewModel::dismissSheet
-    )
-
-    EditorExportSheet(
-        visible = uiState.activeSheet == EditorActiveSheet.EXPORT && readyState != null,
-        displayName = readyState?.displayName ?: "PixelEdge_Photo",
-        sourceFullWidth = readyState?.descriptor?.width?.takeIf { it > 0 } ?: readyState?.bitmap?.width ?: 1,
-        sourceFullHeight = readyState?.descriptor?.height?.takeIf { it > 0 } ?: readyState?.bitmap?.height ?: 1,
-        hardwareSupports16Bit = uiState.hardwareProfile?.gpu?.supports16BitPipeline ?: true,
-        graph = currentGraph,
-        activePreset = uiState.activeExportPreset,
-        options = uiState.exportOptions,
-        exportState = uiState.exportState,
-        exportHistory = uiState.exportHistory,
-        onSelectPreset = viewModel::selectExportPreset,
-        onUpdateOptions = viewModel::updateExportOptions,
-        onStartMediaStoreExport = viewModel::startMediaStoreExport,
-        onStartSafExport = { suggestedName, mimeType ->
-            onLaunchSafExport(suggestedName to mimeType)
-        },
-        onOpenBatchPicker = {
-            onLaunchBatchPicker(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        onCancelExport = viewModel::cancelExport,
-        onClearHistory = viewModel::clearExportHistory,
-        onOpenDiagnostics = { viewModel.openSheet(EditorActiveSheet.HISTORY) },
-        onDismiss = viewModel::dismissSheet
-    )
-
     BatchExportBottomSheet(
         visible = uiState.activeSheet == EditorActiveSheet.BATCH_EXPORT && readyState != null,
         queuedItems = uiState.batchQueuedItems,
@@ -141,26 +302,6 @@ internal fun EditorScreenSheetsHost(
         onSelectFilter = viewModel::selectHistoryFilter,
         onDeleteEntry = viewModel::deleteExportHistoryEntry,
         onClearAll = viewModel::clearExportHistory,
-        onDismiss = viewModel::dismissSheet
-    )
-
-    EditorSnapshotsBottomSheet(
-        visible = uiState.activeSheet == EditorActiveSheet.SNAPSHOTS,
-        snapshots = uiState.historyState.snapshots,
-        currentGraph = currentGraph,
-        comparingSnapshotId = uiState.comparingSnapshotId,
-        onCreateSnapshot = viewModel::createSnapshot,
-        onRenameSnapshot = viewModel::renameSnapshot,
-        onCompareSnapshot = viewModel::compareSnapshot,
-        onClearComparison = viewModel::clearSnapshotComparison,
-        onRestoreSnapshot = viewModel::restoreSnapshot,
-        onDeleteSnapshot = viewModel::deleteSnapshot,
-        onExportRecipe = {
-            val baseName = readyState?.displayName?.substringBeforeLast('.')?.ifBlank { "pixeledge_edit" }
-                ?: "pixeledge_edit"
-            onLaunchExportPxe("$baseName.pxe")
-        },
-        onImportRecipe = onLaunchImportPxe,
         onDismiss = viewModel::dismissSheet
     )
 
@@ -210,5 +351,10 @@ internal fun EditorScreenSheetsHost(
         onSelectStrategy = viewModel::selectPresetImportStrategy,
         onConfirmImport = viewModel::confirmPresetImport,
         onDismiss = viewModel::dismissPresetImportPreview
+    )
+
+    EditorHelpDialog(
+        visible = showHelpDialog,
+        onDismiss = onDismissHelpDialog
     )
 }

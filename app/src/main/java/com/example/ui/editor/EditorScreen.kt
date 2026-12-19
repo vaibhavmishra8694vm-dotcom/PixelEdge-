@@ -10,11 +10,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,6 +84,7 @@ fun EditorScreen(
     val view = LocalView.current
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var showHelpDialog by remember { mutableStateOf(false) }
     val navigateBackWithFlush = remember(viewModel, onNavigateBack) {
         {
             viewModel.flushPendingDraftSave()
@@ -183,7 +186,16 @@ fun EditorScreen(
         viewModel.exitMaskMode()
     }
 
-    BackHandler(enabled = !uiState.isComparingSnapshot && !uiState.isMaskEditingMode && uiState.isLooksMode) {
+    BackHandler(enabled = !uiState.isComparingSnapshot && !uiState.isMaskEditingMode && uiState.activeSheet.isDockedPanel()) {
+        viewModel.dismissSheet()
+    }
+
+    BackHandler(
+        enabled = !uiState.isComparingSnapshot &&
+            !uiState.isMaskEditingMode &&
+            !uiState.activeSheet.isDockedPanel() &&
+            uiState.isLooksMode
+    ) {
         viewModel.exitLooksMode()
     }
 
@@ -249,12 +261,53 @@ fun EditorScreen(
     val doubleTapSlopPx = with(density) { 48.dp.toPx() }
     val maxHorizontalSweepWidthPx = with(density) { 520.dp.toPx() }
 
-    Box(
+    val activeLayerCount = currentGraph.nodes.count { it.isEnabled }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF07080A))
     ) {
-        when (val state = uiState.canvasState) {
+        val maxPanelHeight = maxHeight * 0.40f
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            EditorFloatingTopBar(
+                historyState = uiState.historyState,
+                hasReadyImage = readyState != null,
+                isDraftPinned = uiState.isDraftPinned,
+                draftSaveStatus = uiState.draftSaveStatus,
+                activeLayerCount = activeLayerCount,
+                showGridOverlay = uiState.showGridOverlay,
+                showTelemetryHud = uiState.showTelemetryHud,
+                interactionMode = uiState.interactionMode,
+                isCurveNodeSelected = isCurveNodeSelected,
+                showCurveMiniGraph = uiState.showCurveMiniGraph,
+                isZoomed = uiState.viewport.isZoomed,
+                onNavigateBack = navigateBackWithFlush,
+                onUndo = viewModel::undo,
+                onRedo = viewModel::redo,
+                onHoldCompareChanged = viewModel::setHoldBeforeAfter,
+                onToggleCompare = viewModel::toggleBeforeAfter,
+                onOpenHelp = { showHelpDialog = true },
+                onOpenLayers = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
+                onOpenMask = { viewModel.enterMaskMode() },
+                onApplyAutoTone = viewModel::applyAutoToActiveNode,
+                onOpenSnapshots = { viewModel.openSheet(EditorActiveSheet.SNAPSHOTS) },
+                onTogglePinDraft = viewModel::togglePinDraft,
+                onOpenExif = viewModel::openExifInspector,
+                onToggleGrid = viewModel::toggleGridOverlay,
+                onToggleHud = viewModel::toggleTelemetryHud,
+                onToggleInteractionMode = viewModel::toggleInteractionMode,
+                onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
+                onResetViewport = viewModel::resetViewport
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (val state = uiState.canvasState) {
             EditorCanvasState.Loading -> {
                 val rawProgress = uiState.rawDecodeProgress
                 Column(
@@ -556,45 +609,72 @@ fun EditorScreen(
                     viewModel = viewModel
                 )
             }
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
+                )
+            }
+
+            if (readyState != null) {
+                EditorDockedPanelHost(
+                    uiState = uiState,
+                    readyState = readyState,
+                    currentGraph = currentGraph,
+                    selectedNode = selectedNode,
+                    viewModel = viewModel,
+                    onLaunchExportPxe = { exportPxeLauncher.launch(it) },
+                    onLaunchImportPxe = {
+                        importPxeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                    },
+                    onLaunchSafExport = { exportImageSafLauncher.launch(it) },
+                    onLaunchBatchPicker = { batchPhotoPicker.launch(it) },
+                    modifier = Modifier.heightIn(max = maxPanelHeight)
+                )
+
+                if (!uiState.isMaskEditingMode) {
+                    EditorCompactBottomBar(
+                        isStylesSelected = uiState.isLooksMode && !uiState.activeSheet.isDockedPanel(),
+                        isToolsSelected = uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
+                        isExportSelected = uiState.activeSheet == EditorActiveSheet.EXPORT,
+                        onOpenStyles = {
+                            if (uiState.activeSheet.isDockedPanel()) {
+                                viewModel.dismissSheet()
+                            }
+                            viewModel.toggleLooksMode()
+                        },
+                        onOpenTools = {
+                            if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
+                                viewModel.dismissSheet()
+                            } else {
+                                if (uiState.isLooksMode) viewModel.exitLooksMode()
+                                viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
+                            }
+                        },
+                        onOpenExport = {
+                            if (uiState.activeSheet == EditorActiveSheet.EXPORT) {
+                                viewModel.dismissSheet()
+                            } else {
+                                if (uiState.isLooksMode) viewModel.exitLooksMode()
+                                viewModel.openExportSheet()
+                            }
+                        }
+                    )
+                }
+            }
         }
-
-        EditorFloatingTopBar(
-            historyState = uiState.historyState,
-            hasReadyImage = readyState != null,
-            isDraftPinned = uiState.isDraftPinned,
-            draftSaveStatus = uiState.draftSaveStatus,
-            onNavigateBack = navigateBackWithFlush,
-            onUndo = viewModel::undo,
-            onRedo = viewModel::redo,
-            onHoldCompareChanged = viewModel::setHoldBeforeAfter,
-            onToggleCompare = viewModel::toggleBeforeAfter,
-            onOpenSnapshots = { viewModel.openSheet(EditorActiveSheet.SNAPSHOTS) },
-            onTogglePinDraft = viewModel::togglePinDraft,
-            onOpenExif = viewModel::openExifInspector,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 132.dp, start = 16.dp, end = 16.dp)
-        )
     }
 
     EditorScreenSheetsHost(
         uiState = uiState,
         readyState = readyState,
         currentGraph = currentGraph,
-        selectedNode = selectedNode,
+        showHelpDialog = showHelpDialog,
+        onDismissHelpDialog = { showHelpDialog = false },
         viewModel = viewModel,
-        onLaunchExportPxe = { exportPxeLauncher.launch(it) },
-        onLaunchImportPxe = {
-            importPxeLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
-        },
-        onLaunchSafExport = { exportImageSafLauncher.launch(it) },
-        onLaunchBatchPicker = { batchPhotoPicker.launch(it) },
         onLaunchExportSinglePreset = { exportSinglePresetLauncher.launch(it) },
         onLaunchImportPresetPack = {
             importPresetPackLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))

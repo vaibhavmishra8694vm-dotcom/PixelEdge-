@@ -210,14 +210,21 @@ fun EditorAiRestoreQuickBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                val hasAiModel = sessionState.isModelLoaded &&
+                    sessionState.activeDelegateBadge != "CLASSIC" &&
+                    sessionState.activeDelegateBadge != "DSP"
                 val statusText = sessionState.fallbackOrErrorMessage
-                    ?: stringResource(
-                        R.string.editor_ai_restore_status_ready,
-                        sessionState.activeDelegateBadge
-                    )
+                    ?: if (!hasAiModel) {
+                        stringResource(R.string.editor_ai_restore_classic_short)
+                    } else {
+                        stringResource(
+                            R.string.editor_ai_restore_status_ready,
+                            sessionState.activeDelegateBadge
+                        )
+                    }
                 Text(
                     text = statusText,
-                    style = MonoBadgeStyle,
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (sessionState.isError) MaterialTheme.colorScheme.error else Color(0xFF9AA2B1),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

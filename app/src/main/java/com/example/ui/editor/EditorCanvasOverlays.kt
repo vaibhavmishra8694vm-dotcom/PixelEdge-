@@ -25,14 +25,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.FilterTiltShift
+import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +57,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -71,7 +91,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Translucent full-bleed top control bar overlaid cleanly over the edge-to-edge photo canvas.
+ * Minimal photo-first top bar: Back, Undo, Redo, Compare, Help (?), and More overflow menu.
+ * Secondary utilities (Layers, Mask, Auto-Tone, Snapshots, Pin Draft, Photo Info, view toggles)
+ * live inside the labeled overflow menu so the photo stays unobstructed.
  */
 @Composable
 fun EditorFloatingTopBar(
@@ -79,30 +101,44 @@ fun EditorFloatingTopBar(
     hasReadyImage: Boolean,
     isDraftPinned: Boolean,
     draftSaveStatus: DraftAutoSaveStatus = DraftAutoSaveStatus.IDLE,
+    activeLayerCount: Int = 0,
+    showGridOverlay: Boolean = false,
+    showTelemetryHud: Boolean = false,
+    interactionMode: EditorInteractionMode = EditorInteractionMode.TUNE,
+    isCurveNodeSelected: Boolean = false,
+    showCurveMiniGraph: Boolean = false,
+    isZoomed: Boolean = false,
     onNavigateBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onHoldCompareChanged: (Boolean) -> Unit,
     onToggleCompare: () -> Unit,
+    onOpenHelp: () -> Unit = {},
+    onOpenLayers: () -> Unit = {},
+    onOpenMask: () -> Unit = {},
+    onApplyAutoTone: () -> Unit = {},
     onOpenSnapshots: () -> Unit,
     onTogglePinDraft: () -> Unit,
     onOpenExif: () -> Unit,
+    onToggleGrid: () -> Unit = {},
+    onToggleHud: () -> Unit = {},
+    onToggleInteractionMode: () -> Unit = {},
+    onToggleCurveMiniGraph: () -> Unit = {},
+    onResetViewport: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val compareContentDesc = stringResource(R.string.editor_hold_compare)
     val latestHoldCompareChanged = rememberUpdatedState(onHoldCompareChanged)
     val latestToggleCompare = rememberUpdatedState(onToggleCompare)
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xCC07080A), Color(0x6607080A), Color.Transparent)
-                )
-            )
+            .background(Color(0xFF0D1016))
             .statusBarsPadding()
             .displayCutoutPadding()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 2.dp)
             .testTag("editor_floating_top_bar")
     ) {
         Row(
@@ -152,7 +188,7 @@ fun EditorFloatingTopBar(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0x6611141A),
+                            color = Color(0xFF171B24),
                             border = BorderStroke(1.dp, Color(0xFF282E3B)),
                             modifier = Modifier
                                 .padding(start = 4.dp)
@@ -167,7 +203,7 @@ fun EditorFloatingTopBar(
                                         R.string.editor_draft_status_saved
                                     }
                                 ),
-                                style = MonoBadgeStyle,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = if (draftSaveStatus == DraftAutoSaveStatus.PENDING) {
                                     MaterialTheme.colorScheme.secondary
                                 } else {
@@ -219,45 +255,324 @@ fun EditorFloatingTopBar(
                     }
 
                     IconButton(
-                        onClick = onOpenSnapshots,
-                        modifier = Modifier.testTag("editor_snapshots_button")
+                        onClick = onOpenHelp,
+                        modifier = Modifier.testTag("editor_help_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.BookmarkAdd,
-                            contentDescription = stringResource(R.string.editor_snapshots),
-                            tint = if (historyState.snapshots.isNotEmpty()) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                Color(0xFFF3F4F6)
-                            }
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onTogglePinDraft,
-                        modifier = Modifier.testTag("editor_pin_draft_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isDraftPinned) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = stringResource(R.string.editor_save_draft),
-                            tint = if (isDraftPinned) MaterialTheme.colorScheme.primary else Color(0xFFF3F4F6)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onOpenExif,
-                        modifier = Modifier.testTag("editor_info_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = stringResource(R.string.action_info),
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = stringResource(R.string.editor_top_help),
                             tint = Color(0xFFF3F4F6)
                         )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { moreMenuExpanded = true },
+                            modifier = Modifier.testTag("editor_more_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.editor_top_more),
+                                tint = Color(0xFFF3F4F6)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                            containerColor = Color(0xFF151922)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_layers_count, activeLayerCount),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Layers, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onOpenLayers()
+                                },
+                                modifier = Modifier.testTag("editor_more_layers_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_mask),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.FilterTiltShift, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onOpenMask()
+                                },
+                                modifier = Modifier.testTag("editor_more_mask_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_auto_tone),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onApplyAutoTone()
+                                },
+                                modifier = Modifier.testTag("editor_more_auto_tone_item")
+                            )
+                            HorizontalDivider(color = Color(0xFF262D3B))
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_snapshots),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.BookmarkAdd,
+                                        contentDescription = null,
+                                        tint = if (historyState.snapshots.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            Color(0xFFD1D5DB)
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onOpenSnapshots()
+                                },
+                                modifier = Modifier.testTag("editor_snapshots_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(
+                                            if (isDraftPinned) R.string.editor_more_unpin_draft
+                                            else R.string.editor_more_pin_draft
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDraftPinned) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = null,
+                                        tint = if (isDraftPinned) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onTogglePinDraft()
+                                },
+                                modifier = Modifier.testTag("editor_pin_draft_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_photo_info),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onOpenExif()
+                                },
+                                modifier = Modifier.testTag("editor_info_button")
+                            )
+                            HorizontalDivider(color = Color(0xFF262D3B))
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(
+                                            if (interactionMode == EditorInteractionMode.TUNE) {
+                                                R.string.editor_more_pan_mode
+                                            } else {
+                                                R.string.editor_more_tune_mode
+                                            }
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (interactionMode == EditorInteractionMode.TUNE) {
+                                            Icons.Outlined.OpenWith
+                                        } else {
+                                            Icons.Outlined.Tune
+                                        },
+                                        contentDescription = null,
+                                        tint = Color(0xFFD1D5DB)
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onToggleInteractionMode()
+                                },
+                                modifier = Modifier.testTag("editor_interaction_mode_button")
+                            )
+                            if (isCurveNodeSelected) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.editor_more_curve_graph),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color(0xFFF3F4F6)
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ShowChart,
+                                            contentDescription = null,
+                                            tint = if (showCurveMiniGraph) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                        )
+                                    },
+                                    trailingIcon = if (showCurveMiniGraph) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                    } else null,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onToggleCurveMiniGraph()
+                                    },
+                                    modifier = Modifier.testTag("editor_curve_graph_toggle_button")
+                                )
+                            }
+                            if (isZoomed) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.editor_more_reset_zoom),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color(0xFFF3F4F6)
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.CenterFocusStrong,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onResetViewport()
+                                    },
+                                    modifier = Modifier.testTag("editor_reset_zoom_button")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_grid),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.GridOn,
+                                        contentDescription = null,
+                                        tint = if (showGridOverlay) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                    )
+                                },
+                                trailingIcon = if (showGridOverlay) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                } else null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onToggleGrid()
+                                },
+                                modifier = Modifier.testTag("editor_grid_toggle_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.editor_more_hud),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color(0xFFF3F4F6)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.Speed,
+                                        contentDescription = null,
+                                        tint = if (showTelemetryHud) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                    )
+                                },
+                                trailingIcon = if (showTelemetryHud) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                } else null,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onToggleHud()
+                                },
+                                modifier = Modifier.testTag("editor_hud_toggle_button")
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun EditorHelpDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit
+) {
+    if (!visible) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF151922),
+        titleContentColor = Color(0xFFF3F4F6),
+        textContentColor = Color(0xFFCBD2DF),
+        title = {
+            Text(
+                text = stringResource(R.string.editor_help_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.editor_help_body),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("editor_help_got_it_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_help_got_it),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    )
 }
 
 /**
@@ -292,7 +607,7 @@ fun EditorDraftRecoveryPill(
         ) {
             Text(
                 text = stringResource(labelRes, recoveryBanner.editedNodeCount.coerceAtLeast(1)),
-                style = MonoBadgeStyle,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -371,8 +686,8 @@ fun EditorFloatingParamPill(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = spec.label.uppercase(),
-                        style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
+                        text = spec.label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = Color(0xFFF3F4F6),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -380,7 +695,7 @@ fun EditorFloatingParamPill(
                     if (!node.isEnabled) {
                         Text(
                             text = stringResource(R.string.editor_node_disabled_tag),
-                            style = MonoBadgeStyle,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -481,8 +796,8 @@ fun EditorVerticalParamSelectorOverlay(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = node.label.uppercase(),
-                style = MonoBadgeStyle,
+                text = node.label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = Color(0xFF8B95A8),
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
@@ -567,8 +882,8 @@ fun EditorFloatingLookPill(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = lookName.uppercase(),
-                    style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
+                    text = lookName,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color(0xFFF3F4F6),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -669,8 +984,8 @@ fun EditorVerticalLookSelectorOverlay(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = packTitle.uppercase(),
-                style = MonoBadgeStyle,
+                text = packTitle,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = Color(0xFF8B95A8),
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
@@ -715,7 +1030,7 @@ fun EditorVerticalLookSelectorOverlay(
                         )
                         Text(
                             text = itemTag,
-                            style = MonoBadgeStyle,
+                            style = MaterialTheme.typography.labelSmall,
                             color = if (isSelected) accent else Color(0xFF7D8596)
                         )
                     }

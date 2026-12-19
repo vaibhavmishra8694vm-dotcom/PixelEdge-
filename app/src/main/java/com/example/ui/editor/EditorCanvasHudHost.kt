@@ -56,9 +56,7 @@ internal fun BoxScope.EditorTopStatusHud(
     Box(
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .displayCutoutPadding()
-            .padding(top = 56.dp, start = 16.dp, end = 16.dp),
+            .padding(top = 12.dp, start = 16.dp, end = 16.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         if (uiState.aiRestoreState.isRunning) {
@@ -539,86 +537,6 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     onToggleBypass = viewModel::toggleAiRestoreBypass
                 )
             }
-        }
-
-        if (uiState.isMaskEditingMode && selectedNode != null) {
-            EditorMaskFloatingBar(
-                selectedNode = selectedNode,
-                activeTool = uiState.activeMaskTool,
-                selectedComponentId = uiState.selectedMaskComponentId,
-                showMaskOverlay = uiState.showMaskOverlay,
-                isGeneratingSmartMask = uiState.isGeneratingSmartMask,
-                activeSmartMaskTarget = uiState.activeSmartMaskTarget,
-                brushSettings = uiState.maskBrushSettings,
-                onSelectTool = viewModel::selectMaskTool,
-                onAddComponent = { viewModel.addMaskComponentForActiveTool() },
-                onSelectComponent = viewModel::selectMaskComponent,
-                onToggleOverlay = viewModel::toggleMaskOverlay,
-                onToggleInvert = viewModel::toggleActiveMaskInvert,
-                onSetCombineMode = viewModel::setActiveMaskCombineMode,
-                onAdjustFeather = viewModel::adjustActiveMaskFeather,
-                onAdjustOpacity = viewModel::adjustActiveMaskOpacity,
-                onAdjustBrushSize = { d -> viewModel.adjustMaskBrushSettings(sizeDelta = d) },
-                onAdjustBrushFeather = { d -> viewModel.adjustMaskBrushSettings(featherDelta = d) },
-                onAdjustBrushFlow = { d -> viewModel.adjustMaskBrushSettings(flowDelta = d) },
-                onAdjustBrushOpacity = { d -> viewModel.adjustMaskBrushSettings(opacityDelta = d) },
-                onUndoBrushStroke = viewModel::undoLastMaskBrushStroke,
-                onUpdateLuminanceRange = viewModel::updateActiveLuminanceRange,
-                onApplyLuminancePreset = viewModel::applyLuminanceRangePreset,
-                onUpdateColorRange = viewModel::updateActiveColorRange,
-                onSelectSubjectTarget = viewModel::setActiveSubjectMaskTarget,
-                onRegenerateSubjectMask = viewModel::regenerateActiveSmartMask,
-                activeRefinementParamIndex = uiState.activeMaskRefinementParamIndex,
-                onSelectRefinementParam = viewModel::selectMaskRefinementParam,
-                onUpdateRefinement = viewModel::updateActiveMaskRefinement,
-                onResetRefinement = viewModel::resetActiveMaskRefinement,
-                onClearMask = viewModel::clearActiveNodeMask,
-                onDone = viewModel::exitMaskMode
-            )
-        } else {
-            AnimatedVisibility(
-                visible = uiState.isLooksMode && !uiState.gestureOverlay.isDragging,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                EditorLooksStrip(
-                    activeLook = currentGraph.activeLook,
-                    selectedCategory = uiState.selectedLookCategory,
-                    customPresets = uiState.customPresets,
-                    canSaveCustomPreset = currentGraph.hasActiveAdjustments() || currentGraph.activeLook != null,
-                    onSelectCategory = viewModel::selectLookPackCategory,
-                    onApplyLook = viewModel::applyStudioLook,
-                    onStrengthChange = viewModel::adjustActiveLookStrength,
-                    onClearLook = { viewModel.clearActiveLook() },
-                    onOpenSavePreset = viewModel::openSavePresetDialog,
-                    onOpenPackManager = viewModel::openPresetPackDialog,
-                    onManageCustomPreset = viewModel::openManageCustomPreset,
-                    onDone = viewModel::exitLooksMode
-                )
-            }
-
-            EditorCompactBottomBar(
-                graph = currentGraph,
-                selectedNode = selectedNode,
-                isCurveNodeSelected = isCurveNodeSelected,
-                showCurveMiniGraph = uiState.showCurveMiniGraph,
-                interactionMode = uiState.interactionMode,
-                viewport = uiState.viewport,
-                showGridOverlay = uiState.showGridOverlay,
-                showTelemetryHud = uiState.showTelemetryHud,
-                isLooksMode = uiState.isLooksMode,
-                onOpenToolHub = { viewModel.openSheet(EditorActiveSheet.TOOL_HUB) },
-                onToggleLooksMode = viewModel::toggleLooksMode,
-                onApplyAuto = viewModel::applyAutoToActiveNode,
-                onOpenMaskSheet = { viewModel.enterMaskMode() },
-                onOpenLayersSheet = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
-                onOpenExport = viewModel::openExportSheet,
-                onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
-                onToggleInteractionMode = viewModel::toggleInteractionMode,
-                onResetViewport = viewModel::resetViewport,
-                onToggleGrid = viewModel::toggleGridOverlay,
-                onToggleHud = viewModel::toggleTelemetryHud
-            )
         }
     }
 }

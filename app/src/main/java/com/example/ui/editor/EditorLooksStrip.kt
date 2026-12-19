@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -90,20 +91,17 @@ fun EditorLooksStrip(
     }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color(0xEB10141D),
-        border = BorderStroke(1.dp, Color(0xFF2B3242)),
+        color = Color(0xFF11141B),
         modifier = modifier
-            .widthIn(max = 580.dp)
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag("editor_looks_strip")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Header: active look attribution + Save + Reset + Done
             Row(
@@ -272,7 +270,7 @@ fun EditorLooksStrip(
                 ) {
                     Text(
                         text = stringResource(R.string.editor_looks_strength),
-                        style = MonoBadgeStyle,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF9AA2B1)
                     )
                     Slider(
@@ -396,7 +394,7 @@ private fun LookNeutralCard(
             )
             Text(
                 text = stringResource(R.string.editor_look_raw_tag),
-                style = MonoBadgeStyle,
+                style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFF8B94A6),
                 maxLines = 1
             )
@@ -442,11 +440,11 @@ private fun LookPresetCard(
                 )
                 Text(
                     text = if (look.isBuiltIn) {
-                        look.category.label.uppercase(Locale.US)
+                        look.category.label
                     } else {
                         stringResource(R.string.editor_look_custom_tag)
                     },
-                    style = MonoBadgeStyle,
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (!look.isBuiltIn) Color(0xFF38BDF8) else Color(0xFF8B94A6),
                     maxLines = 1
                 )

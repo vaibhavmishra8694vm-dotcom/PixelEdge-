@@ -24,20 +24,17 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -69,7 +66,6 @@ import kotlin.math.roundToInt
  * resolution scale, 16-bit FP16 linear working pipeline toggle, sRGB / Display P3 color profile,
  * 3-mode metadata/EXIF control, export history, batch look apply, and MediaStore + SAF saving.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorExportSheet(
     visible: Boolean,
@@ -90,11 +86,11 @@ fun EditorExportSheet(
     onCancelExport: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (!visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dimPlan = remember(sourceFullWidth, sourceFullHeight, graph, options.scaleMode) {
         ExportPlanner.computeDimensionPlan(
             sourceWidth = sourceFullWidth,
@@ -124,22 +120,15 @@ fun EditorExportSheet(
     }
     val controlsEnabled = !exportState.isRunning
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!exportState.isRunning) onDismiss() },
-        sheetState = sheetState,
-        containerColor = Color(0xFF101319),
-        contentColor = Color(0xFFF3F4F6)
+    Column(
+        modifier = modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("editor_export_sheet"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("editor_export_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -399,7 +388,6 @@ fun EditorExportSheet(
                 onOpenDiagnostics = onOpenDiagnostics
             )
             Spacer(modifier = Modifier.height(6.dp))
-        }
     }
 }
 

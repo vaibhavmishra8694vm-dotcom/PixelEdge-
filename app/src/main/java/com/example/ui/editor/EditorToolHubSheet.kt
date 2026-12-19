@@ -42,16 +42,15 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vignette
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,9 +64,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
@@ -169,7 +169,7 @@ object StudioToolCatalog {
         StudioToolDescriptor(
             kind = EditNodeKind.AI_RESTORE,
             title = "AI Restore",
-            subtitle = "Upscale, Face & NR",
+            subtitle = "Upscale & Denoise",
             keywords = "ai restore deblur denoise offline litert tflite sharpen clean recovery restoration super resolution upscale 2x 4x face portrait skin detail",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX)
         ),
@@ -252,19 +252,20 @@ private fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
 }
 
 /**
- * Snapseed-style categorized Tool Hub modal bottom sheet with instant search and 3-column grid.
- * Selecting any tool activates/appends its real GPU EditNode and returns straight to the canvas.
+ * Docked photo-first Tool Hub panel with instant search, category filters, and a 4-column Inter grid.
+ * Uses full tool names wrapping cleanly across up to 2 lines with zero ellipsis truncation.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorToolHubSheet(
     visible: Boolean,
     graph: EditGraph,
     selectedNode: EditNode?,
     isLooksActive: Boolean = false,
+    hasAiModel: Boolean = false,
     onSelectTool: (EditNodeKind) -> Unit,
     onOpenLooks: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (!visible) return
 
@@ -276,155 +277,180 @@ fun EditorToolHubSheet(
     val showLooksTile = remember(selectedCategory, searchQuery) {
         val catOk = selectedCategory == ToolHubCategory.ALL || selectedCategory == ToolHubCategory.STYLE
         val q = searchQuery.trim().lowercase(Locale.US)
-        val queryOk = q.isEmpty() || "looks & film style packs presets portra cinestill".contains(q)
+        val queryOk = q.isEmpty() || "styles looks film style packs presets portra cinestill".contains(q)
         catOk && queryOk
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF11141B),
-        contentColor = Color(0xFFF3F4F6)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("editor_tool_hub_sheet"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .testTag("editor_tool_hub_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Compact header with title, numeric count, and close button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = stringResource(R.string.editor_tool_hub_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color(0xFFF3F4F6)
                 )
-                Text(
-                    text = stringResource(R.string.editor_tool_hub_count, filteredTools.size),
-                    style = MonoBadgeStyle,
-                    color = MaterialTheme.colorScheme.primary
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF1A1F2B)
+                ) {
+                    Text(
+                        text = filteredTools.size.toString(),
+                        style = MonoBadgeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("tool_hub_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = Color(0xFF9AA2B1),
+                    modifier = Modifier.size(20.dp)
                 )
             }
+        }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.editor_tool_search_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF8B94A6)
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = Color(0xFF9AA2B1),
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_clear_search),
-                                tint = Color(0xFF9AA2B1),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+        // Compact search + filter chips row
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            singleLine = true,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.editor_tool_search_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8B94A6)
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = Color(0xFF9AA2B1),
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_clear_search),
+                            tint = Color(0xFF9AA2B1),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = Color(0xFF2B3240),
-                    focusedTextColor = Color(0xFFF3F4F6),
-                    unfocusedTextColor = Color(0xFFF3F4F6),
-                    focusedContainerColor = Color(0xFF171B24),
-                    unfocusedContainerColor = Color(0xFF171B24)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("editor_tool_hub_search")
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ToolHubCategory.entries.forEach { category ->
-                    FilterChip(
-                        selected = selectedCategory == category,
-                        onClick = { selectedCategory = category },
-                        label = { Text(category.label, style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.testTag("tool_hub_cat_${category.name.lowercase(Locale.US)}")
-                    )
                 }
+            },
+            textStyle = MaterialTheme.typography.bodySmall,
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = Color(0xFF2B3240),
+                focusedTextColor = Color(0xFFF3F4F6),
+                unfocusedTextColor = Color(0xFFF3F4F6),
+                focusedContainerColor = Color(0xFF171B24),
+                unfocusedContainerColor = Color(0xFF171B24)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("editor_tool_hub_search")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ToolHubCategory.entries.forEach { category ->
+                FilterChip(
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
+                    label = {
+                        Text(
+                            text = category.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
+                        )
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("tool_hub_cat_${category.name.lowercase(Locale.US)}")
+                )
             }
+        }
 
-            if (filteredTools.isEmpty() && !showLooksTile) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.editor_tool_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF8B94A6)
-                    )
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 104.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 380.dp)
-                ) {
-                    if (showLooksTile) {
-                        item(key = "tool_hub_looks_pack") {
-                            LooksHubShortcutTile(
-                                isActive = isLooksActive,
-                                hasAppliedLook = graph.activeLook != null,
-                                onClick = {
-                                    onOpenLooks()
-                                    onDismiss()
-                                }
-                            )
-                        }
-                    }
-                    items(filteredTools, key = { it.kind.name }) { tool ->
-                        val existingNode = graph.nodes.firstOrNull { it.kind == tool.kind }
-                        val isActive = selectedNode?.kind == tool.kind
-                        val isEdited = existingNode != null &&
-                            EditorGestureEngine.isNodeEdited(existingNode)
-                        ToolHubGridTile(
-                            tool = tool,
-                            isActive = isActive,
-                            isEdited = isEdited,
-                            hasMask = existingNode?.hasAnyMask == true,
+        if (filteredTools.isEmpty() && !showLooksTile) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_tool_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8B94A6)
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                if (showLooksTile) {
+                    item(key = "tool_hub_looks_pack") {
+                        LooksHubShortcutTile(
+                            isActive = isLooksActive,
+                            hasAppliedLook = graph.activeLook != null,
                             onClick = {
-                                onSelectTool(tool.kind)
+                                onOpenLooks()
                                 onDismiss()
                             }
                         )
                     }
                 }
+                items(filteredTools, key = { it.kind.name }) { tool ->
+                    val existingNode = graph.nodes.firstOrNull { it.kind == tool.kind }
+                    val isActive = selectedNode?.kind == tool.kind
+                    val isEdited = existingNode != null &&
+                        EditorGestureEngine.isNodeEdited(existingNode)
+                    ToolHubGridTile(
+                        tool = tool,
+                        isActive = isActive,
+                        isEdited = isEdited,
+                        hasMask = existingNode?.hasAnyMask == true,
+                        showClassicFilterHint = tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel,
+                        onClick = {
+                            onSelectTool(tool.kind)
+                            onDismiss()
+                        }
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }
@@ -436,28 +462,30 @@ private fun LooksHubShortcutTile(
     onClick: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val bgColor = if (isActive) accent.copy(alpha = 0.22f) else Color(0xFF171B24)
+    val bgColor = if (isActive) accent.copy(alpha = 0.20f) else Color(0xFF171B24)
     val borderColor = if (isActive) accent else Color(0xFF282F3D)
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("tool_hub_item_looks")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp)
+                .padding(horizontal = 4.dp, vertical = 10.dp)
         ) {
             if (hasAppliedLook) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(7.dp)
+                        .padding(end = 2.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
                         .background(accent)
                 )
@@ -465,29 +493,25 @@ private fun LooksHubShortcutTile(
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Palette,
-                    contentDescription = stringResource(R.string.editor_looks_title),
+                    contentDescription = stringResource(R.string.editor_tab_styles),
                     tint = if (isActive || hasAppliedLook) accent else Color(0xFFF3F4F6),
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = stringResource(R.string.editor_looks_title),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = stringResource(R.string.editor_tab_styles),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
                     color = Color(0xFFF3F4F6),
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = stringResource(R.string.editor_looks_tool_subtitle),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8B94A6),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    softWrap = true
                 )
             }
         }
@@ -500,72 +524,77 @@ private fun ToolHubGridTile(
     isActive: Boolean,
     isEdited: Boolean,
     hasMask: Boolean,
+    showClassicFilterHint: Boolean = false,
     onClick: () -> Unit
 ) {
-    val bgColor = if (isActive) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-    } else {
-        Color(0xFF171B24)
-    }
-    val borderColor = if (isActive) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        Color(0xFF282F3D)
-    }
+    val accent = MaterialTheme.colorScheme.primary
+    val bgColor = if (isActive) accent.copy(alpha = 0.20f) else Color(0xFF171B24)
+    val borderColor = if (isActive) accent else Color(0xFF282F3D)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("tool_hub_item_${tool.kind.name.lowercase(Locale.US)}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp)
+                .padding(horizontal = 4.dp, vertical = 10.dp)
         ) {
             if (isEdited || hasMask) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(7.dp)
+                        .padding(end = 2.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (hasMask) Color(0xFF38BDF8) else MaterialTheme.colorScheme.primary
+                            if (hasMask) Color(0xFF38BDF8) else accent
                         )
                 )
             }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = iconForToolKind(tool.kind),
                     contentDescription = tool.title,
-                    tint = if (isActive) MaterialTheme.colorScheme.primary else Color(0xFFF3F4F6),
-                    modifier = Modifier.size(26.dp)
+                    tint = if (isActive) accent else Color(0xFFF3F4F6),
+                    modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = tool.title,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                    ),
                     color = Color(0xFFF3F4F6),
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    softWrap = true
                 )
-                Text(
-                    text = tool.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8B94A6),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (showClassicFilterHint) {
+                    Text(
+                        text = stringResource(R.string.editor_ai_restore_classic_short),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp
+                        ),
+                        color = Color(0xFF9AA2B1),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        softWrap = true
+                    )
+                }
             }
         }
     }

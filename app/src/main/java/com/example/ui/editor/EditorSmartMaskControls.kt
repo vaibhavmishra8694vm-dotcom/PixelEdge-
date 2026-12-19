@@ -35,7 +35,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -210,123 +217,165 @@ internal fun EditorMaskToolStrip(
     rubyColor: Color,
     onSelectTool: (MaskToolMode) -> Unit
 ) {
+    val secondaryTools = remember {
+        setOf(
+            MaskToolMode.BRUSH,
+            MaskToolMode.ERASER,
+            MaskToolMode.LUMA_RANGE,
+            MaskToolMode.COLOR_RANGE,
+            MaskToolMode.REFINE
+        )
+    }
+    var showMoreTools by remember(activeTool) {
+        mutableStateOf(activeTool in secondaryTools)
+    }
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color(0xE8131720),
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF151922),
         border = BorderStroke(1.dp, Color(0xFF283040)),
         modifier = Modifier
             .widthIn(max = 580.dp)
             .fillMaxWidth()
             .testTag("editor_mask_tool_strip")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            MaskToolTabButton(
-                icon = Icons.Rounded.Person,
-                label = stringResource(R.string.editor_mask_tool_subject),
-                selected = activeTool == MaskToolMode.SUBJECT,
-                activeColor = accent,
-                onClick = { onSelectTool(MaskToolMode.SUBJECT) },
+            Row(
                 modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_subject")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.Landscape,
-                label = stringResource(R.string.editor_mask_tool_background),
-                selected = activeTool == MaskToolMode.BACKGROUND,
-                activeColor = Color(0xFF38BDF8),
-                onClick = { onSelectTool(MaskToolMode.BACKGROUND) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_background")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.Cloud,
-                label = stringResource(R.string.editor_mask_tool_sky),
-                selected = activeTool == MaskToolMode.SKY,
-                activeColor = Color(0xFF60A5FA),
-                onClick = { onSelectTool(MaskToolMode.SKY) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_sky")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.FilterTiltShift,
-                label = stringResource(R.string.editor_mask_tool_radial),
-                selected = activeTool == MaskToolMode.RADIAL,
-                activeColor = accent,
-                onClick = { onSelectTool(MaskToolMode.RADIAL) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_radial")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.Gradient,
-                label = stringResource(R.string.editor_mask_tool_linear),
-                selected = activeTool == MaskToolMode.LINEAR,
-                activeColor = accent,
-                onClick = { onSelectTool(MaskToolMode.LINEAR) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_linear")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.Brush,
-                label = stringResource(R.string.editor_mask_tool_brush),
-                selected = activeTool == MaskToolMode.BRUSH,
-                activeColor = rubyColor,
-                onClick = { onSelectTool(MaskToolMode.BRUSH) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_brush")
-            )
-            MaskToolTabButton(
-                icon = Icons.Outlined.AutoFixNormal,
-                label = stringResource(R.string.editor_mask_tool_eraser),
-                selected = activeTool == MaskToolMode.ERASER,
-                activeColor = Color(0xFF38BDF8),
-                onClick = { onSelectTool(MaskToolMode.ERASER) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_eraser")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.Contrast,
-                label = stringResource(R.string.editor_mask_tool_luma),
-                selected = activeTool == MaskToolMode.LUMA_RANGE,
-                activeColor = accent,
-                onClick = { onSelectTool(MaskToolMode.LUMA_RANGE) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_luma")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.Colorize,
-                label = stringResource(R.string.editor_mask_tool_color),
-                selected = activeTool == MaskToolMode.COLOR_RANGE,
-                activeColor = Color(0xFF38BDF8),
-                onClick = { onSelectTool(MaskToolMode.COLOR_RANGE) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_color")
-            )
-            MaskToolTabButton(
-                icon = Icons.Rounded.AutoFixHigh,
-                label = stringResource(R.string.editor_mask_tool_refine),
-                selected = activeTool == MaskToolMode.REFINE,
-                activeColor = accent,
-                onClick = { onSelectTool(MaskToolMode.REFINE) },
-                modifier = Modifier
-                    .widthIn(min = 66.dp)
-                    .testTag("mask_tool_refine")
-            )
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                MaskToolTabButton(
+                    icon = Icons.Rounded.Person,
+                    label = stringResource(R.string.editor_mask_tool_subject),
+                    selected = activeTool == MaskToolMode.SUBJECT,
+                    activeColor = accent,
+                    onClick = { onSelectTool(MaskToolMode.SUBJECT) },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .testTag("mask_tool_subject")
+                )
+                MaskToolTabButton(
+                    icon = Icons.Rounded.Landscape,
+                    label = stringResource(R.string.editor_mask_tool_background),
+                    selected = activeTool == MaskToolMode.BACKGROUND,
+                    activeColor = Color(0xFF38BDF8),
+                    onClick = { onSelectTool(MaskToolMode.BACKGROUND) },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .testTag("mask_tool_background")
+                )
+                MaskToolTabButton(
+                    icon = Icons.Rounded.Cloud,
+                    label = stringResource(R.string.editor_mask_tool_sky),
+                    selected = activeTool == MaskToolMode.SKY,
+                    activeColor = Color(0xFF60A5FA),
+                    onClick = { onSelectTool(MaskToolMode.SKY) },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .testTag("mask_tool_sky")
+                )
+                MaskToolTabButton(
+                    icon = Icons.Rounded.FilterTiltShift,
+                    label = stringResource(R.string.editor_mask_tool_radial),
+                    selected = activeTool == MaskToolMode.RADIAL,
+                    activeColor = accent,
+                    onClick = { onSelectTool(MaskToolMode.RADIAL) },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .testTag("mask_tool_radial")
+                )
+                MaskToolTabButton(
+                    icon = Icons.Rounded.Gradient,
+                    label = stringResource(R.string.editor_mask_tool_linear),
+                    selected = activeTool == MaskToolMode.LINEAR,
+                    activeColor = accent,
+                    onClick = { onSelectTool(MaskToolMode.LINEAR) },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .testTag("mask_tool_linear")
+                )
+                MaskToolTabButton(
+                    icon = if (showMoreTools) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    label = stringResource(
+                        if (showMoreTools) R.string.editor_less_toggle else R.string.editor_more_toggle
+                    ),
+                    selected = showMoreTools,
+                    activeColor = Color(0xFFCBD2DF),
+                    onClick = { showMoreTools = !showMoreTools },
+                    modifier = Modifier
+                        .widthIn(min = 58.dp)
+                        .testTag("mask_tool_more_toggle")
+                )
+            }
+
+            AnimatedVisibility(visible = showMoreTools) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.Brush,
+                        label = stringResource(R.string.editor_mask_tool_brush),
+                        selected = activeTool == MaskToolMode.BRUSH,
+                        activeColor = rubyColor,
+                        onClick = { onSelectTool(MaskToolMode.BRUSH) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_brush")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Outlined.AutoFixNormal,
+                        label = stringResource(R.string.editor_mask_tool_eraser),
+                        selected = activeTool == MaskToolMode.ERASER,
+                        activeColor = Color(0xFF38BDF8),
+                        onClick = { onSelectTool(MaskToolMode.ERASER) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_eraser")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.Contrast,
+                        label = stringResource(R.string.editor_mask_tool_luma),
+                        selected = activeTool == MaskToolMode.LUMA_RANGE,
+                        activeColor = accent,
+                        onClick = { onSelectTool(MaskToolMode.LUMA_RANGE) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_luma")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.Colorize,
+                        label = stringResource(R.string.editor_mask_tool_color),
+                        selected = activeTool == MaskToolMode.COLOR_RANGE,
+                        activeColor = Color(0xFF38BDF8),
+                        onClick = { onSelectTool(MaskToolMode.COLOR_RANGE) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_color")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.AutoFixHigh,
+                        label = stringResource(R.string.editor_mask_tool_refine),
+                        selected = activeTool == MaskToolMode.REFINE,
+                        activeColor = accent,
+                        onClick = { onSelectTool(MaskToolMode.REFINE) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_refine")
+                    )
+                }
+            }
         }
     }
 }
@@ -383,7 +432,7 @@ internal fun MaskMicroPill(
     ) {
         Text(
             text = label,
-            style = MonoBadgeStyle,
+            style = MaterialTheme.typography.labelSmall,
             color = if (selected) accentColor else Color(0xFFC5CCD9),
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
         )
@@ -419,7 +468,7 @@ internal fun MaskIconPill(
             )
             Text(
                 text = label,
-                style = MonoBadgeStyle,
+                style = MaterialTheme.typography.labelSmall,
                 color = if (highlighted) highlightColor else Color(0xFFD1D5DB),
                 maxLines = 1
             )
@@ -465,7 +514,7 @@ internal fun MaskValueStepper(
         ) {
             Text(
                 text = label,
-                style = MonoBadgeStyle,
+                style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFF8B94A6),
                 maxLines = 1
             )

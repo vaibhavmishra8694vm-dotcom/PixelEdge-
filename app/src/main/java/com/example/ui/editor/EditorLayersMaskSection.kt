@@ -50,6 +50,17 @@ import com.example.core.graph.EditNode
 import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.NodeMaskStack
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
@@ -66,6 +77,7 @@ internal fun NodeMasksSection(
     maskStack: NodeMaskStack?,
     onEditMask: (String?) -> Unit,
     onQuickAddSubjectMask: (SubjectMaskTarget) -> Unit = {},
+    onQuickAddToolMask: (MaskToolMode) -> Unit = {},
     onRefineMask: () -> Unit,
     onToggleComponentEnabled: (String) -> Unit,
     onToggleComponentInverted: (String) -> Unit,
@@ -78,6 +90,7 @@ internal fun NodeMasksSection(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val hasComponents = maskStack != null && !maskStack.isEmpty
+    var showMoreMasks by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -91,8 +104,8 @@ internal fun NodeMasksSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${node.label.uppercase(Locale.US)}  •  ${stringResource(R.string.editor_layers_masks_section)}",
-                style = MonoBadgeStyle,
+                text = "${node.label} • ${stringResource(R.string.editor_layers_masks_section)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                 color = if (hasComponents) Color(0xFF38BDF8) else Color(0xFF9AA2B1),
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
@@ -126,74 +139,112 @@ internal fun NodeMasksSection(
             }
         }
 
-        // Quick 1-tap offline Subject & Background smart mask actions
+        // 2x2 grid of primary mask actions: Subject, Background, Radial, Linear
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
+            BigMaskActionCard(
+                icon = Icons.Rounded.Person,
+                label = stringResource(R.string.editor_layers_mask_subject),
                 selected = maskStack?.components?.any {
                     it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SUBJECT && it.isEnabled
                 } == true,
                 onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SUBJECT) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(R.string.editor_layers_mask_subject),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier.testTag("layers_quick_mask_subject")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("layers_quick_mask_subject")
             )
-            FilterChip(
+            BigMaskActionCard(
+                icon = Icons.Rounded.Landscape,
+                label = stringResource(R.string.editor_layers_mask_background),
                 selected = maskStack?.components?.any {
                     it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.BACKGROUND && it.isEnabled
                 } == true,
                 onClick = { onQuickAddSubjectMask(SubjectMaskTarget.BACKGROUND) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Landscape,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(R.string.editor_layers_mask_background),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier.testTag("layers_quick_mask_background")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("layers_quick_mask_background")
             )
-            FilterChip(
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BigMaskActionCard(
+                icon = Icons.Rounded.FilterTiltShift,
+                label = stringResource(R.string.editor_layers_mask_radial),
                 selected = maskStack?.components?.any {
-                    it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SKY && it.isEnabled
+                    it is MaskComponent.RadialGradient && it.isEnabled
                 } == true,
-                onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SKY) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Cloud,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(R.string.editor_layers_mask_sky),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier.testTag("layers_quick_mask_sky")
+                onClick = { onQuickAddToolMask(MaskToolMode.RADIAL) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("layers_quick_mask_radial")
             )
+            BigMaskActionCard(
+                icon = Icons.Rounded.Gradient,
+                label = stringResource(R.string.editor_layers_mask_linear),
+                selected = maskStack?.components?.any {
+                    it is MaskComponent.LinearGradient && it.isEnabled
+                } == true,
+                onClick = { onQuickAddToolMask(MaskToolMode.LINEAR) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("layers_quick_mask_linear")
+            )
+        }
+
+        // Expandable "More" toggle revealing Sky and Brush
+        TextButton(
+            onClick = { showMoreMasks = !showMoreMasks },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("layers_quick_mask_more_toggle")
+        ) {
+            Text(
+                text = stringResource(
+                    if (showMoreMasks) R.string.editor_less_toggle else R.string.editor_more_toggle
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF9AA2B1)
+            )
+            Icon(
+                imageVector = if (showMoreMasks) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = Color(0xFF9AA2B1),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        AnimatedVisibility(visible = showMoreMasks) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BigMaskActionCard(
+                    icon = Icons.Rounded.Cloud,
+                    label = stringResource(R.string.editor_layers_mask_sky),
+                    selected = maskStack?.components?.any {
+                        it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SKY && it.isEnabled
+                    } == true,
+                    onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SKY) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("layers_quick_mask_sky")
+                )
+                BigMaskActionCard(
+                    icon = Icons.Rounded.Brush,
+                    label = stringResource(R.string.editor_layers_mask_brush),
+                    selected = maskStack?.components?.any {
+                        it is MaskComponent.BrushLayer && it.isEnabled
+                    } == true,
+                    onClick = { onQuickAddToolMask(MaskToolMode.BRUSH) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("layers_quick_mask_brush")
+                )
+            }
         }
 
         if (hasComponents && maskStack != null) {
@@ -403,7 +454,7 @@ private fun MaskComponentLayerRow(
                     ) {
                         Text(
                             text = component.combineMode.shortLabel,
-                            style = MonoBadgeStyle,
+                            style = MaterialTheme.typography.labelSmall,
                             color = if (component.combineMode == MaskCombineMode.SUBTRACT) Color(0xFFFF4D6D) else accent,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
@@ -411,7 +462,7 @@ private fun MaskComponentLayerRow(
                 }
                 Text(
                     text = if (component.inverted) "$subtitle • Inv" else subtitle,
-                    style = MonoBadgeStyle,
+                    style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF8B94A6),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -461,6 +512,48 @@ private fun MaskComponentLayerRow(
                     modifier = Modifier.size(18.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BigMaskActionCard(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) accent.copy(alpha = 0.20f) else Color(0xFF171B24),
+        border = BorderStroke(1.dp, if (selected) accent else Color(0xFF2B3242)),
+        modifier = modifier.minimumInteractiveComponentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) accent else Color(0xFFE5E7EB),
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (selected) accent else Color(0xFFF3F4F6),
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
         }
     }
 }

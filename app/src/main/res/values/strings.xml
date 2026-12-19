@@ -440,4 +440,35 @@
     <string name="editor_export_tiff_deflate_desc">Smaller 16-bit TIFF files using ZIP/Deflate without losing precision</string>
     <string name="editor_export_exif_unsupported_tiff">16-bit TIFF writes core TIFF tags instead of camera EXIF</string>
     <string name="exif_label_raw_pipeline">RAW Pipeline</string>
+
+    <!-- Photo-first Editor UI Redesign -->
+    <string name="editor_tab_styles">Styles</string>
+    <string name="editor_tab_tools">Tools</string>
+    <string name="editor_tab_export">Export</string>
+    <string name="editor_top_help">Help</string>
+    <string name="editor_top_more">More options</string>
+    <string name="editor_more_layers">Layers</string>
+    <string name="editor_more_layers_count">Layers (%1$d active)</string>
+    <string name="editor_more_mask">Mask</string>
+    <string name="editor_more_auto_tone">Auto-Tone</string>
+    <string name="editor_more_snapshots">Snapshots</string>
+    <string name="editor_more_pin_draft">Pin Draft</string>
+    <string name="editor_more_unpin_draft">Unpin Draft</string>
+    <string name="editor_more_photo_info">Photo Info</string>
+    <string name="editor_more_grid">Grid Overlay</string>
+    <string name="editor_more_hud">Stats HUD</string>
+    <string name="editor_more_pan_mode">Pan / Zoom Mode</string>
+    <string name="editor_more_tune_mode">Tune Gesture Mode</string>
+    <string name="editor_more_curve_graph">Curve Graph</string>
+    <string name="editor_more_reset_zoom">Reset Zoom</string>
+    <string name="editor_help_title">Editor Quick Guide</string>
+    <string name="editor_help_body">• Swipe up/down on the photo to pick a control.\n• Swipe left/right to adjust the value.\n• Pinch to zoom and double-tap to reset view.\n• Press and hold Compare to peek at the original.\n• Use Styles, Tools, and Export at the bottom. Open Layers, Masks, Snapshots, and Photo Info from the More menu.</string>
+    <string name="editor_help_got_it">Got it</string>
+    <string name="editor_more_toggle">More</string>
+    <string name="editor_less_toggle">Less</string>
+    <string name="editor_layers_mask_radial">Radial</string>
+    <string name="editor_layers_mask_linear">Linear</string>
+    <string name="editor_layers_mask_brush">Brush</string>
+    <string name="editor_ai_restore_classic_short">Classic filter</string>
+    <string name="editor_ai_restore_tool_subtitle">Upscale &amp; Denoise</string>
 </resources>

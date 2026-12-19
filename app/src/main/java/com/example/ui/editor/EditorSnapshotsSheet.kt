@@ -24,22 +24,22 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +61,7 @@ import com.example.ui.theme.MonoSpecStyle
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorSnapshotsBottomSheet(
     visible: Boolean,
@@ -76,38 +76,34 @@ fun EditorSnapshotsBottomSheet(
     onDeleteSnapshot: (String) -> Unit,
     onExportRecipe: () -> Unit = {},
     onImportRecipe: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (!visible) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var snapshotName by remember { mutableStateOf("") }
     var inspectedSnapshotId by remember { mutableStateOf<String?>(null) }
     var renamingSnapshot by remember { mutableStateOf<EditSnapshot?>(null) }
     var renameText by remember { mutableStateOf("") }
     val timeFormatter = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("editor_snapshots_sheet"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag("editor_snapshots_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.editor_snapshots_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
+            Text(
+                text = stringResource(R.string.editor_snapshots_title),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (comparingSnapshotId != null) {
                     TextButton(
                         onClick = onClearComparison,
@@ -118,7 +114,18 @@ fun EditorSnapshotsBottomSheet(
                         Text(stringResource(R.string.editor_snapshot_exit_compare))
                     }
                 }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("snapshots_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
+        }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -223,8 +230,7 @@ fun EditorSnapshotsBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-        }
+            Spacer(modifier = Modifier.height(6.dp))
     }
 
     val renameTarget = renamingSnapshot

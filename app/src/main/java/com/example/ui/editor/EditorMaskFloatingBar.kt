@@ -48,6 +48,7 @@ import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
+import androidx.compose.foundation.verticalScroll
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
@@ -109,11 +110,8 @@ fun EditorMaskFloatingBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color(0xC207080A), Color(0xF207080A))
-                )
-            )
+            .background(Color(0xFF11141B))
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .displayCutoutPadding()
             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -319,16 +317,9 @@ fun EditorMaskFloatingBar(
             ) {
                 components.forEachIndexed { idx, comp ->
                     val selected = comp.id == activeComponent?.id
-                    val shortTag = when (comp) {
-                        is MaskComponent.RadialGradient -> "R${idx + 1}"
-                        is MaskComponent.LinearGradient -> "L${idx + 1}"
-                        is MaskComponent.BrushLayer -> "B${idx + 1}"
-                        is MaskComponent.LuminanceRange -> "LM${idx + 1}"
-                        is MaskComponent.ColorRange -> "CL${idx + 1}"
-                        is MaskComponent.SubjectSegmentation -> "${comp.target.shortBadge}${idx + 1}"
-                    }
+                    val readableLabel = readableMaskComponentLabel(comp, idx)
                     MaskMicroPill(
-                        label = shortTag,
+                        label = readableLabel,
                         selected = selected,
                         accentColor = if (comp.isEnabled) accent else Color(0xFF6B7280),
                         onClick = { onSelectComponent(comp.id) },
@@ -401,7 +392,7 @@ fun EditorMaskFloatingBar(
                         )
                         Text(
                             text = stringResource(R.string.editor_mask_done),
-                            style = MonoBadgeStyle,
+                            style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFF07080A)
                         )
                     }
@@ -409,12 +400,28 @@ fun EditorMaskFloatingBar(
             }
         }
 
-        // Row 3: Horizontally scrollable tool mask strip
+        // Row 3: Primary mask modes + expandable More row
         EditorMaskToolStrip(
             activeTool = activeTool,
             accent = accent,
             rubyColor = rubyColor,
             onSelectTool = onSelectTool
         )
+    }
+}
+
+private fun readableMaskComponentLabel(comp: MaskComponent, index: Int): String {
+    val cleanLabel = comp.label.trim()
+    if (cleanLabel.isNotEmpty() && !cleanLabel.matches(Regex("^[A-Z]{1,3}\\d+$"))) {
+        return cleanLabel
+    }
+    val num = index + 1
+    return when (comp) {
+        is MaskComponent.RadialGradient -> "Radial $num"
+        is MaskComponent.LinearGradient -> "Linear $num"
+        is MaskComponent.BrushLayer -> "Brush $num"
+        is MaskComponent.LuminanceRange -> "Luminance $num"
+        is MaskComponent.ColorRange -> "Color $num"
+        is MaskComponent.SubjectSegmentation -> comp.target.displayName
     }
 }
