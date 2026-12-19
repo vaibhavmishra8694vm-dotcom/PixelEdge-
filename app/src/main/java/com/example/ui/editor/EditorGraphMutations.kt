@@ -1,5 +1,7 @@
 package com.example.ui.editor
 
+import com.example.core.ai.AiRestorationParams
+import com.example.core.ai.AiRestoreMode
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
@@ -125,6 +127,7 @@ internal object EditorGraphMutations {
         val insertIndex = when (kind) {
             EditNodeKind.CROP_TRANSFORM -> 0
             EditNodeKind.HEAL_RETOUCH,
+            EditNodeKind.AI_RESTORE,
             EditNodeKind.NOISE_REDUCTION,
             EditNodeKind.CHROMATIC_ABERRATION -> {
                 val cropIdx = graph.nodes.indexOfFirst { it.kind == EditNodeKind.CROP_TRANSFORM }
@@ -654,6 +657,20 @@ internal object EditorGraphMutations {
                 }
                 next to "Enhanced active U-Point P${current.size}"
             }
+        }
+        EditNodeKind.AI_RESTORE -> {
+            val current = AiRestorationParams.fromNode(node)
+            val preset = AiRestorationParams.presetForMode(
+                mode = current.mode,
+                strength = AiRestorationParams.AUTO_STRENGTH
+            )
+            val next = graph.updateNode(node.id) { n ->
+                val p = n.parameters.toMutableMap().apply {
+                    putAll(preset.toNodeParameters())
+                }
+                n.copy(isEnabled = true, parameters = p)
+            }
+            next to "Auto AI Restore (${preset.mode.displayName} 60%) applied"
         }
         else -> graph to "No auto adjustment for ${node.label}"
     }

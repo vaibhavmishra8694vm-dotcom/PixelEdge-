@@ -610,7 +610,7 @@ class PixelEdgeGlRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
         GLES30.glBindTexture(
             GLES30.GL_TEXTURE_2D,
-            if (hasMaskTex) nodeMaskTextureId!! else maskComposer.fallbackWhiteTextureId()
+            nodeMaskTextureId?.takeIf { it != 0 } ?: maskComposer.fallbackWhiteTextureId()
         )
         program.setInt("uNodeMaskTex", 2)
         program.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)

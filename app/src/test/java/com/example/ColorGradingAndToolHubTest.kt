@@ -199,7 +199,7 @@ class ColorGradingAndToolHubTest {
 
     @Test
     fun toolHubCatalogFilteringAndAutoNodeMutationsWorkCleanly() {
-        assertEquals(16, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
+        assertEquals(17, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
         assertTrue(StudioToolCatalog.filter(ToolHubCategory.STYLE, "").any { it.kind == EditNodeKind.COLOR_GRADE_LUT })
         assertTrue(StudioToolCatalog.filter(ToolHubCategory.FIX, "").any { it.kind == EditNodeKind.WHITE_BALANCE })
         assertEquals(

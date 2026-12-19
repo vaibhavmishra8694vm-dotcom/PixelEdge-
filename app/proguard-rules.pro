@@ -37,6 +37,14 @@
 -keep class com.example.core.imaging.** { *; }
 -keep class com.example.core.gpu.** { *; }
 -keep class com.example.core.ml.** { *; }
+-keep class com.example.core.ai.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn com.google.ai.edge.litert.**
+-dontwarn kotlinx.serialization.**
+-keepclassmembers class android.os.PowerManager {
+    public int getCurrentThermalStatus();
+    public boolean isPowerSaveMode();
+}
 
 # Keep AndroidX ExifInterface & Coil image pipeline
 -keep class androidx.exifinterface.media.ExifInterface { *; }

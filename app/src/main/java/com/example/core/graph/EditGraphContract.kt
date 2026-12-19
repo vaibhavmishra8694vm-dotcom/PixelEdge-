@@ -26,6 +26,7 @@ enum class EditNodeKind(val displayName: String) {
     CROP_TRANSFORM("Crop & Transform"),
     HEAL_RETOUCH("Heal & Clone"),
     SELECTIVE_POINTS("Selective U-Point"),
+    AI_RESTORE("AI Restore"),
     ML_MASK_REFINEMENT("Mask Refinement")
 }
 
@@ -307,6 +308,14 @@ data class EditGraph(
         const val PARAM_HEAL_BRUSH_OPACITY = "healBrushOpacity"
         const val PARAM_HEAL_MODE = "healMode"
         const val PARAM_SELECTIVE_POINTS = "selectivePoints"
+        const val PARAM_AI_RESTORE_STRENGTH = "aiRestoreStrength"
+        const val PARAM_AI_RESTORE_DEBLUR = "aiRestoreDeblur"
+        const val PARAM_AI_RESTORE_DENOISE = "aiRestoreDenoise"
+        const val PARAM_AI_RESTORE_DETAIL = "aiRestoreDetail"
+        const val PARAM_AI_RESTORE_MODE = "aiRestoreMode"
+        const val PARAM_AI_RESTORE_BYPASS = "aiRestoreBypass"
+        const val PARAM_AI_RESTORE_BLEND = "aiRestoreBlend"
+        const val PARAM_AI_RESTORE_SCALE = "aiRestoreScale"
 
         private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
             0.00f, 0.00f,
@@ -562,6 +571,24 @@ data class EditGraph(
                 blendMode = BlendMode.NORMAL,
                 parameters = mapOf(
                     PARAM_SELECTIVE_POINTS to NodeParamValue.FloatListValue(emptyList())
+                )
+            )
+            EditNodeKind.AI_RESTORE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_AI_RESTORE_STRENGTH to NodeParamValue.FloatValue(0f),
+                    PARAM_AI_RESTORE_DEBLUR to NodeParamValue.FloatValue(0.50f),
+                    PARAM_AI_RESTORE_DENOISE to NodeParamValue.FloatValue(0.55f),
+                    PARAM_AI_RESTORE_DETAIL to NodeParamValue.FloatValue(0.65f),
+                    PARAM_AI_RESTORE_MODE to NodeParamValue.StringValue("BALANCED"),
+                    PARAM_AI_RESTORE_BYPASS to NodeParamValue.BoolValue(false),
+                    PARAM_AI_RESTORE_BLEND to NodeParamValue.FloatValue(1.0f),
+                    PARAM_AI_RESTORE_SCALE to NodeParamValue.IntValue(1)
                 )
             )
             else -> EditNode(

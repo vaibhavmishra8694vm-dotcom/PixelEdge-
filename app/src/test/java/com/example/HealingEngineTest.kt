@@ -273,7 +273,7 @@ class HealingEngineTest {
         assertEquals(StudioMaskPreset.RADIAL_CENTER, StudioMaskPreset.fromMaskReference(restoredNode.maskRef))
 
         // Tool Hub search & gesture parameter specs
-        assertEquals(16, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
+        assertEquals(17, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
         assertEquals(listOf(EditNodeKind.HEAL_RETOUCH), StudioToolCatalog.filter(ToolHubCategory.FIX, "blemish").map { it.kind })
         assertEquals(listOf(EditNodeKind.HEAL_RETOUCH), StudioToolCatalog.filter(ToolHubCategory.ALL, "clone").map { it.kind })
         val specs = EditorGestureEngine.paramsForNode(restoredNode)

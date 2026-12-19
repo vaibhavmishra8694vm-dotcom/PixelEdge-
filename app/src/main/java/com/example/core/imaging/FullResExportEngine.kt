@@ -15,6 +15,10 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
+import com.example.core.ai.AiRestorationParams
+import com.example.core.ai.AiThermalPolicy
+import com.example.core.ai.AiThermalStatusProvider
+import com.example.core.ai.NominalAiThermalStatusProvider
 import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
@@ -32,6 +36,7 @@ import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.ExportFileWriter
 import com.example.domain.model.ImageFormat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -84,7 +89,8 @@ class FullResExportEngine(
     private val dispatchers: DispatcherProvider,
     private val offscreenTileRenderer: OffscreenTileRenderer,
     private val exportFileWriter: ExportFileWriter,
-    private val hardwareProfileInspector: HardwareProfileInspector? = null
+    private val hardwareProfileInspector: HardwareProfileInspector? = null,
+    private val thermalStatusProvider: AiThermalStatusProvider = NominalAiThermalStatusProvider
 ) : BatchSingleItemExporter {
 
     override suspend fun exportPhoto(
@@ -279,6 +285,12 @@ class FullResExportEngine(
                     }
                 }
 
+            val hasActiveAiNode = preparedGraph.nodes.any { node ->
+                node.kind == EditNodeKind.AI_RESTORE &&
+                    node.isEnabled &&
+                    node.clampedOpacity > 0.001f &&
+                    !AiRestorationParams.fromNode(node).isNeutral()
+            }
             val totalTiles = tileGrid.tileCount
             val renderResult = offscreenTileRenderer.withExportSession(budget = budget) { session ->
                 val compiledPlan = session.compileGraphPlan(
@@ -366,6 +378,16 @@ class FullResExportEngine(
                             statusMessage = "Rendered tile ${index + 1} of $totalTiles…"
                         )
                     )
+                    if (index < totalTiles - 1) {
+                        val cooldownMs = AiThermalPolicy.computeExportInterTileCooldownMs(
+                            thermalSnapshot = thermalStatusProvider.currentSnapshot(),
+                            memoryTier = liveTier,
+                            hasActiveAiUpscaleOrRestore = hasActiveAiNode
+                        )
+                        if (cooldownMs > 0L) {
+                            delay(cooldownMs)
+                        }
+                    }
                 }
                 AppResult.Success(Unit)
             }

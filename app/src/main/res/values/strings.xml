@@ -418,4 +418,16 @@
     <string name="action_increase_param">Increase %1$s</string>
     <string name="editor_heal_spot_single">1 SPOT</string>
     <string name="editor_heal_spot_plural">%1$d SPOTS</string>
+
+    <!-- Phase 10 Step 1 & 2: Offline AI Restore, Super-Resolution & Face/Detail -->
+    <string name="editor_ai_restore_hint">↕ Swipe for Strength / Blend / Deblur / Denoise  •  ↔ Drag to adjust</string>
+    <string name="editor_ai_restore_run">Restore</string>
+    <string name="editor_ai_restore_cancel">Cancel</string>
+    <string name="editor_ai_restore_bypass">Bypass AI Restore</string>
+    <string name="editor_ai_restore_running">Restoring… %1$d%%</string>
+    <string name="editor_ai_restore_status_ready">100%% Offline • %1$s Ready</string>
+    <string name="editor_ai_restore_budget_badge">%1$s • %2$s</string>
+    <string name="editor_ai_restore_face_guard_badge">85% CAP</string>
+    <string name="editor_ai_restore_upscale_badge">%1$dx SR</string>
+    <string name="editor_ai_restore_upscale_target">%1$dx → %2$s</string>
 </resources>

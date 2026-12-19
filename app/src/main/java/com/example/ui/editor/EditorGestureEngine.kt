@@ -1,5 +1,6 @@
 package com.example.ui.editor
 
+import com.example.core.ai.AiRestorationParams
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
@@ -461,6 +462,49 @@ object EditorGestureEngine {
             opacitySpec()
         )
         EditNodeKind.SELECTIVE_POINTS -> buildSelectivePointParams(node, selectivePointIndex)
+        EditNodeKind.AI_RESTORE -> listOf(
+            AdjustableParamSpec(
+                EditGraph.PARAM_AI_RESTORE_STRENGTH,
+                "Strength",
+                0f,
+                1f,
+                AiRestorationParams.DEFAULT_STRENGTH,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            AdjustableParamSpec(
+                EditGraph.PARAM_AI_RESTORE_BLEND,
+                "Blend",
+                0f,
+                1f,
+                AiRestorationParams.DEFAULT_BLEND,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            AdjustableParamSpec(
+                EditGraph.PARAM_AI_RESTORE_DEBLUR,
+                "Deblur",
+                0f,
+                1f,
+                AiRestorationParams.DEFAULT_DEBLUR,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            AdjustableParamSpec(
+                EditGraph.PARAM_AI_RESTORE_DENOISE,
+                "Denoise",
+                0f,
+                1f,
+                AiRestorationParams.DEFAULT_DENOISE,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            AdjustableParamSpec(
+                EditGraph.PARAM_AI_RESTORE_DETAIL,
+                "Detail Preserve",
+                0f,
+                1f,
+                AiRestorationParams.DEFAULT_DETAIL_PRESERVE,
+                ParamValueFormat.UNSIGNED_PERCENT
+            ),
+            opacitySpec()
+        )
         else -> listOf(opacitySpec())
     }
 

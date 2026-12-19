@@ -187,7 +187,7 @@ object StudioShaders {
         uniform sampler2D uCurveLutTex;
         uniform sampler2D uNodeMaskTex;
         uniform int uHasNodeMaskTex;
-        uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Detail/Structure/Sharpen, 6=Curves/Levels, 7=HSLMixer, 8=FilmGrain, 9=GeometryTransform, 10=NoiseReduction, 11=Dehaze, 12=BloomGlow, 13=Halation, 14=ChromaticAberration, 15=HealRetouch
+        uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Detail/Structure/Sharpen, 6=Curves/Levels, 7=HSLMixer, 8=FilmGrain, 9=GeometryTransform, 10=NoiseReduction, 11=Dehaze, 12=BloomGlow, 13=Halation, 14=ChromaticAberration, 15=HealRetouch, 16=SelectivePoints, 17=AiRestore
         uniform int uBlendMode;  // 0=Normal, 1=Multiply, 2=Screen, 3=Overlay, 4=SoftLight, 5=Luminosity, 6=Color
         uniform float uOpacity;
         uniform vec4 uParams;
@@ -492,6 +492,8 @@ ${StudioHealingShaders.HEALING_FUNCTIONS_GLSL}
 
 ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
 
+${StudioAiRestoreShaders.AI_RESTORE_FUNCTIONS_GLSL}
+
         float computeMaskWeight(vec3 baseRgb, vec2 uv, vec4 mp) {
             int maskType = int(mp.x + 0.5);
             if (maskType <= 0) return 1.0;
@@ -602,6 +604,8 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
                 processed = applyHealRetouch(base);
             } else if (uNodeKind == 16) {
                 processed = applySelectivePoints(base);
+            } else if (uNodeKind == 17) {
+                processed = applyAiRestore(base, uParams, uParams2);
             }
 
             vec3 safeProcessed = sanitizeLinearRgb(processed, base);

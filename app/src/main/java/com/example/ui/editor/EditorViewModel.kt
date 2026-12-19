@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.example.core.ai.AiRestoreMode
+import com.example.core.ai.AiRuntimeManager
 import com.example.core.common.AppResult
 import com.example.core.common.MonotonicGeneration
 import com.example.core.common.ResourceLeaseManager
@@ -80,6 +82,7 @@ class EditorViewModel(
     private val customPresetRepository: CustomPresetRepository,
     private val presetDocumentStorage: PresetDocumentStorage,
     private val hardwareProfileInspector: HardwareProfileInspector,
+    private val aiRuntimeManager: AiRuntimeManager,
     val memoryPressureEvents: SharedFlow<Int>,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -147,7 +150,13 @@ class EditorViewModel(
             comparingSnapshotId = stateStore.restoreComparingSnapshotId(),
             showGridOverlay = stateStore.restoreShowGridOverlay(),
             showTelemetryHud = stateStore.restoreShowTelemetryHud(),
-            showCurveMiniGraph = stateStore.restoreShowCurveMiniGraph()
+            showCurveMiniGraph = stateStore.restoreShowCurveMiniGraph(),
+            aiRestoreState = AiRestoreSessionState(
+                activeDelegateBadge = stateStore.restoreAiRestoreEngineBadge(),
+                budgetLabel = aiRuntimeManager.budgetTracker.snapshot().compactLabel(),
+                activeModelSlotLabel = aiRuntimeManager.budgetTracker.snapshot().activeSlotLabel(),
+                activeScaleFactor = stateStore.restoreAiRestoreScaleFactor()
+            )
         )
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -232,12 +241,24 @@ class EditorViewModel(
         openSheet = ::openSheet
     )
 
+    private val aiRestoreController = EditorAiRestoreController(
+        scope = viewModelScope,
+        uiState = _uiState,
+        effects = _effects,
+        stateStore = stateStore,
+        historyManager = historyManager,
+        proxyBitmapLeases = proxyBitmapLeases,
+        aiRuntimeManager = aiRuntimeManager,
+        syncHistoryToUiState = ::syncHistoryToUiState
+    )
+
     init {
         observeHardwareProfile()
         observeMemoryPressure()
         projectController.observeDraftStatus()
         exportController.startObserving()
         lookPresetController.startObserving()
+        aiRestoreController.startObserving()
         loadFullResolutionPreview()
     }
 
@@ -248,6 +269,7 @@ class EditorViewModel(
                 if (tier >= MemoryPressureTier.LOW_MEMORY) {
                     maskController.clearSegmentationCaches()
                     toolController.clearLowMemoryCaches(includeCritical = tier == MemoryPressureTier.CRITICAL)
+                    aiRestoreController.clearLowMemoryCaches()
                 }
                 if (tier == MemoryPressureTier.CRITICAL) {
                     projectController.clearExifCache()
@@ -437,6 +459,13 @@ class EditorViewModel(
         val nextMaskCompId = if (exitMask) null else node?.effectiveMaskStack()?.components?.lastOrNull()?.id
         if (exitMask) stateStore.saveIsMaskEditingMode(false)
         stateStore.saveSelectedMaskComponentId(nextMaskCompId)
+        val prevNodeKind = currentState.selectedNodeId?.let { currentState.historyState.currentGraph.findNode(it)?.kind }
+        val nextNodeKind = node?.kind
+        if (nextNodeKind == EditNodeKind.AI_RESTORE && prevNodeKind != EditNodeKind.AI_RESTORE) {
+            aiRestoreController.onAiRestoreToolEntered()
+        } else if (prevNodeKind == EditNodeKind.AI_RESTORE && nextNodeKind != EditNodeKind.AI_RESTORE) {
+            aiRestoreController.onAiRestoreToolExited()
+        }
         _uiState.update { state ->
             state.copy(
                 selectedNodeId = nodeId,
@@ -929,6 +958,11 @@ class EditorViewModel(
     fun deleteExportHistoryEntry(id: Long) = exportController.deleteExportHistoryEntry(id)
     fun clearExportHistory() = exportController.clearExportHistory()
 
+    fun selectAiRestoreMode(mode: AiRestoreMode) = aiRestoreController.selectMode(mode)
+    fun runAiRestorePass() = aiRestoreController.runRestorationPass()
+    fun cancelAiRestorePass() = aiRestoreController.cancelRunningPass(unloadAfter = false)
+    fun toggleAiRestoreBypass() = aiRestoreController.toggleBypass()
+
     fun importPxeRecipe(sourceUri: Uri) = projectController.importPxeRecipe(sourceUri)
     fun dismissRecoveryBanner() = projectController.dismissRecoveryBanner()
     fun revertRecoveredDraftToOriginal() = projectController.revertRecoveredDraftToOriginal()
@@ -1026,6 +1060,7 @@ class EditorViewModel(
         toolController.cancelJobs()
         maskController.cancelJobs()
         exportController.cancelAllJobs()
+        aiRestoreController.releaseOnDestroy()
         toolController.clearAllCaches()
         maskController.clearSegmentationCaches()
         projectController.clearExifCache()
@@ -1050,6 +1085,7 @@ class EditorViewModel(
             customPresetRepository: CustomPresetRepository,
             presetDocumentStorage: PresetDocumentStorage,
             hardwareProfileInspector: HardwareProfileInspector,
+            aiRuntimeManager: AiRuntimeManager,
             memoryPressureEvents: SharedFlow<Int>
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1065,6 +1101,7 @@ class EditorViewModel(
                     customPresetRepository = customPresetRepository,
                     presetDocumentStorage = presetDocumentStorage,
                     hardwareProfileInspector = hardwareProfileInspector,
+                    aiRuntimeManager = aiRuntimeManager,
                     memoryPressureEvents = memoryPressureEvents,
                     savedStateHandle = extras.createSavedStateHandle()
                 ) as T

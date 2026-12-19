@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.ai.AiRestorationParams
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
@@ -59,7 +60,43 @@ internal fun BoxScope.EditorTopStatusHud(
             .padding(top = 56.dp, start = 16.dp, end = 16.dp),
         contentAlignment = Alignment.TopCenter
     ) {
-        if (uiState.isGeneratingSmartMask) {
+        if (uiState.aiRestoreState.isRunning) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                modifier = Modifier.testTag("editor_ai_restore_progress_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        progress = { uiState.aiRestoreState.progress.coerceIn(0.05f, 1f) },
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.editor_ai_restore_running,
+                            (uiState.aiRestoreState.progress * 100f).toInt().coerceIn(0, 100)
+                        ),
+                        style = MonoBadgeStyle,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    TextButton(
+                        onClick = viewModel::cancelAiRestorePass,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("editor_ai_restore_hud_cancel_button")
+                    ) {
+                        Text(stringResource(R.string.editor_ai_restore_cancel))
+                    }
+                }
+            }
+        } else if (uiState.isGeneratingSmartMask) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -341,6 +378,8 @@ internal fun BoxScope.EditorFloatingBottomControls(
                         stringResource(R.string.editor_heal_hint)
                     isSelectiveNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
                         stringResource(R.string.editor_selective_hint)
+                    selectedNode?.kind == EditNodeKind.AI_RESTORE && uiState.interactionMode == EditorInteractionMode.TUNE ->
+                        stringResource(R.string.editor_ai_restore_hint)
                     EditorGestureEngine.shouldSingleFingerPan(
                         uiState.interactionMode,
                         uiState.viewport
@@ -436,6 +475,25 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     onDuplicateSelected = viewModel::duplicateSelectedSelectivePoint,
                     onDeleteSelected = viewModel::removeSelectedSelectivePoint,
                     onTogglePins = viewModel::toggleSelectivePinsOverlay
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.AI_RESTORE) {
+            val aiParams = AiRestorationParams.fromNode(selectedNode)
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorAiRestoreQuickBar(
+                    params = aiParams,
+                    sessionState = uiState.aiRestoreState,
+                    onSelectMode = viewModel::selectAiRestoreMode,
+                    onRunRestore = viewModel::runAiRestorePass,
+                    onCancelRestore = viewModel::cancelAiRestorePass,
+                    onToggleBypass = viewModel::toggleAiRestoreBypass
                 )
             }
         }

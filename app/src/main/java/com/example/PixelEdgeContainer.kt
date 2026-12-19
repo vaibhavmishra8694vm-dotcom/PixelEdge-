@@ -4,10 +4,15 @@ import android.content.Context
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.core.ai.AiModelRegistry
+import com.example.core.ai.AiRuntimeManager
+import com.example.core.ai.AndroidAiInferenceBackend
+import com.example.core.ai.AndroidThermalStatusProvider
 import com.example.core.common.AppConstants
 import com.example.core.common.DefaultDispatcherProvider
 import com.example.core.common.DispatcherProvider
 import com.example.core.gpu.GpuCapabilityDetector
+import com.example.core.gpu.MemoryPressureTier
 import com.example.core.gpu.OffscreenTileRenderer
 import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.FullResExportEngine
@@ -106,16 +111,26 @@ class PixelEdgeContainer(appContext: Context) {
     val pyramidProxyGenerator = PyramidProxyGenerator(appContext, fullResImageDecoder, dispatchers)
     val offscreenTileRenderer = OffscreenTileRenderer(dispatchers)
     val exportFileWriter = ExportFileWriter(appContext, dispatchers)
+    private val thermalStatusProvider = AndroidThermalStatusProvider(appContext)
     val fullResExportEngine = FullResExportEngine(
         context = appContext,
         dispatchers = dispatchers,
         offscreenTileRenderer = offscreenTileRenderer,
         exportFileWriter = exportFileWriter,
-        hardwareProfileInspector = hardwareProfileInspector
+        hardwareProfileInspector = hardwareProfileInspector,
+        thermalStatusProvider = thermalStatusProvider
     )
     val batchExportEngine = BatchExportEngine(
         dispatchers = dispatchers,
         singleItemExporter = fullResExportEngine
+    )
+
+    val aiModelBudgetTracker = AiModelRegistry.createDefaultBudgetTracker()
+    val aiRuntimeManager = AiRuntimeManager(
+        budgetTracker = aiModelBudgetTracker,
+        backend = AndroidAiInferenceBackend(appContext),
+        inferenceDispatcher = dispatchers.default.limitedParallelism(1),
+        thermalStatusProvider = thermalStatusProvider
     )
 
     private val _memoryPressureEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
@@ -123,6 +138,7 @@ class PixelEdgeContainer(appContext: Context) {
 
     fun onTrimMemory(level: Int) {
         thumbnailImageLoader.memoryCache?.trimMemory(level)
+        aiRuntimeManager.onTrimMemory(MemoryPressureTier.fromTrimLevel(level))
         _memoryPressureEvents.tryEmit(level)
         appScope.launch {
             hardwareProfileInspector.refreshMemorySnapshot()

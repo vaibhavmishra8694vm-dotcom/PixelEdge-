@@ -1,0 +1,266 @@
+package com.example.ui.editor
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.ai.AiRestorationParams
+import com.example.core.ai.AiRestoreMode
+import com.example.ui.theme.MonoBadgeStyle
+import java.util.Locale
+
+/**
+ * Compact darkroom quick-action bar displayed when the AI Restore node is selected.
+ * Keeps full-screen canvas uncluttered while exposing mode selection, Run/Cancel, Bypass,
+ * and honest offline delegate + 100 MB model budget status.
+ */
+@Composable
+fun EditorAiRestoreQuickBar(
+    params: AiRestorationParams,
+    sessionState: AiRestoreSessionState,
+    onSelectMode: (AiRestoreMode) -> Unit,
+    onRunRestore: () -> Unit,
+    onCancelRestore: () -> Unit,
+    onToggleBypass: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xE0131720),
+        border = BorderStroke(
+            1.dp,
+            if (sessionState.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+            else Color(0xFF2B3242)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("editor_ai_restore_quick_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AiRestoreMode.entries.forEach { mode ->
+                        val selected = params.mode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectMode(mode) },
+                            label = {
+                                Text(
+                                    text = mode.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.22f),
+                                selectedLabelColor = accent
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("ai_restore_mode_${mode.id.lowercase(Locale.US)}")
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Bypass original toggle
+                    Surface(
+                        onClick = onToggleBypass,
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (params.bypassed) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                        } else {
+                            Color(0xFF1E2430)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (params.bypassed) MaterialTheme.colorScheme.error else Color(0xFF333B4D)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("ai_restore_bypass_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (params.bypassed) {
+                                    Icons.Rounded.VisibilityOff
+                                } else {
+                                    Icons.Rounded.Visibility
+                                },
+                                contentDescription = stringResource(R.string.editor_ai_restore_bypass),
+                                tint = if (params.bypassed) MaterialTheme.colorScheme.error else Color(0xFFD1D5DB),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Run or Cancel button
+                    Surface(
+                        onClick = if (sessionState.isRunning) onCancelRestore else onRunRestore,
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sessionState.isRunning) {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.20f)
+                        } else {
+                            accent
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (sessionState.isRunning) MaterialTheme.colorScheme.error else accent
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag(
+                                if (sessionState.isRunning) "ai_restore_cancel_button"
+                                else "ai_restore_run_button"
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (sessionState.isRunning) {
+                                CircularProgressIndicator(
+                                    progress = { sessionState.progress.coerceIn(0.05f, 1f) },
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.editor_ai_restore_cancel),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoFixHigh,
+                                    contentDescription = stringResource(R.string.editor_ai_restore_run),
+                                    tint = Color(0xFF0A0C10),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.editor_ai_restore_run),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF0A0C10),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact honest offline status + mode guard/upscale badge + 100 MB budget badge line
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val statusText = sessionState.fallbackOrErrorMessage
+                    ?: stringResource(
+                        R.string.editor_ai_restore_status_ready,
+                        sessionState.activeDelegateBadge
+                    )
+                Text(
+                    text = statusText,
+                    style = MonoBadgeStyle,
+                    color = if (sessionState.isError) MaterialTheme.colorScheme.error else Color(0xFF9AA2B1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (params.mode.isFaceRestore) {
+                    Text(
+                        text = stringResource(R.string.editor_ai_restore_face_guard_badge),
+                        style = MonoBadgeStyle,
+                        color = Color(0xFFF59E0B),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .testTag("ai_restore_face_guard_badge")
+                    )
+                } else if (params.mode.isUpscale) {
+                    val badgeText = sessionState.targetResolutionLabel?.let {
+                        stringResource(R.string.editor_ai_restore_upscale_target, params.mode.scaleFactor, it)
+                    } ?: stringResource(R.string.editor_ai_restore_upscale_badge, params.mode.scaleFactor)
+                    Text(
+                        text = badgeText,
+                        style = MonoBadgeStyle,
+                        color = Color(0xFF38BDF8),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .testTag("ai_restore_upscale_badge")
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        R.string.editor_ai_restore_budget_badge,
+                        sessionState.activeDelegateBadge,
+                        sessionState.activeModelSlotLabel
+                    ),
+                    style = MonoBadgeStyle,
+                    color = accent,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .testTag("ai_restore_budget_badge")
+                )
+            }
+        }
+    }
+}

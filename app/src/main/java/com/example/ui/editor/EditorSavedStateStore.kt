@@ -1,6 +1,7 @@
 package com.example.ui.editor
 
 import androidx.lifecycle.SavedStateHandle
+import com.example.core.ai.AiRestoreMode
 import com.example.core.graph.DraftRecoveryEngine
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeId
@@ -421,6 +422,47 @@ internal class EditorSavedStateStore(
         return requestedIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
     }
 
+    fun restoreAiRestoreMode(): AiRestoreMode =
+        AiRestoreMode.fromStoredId(handle.get<String>(KEY_AI_RESTORE_MODE))
+
+    fun saveAiRestoreMode(mode: AiRestoreMode) {
+        handle[KEY_AI_RESTORE_MODE] = mode.id
+    }
+
+    fun restoreAiRestoreEngineBadge(): String =
+        handle.get<String>(KEY_AI_RESTORE_ENGINE_BADGE)?.takeIf { it.isNotBlank() } ?: "DSP"
+
+    fun saveAiRestoreEngineBadge(badge: String) {
+        handle[KEY_AI_RESTORE_ENGINE_BADGE] = badge
+    }
+
+    fun restoreAiRestoreScaleFactor(): Int {
+        val raw = handle.get<Int>(KEY_AI_RESTORE_SCALE_FACTOR) ?: 1
+        return when {
+            raw >= 4 -> 4
+            raw >= 2 -> 2
+            else -> 1
+        }
+    }
+
+    fun saveAiRestoreScaleFactor(scaleFactor: Int) {
+        val clean = when {
+            scaleFactor >= 4 -> 4
+            scaleFactor >= 2 -> 2
+            else -> 1
+        }
+        handle[KEY_AI_RESTORE_SCALE_FACTOR] = clean
+    }
+
+    fun restoreAiRestoreBlend(): Float =
+        (handle.get<Float>(KEY_AI_RESTORE_BLEND) ?: 1.0f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1.0f
+
+    fun saveAiRestoreBlend(blend: Float) {
+        if (blend.isFinite()) {
+            handle[KEY_AI_RESTORE_BLEND] = blend.coerceIn(0f, 1f)
+        }
+    }
+
     companion object {
         private const val KEY_ACTIVE_PXE_JSON = "editor_active_pxe_json"
         private const val KEY_BEFORE_AFTER = "editor_before_after_original"
@@ -477,5 +519,9 @@ internal class EditorSavedStateStore(
         private const val KEY_SHOW_GRID_OVERLAY = "editor_show_grid_overlay"
         private const val KEY_SHOW_TELEMETRY_HUD = "editor_show_telemetry_hud"
         private const val KEY_SHOW_CURVE_MINI_GRAPH = "editor_show_curve_mini_graph"
+        private const val KEY_AI_RESTORE_MODE = "editor_ai_restore_mode"
+        private const val KEY_AI_RESTORE_ENGINE_BADGE = "editor_ai_restore_engine_badge"
+        private const val KEY_AI_RESTORE_SCALE_FACTOR = "editor_ai_restore_scale_factor"
+        private const val KEY_AI_RESTORE_BLEND = "editor_ai_restore_blend"
     }
 }

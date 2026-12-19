@@ -1,6 +1,8 @@
 package com.example.core.imaging
 
 import com.example.core.gpu.PixelRect
+import com.example.core.ai.AiRestorationParams
+import com.example.core.ai.TiledAiInferenceEngine
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNodeKind
 import java.util.Locale
@@ -350,23 +352,45 @@ object ExportPlanner {
             safeSrcW to safeSrcH
         }
 
+        val aiNode = graph?.nodes?.firstOrNull { it.kind == EditNodeKind.AI_RESTORE && it.isEnabled }
+        val aiScaleFactor = if (aiNode != null && aiNode.clampedOpacity > 0.001f) {
+            AiRestorationParams.fromNode(aiNode).effectiveScaleFactor()
+        } else {
+            1
+        }
+        val croppedLongEdge = max(croppedW, croppedH)
+        val (effectiveW, effectiveH, aiAppliedScale) = if (aiScaleFactor > 1 && croppedLongEdge > 0) {
+            val maxUpscaledEdge = max(TiledAiInferenceEngine.MAX_UPSCALE_OUTPUT_EDGE_PX, croppedLongEdge)
+            val targetLong = (croppedLongEdge.toLong() * aiScaleFactor.toLong())
+                .coerceAtMost(maxUpscaledEdge.toLong())
+                .toInt()
+            val mult = targetLong.toDouble() / croppedLongEdge.toDouble()
+            Triple(
+                (croppedW * mult).roundToInt().coerceAtLeast(croppedW),
+                (croppedH * mult).roundToInt().coerceAtLeast(croppedH),
+                mult.toFloat()
+            )
+        } else {
+            Triple(croppedW, croppedH, 1f)
+        }
+
         val maxEdgeCap = scaleMode.maxLongEdgePx
-        val longEdge = max(croppedW, croppedH)
+        val longEdge = max(effectiveW, effectiveH)
         if (maxEdgeCap == null || longEdge <= maxEdgeCap) {
             return ExportDimensionPlan(
                 sourceWidth = safeSrcW,
                 sourceHeight = safeSrcH,
                 croppedWidth = croppedW,
                 croppedHeight = croppedH,
-                outputWidth = croppedW,
-                outputHeight = croppedH,
-                scaleFactor = 1f
+                outputWidth = effectiveW,
+                outputHeight = effectiveH,
+                scaleFactor = aiAppliedScale
             )
         }
 
         val scale = (maxEdgeCap.toDouble() / longEdge.toDouble()).coerceIn(0.01, 1.0)
-        val outW = (croppedW * scale).roundToInt().coerceAtLeast(16)
-        val outH = (croppedH * scale).roundToInt().coerceAtLeast(16)
+        val outW = (effectiveW * scale).roundToInt().coerceAtLeast(16)
+        val outH = (effectiveH * scale).roundToInt().coerceAtLeast(16)
         return ExportDimensionPlan(
             sourceWidth = safeSrcW,
             sourceHeight = safeSrcH,
@@ -374,7 +398,7 @@ object ExportPlanner {
             croppedHeight = croppedH,
             outputWidth = outW,
             outputHeight = outH,
-            scaleFactor = scale.toFloat()
+            scaleFactor = (aiAppliedScale * scale.toFloat())
         )
     }
 

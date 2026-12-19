@@ -6,6 +6,7 @@ import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.graph.GraphDirtyDiff
+import com.example.core.ai.AiRestorationParams
 import com.example.core.imaging.BloomGlowParams
 import com.example.core.imaging.ChromaticAberrationParams
 import com.example.core.imaging.ColorGradingEngine
@@ -191,6 +192,7 @@ object EditGraphGpuBridge {
     const val SHADER_KIND_CHROMATIC_ABERRATION = 14
     const val SHADER_KIND_HEAL_RETOUCH = 15
     const val SHADER_KIND_SELECTIVE_POINTS = 16
+    const val SHADER_KIND_AI_RESTORE = 17
 
     fun compile(
         graph: EditGraph?,
@@ -711,6 +713,26 @@ object EditGraphGpuBridge {
                         sampleVec4 = smp,
                         adjVec4 = adj
                     ),
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.AI_RESTORE -> {
+                val ai = AiRestorationParams.fromNode(node)
+                if (ai.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_AI_RESTORE,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = finiteClamp(ai.effectiveDeblurGain(), 0f, 1f),
+                    p1 = finiteClamp(ai.effectiveDenoiseGain(), 0f, 1f),
+                    p2 = finiteClamp(ai.detailPreserve, 0f, 1f),
+                    p3 = ai.mode.shaderModeId.toFloat(),
+                    p4 = finiteClamp(ai.effectiveBlend(), 0f, 1f),
+                    p5 = ai.effectiveScaleFactor().toFloat(),
                     mask = mask,
                     cumulativeFingerprint = cumulativeFp
                 )

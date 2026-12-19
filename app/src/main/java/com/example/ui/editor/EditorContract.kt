@@ -101,6 +101,22 @@ data class DraftRecoveryBannerState(
     val editedNodeCount: Int = 0
 )
 
+data class AiRestoreSessionState(
+    val isRunning: Boolean = false,
+    val isModelLoaded: Boolean = false,
+    val progress: Float = 0f,
+    val completedTiles: Int = 0,
+    val totalTiles: Int = 0,
+    val activeDelegateBadge: String = "DSP",
+    val budgetLabel: String = "92/100 MB",
+    val activeModelSlotLabel: String = "92/100 MB",
+    val activeScaleFactor: Int = 1,
+    val targetResolutionLabel: String? = null,
+    val fallbackOrErrorMessage: String? = null,
+    val isError: Boolean = false,
+    val lastSummary: String? = null
+)
+
 sealed interface EditorCanvasState {
     data object Loading : EditorCanvasState
 
@@ -182,7 +198,8 @@ data class EditorUiState(
     val isFavorite: Boolean = false,
     val draftSaveStatus: DraftAutoSaveStatus = DraftAutoSaveStatus.IDLE,
     val lastSavedDraftAtMillis: Long = 0L,
-    val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState()
+    val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState(),
+    val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState()
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->

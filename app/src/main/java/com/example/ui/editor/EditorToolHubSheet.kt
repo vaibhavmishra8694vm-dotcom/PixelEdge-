@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Adjust
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Brightness7
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -166,6 +167,13 @@ object StudioToolCatalog {
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.REFINE, ToolHubCategory.STYLE)
         ),
         StudioToolDescriptor(
+            kind = EditNodeKind.AI_RESTORE,
+            title = "AI Restore",
+            subtitle = "Upscale, Face & NR",
+            keywords = "ai restore deblur denoise offline litert tflite sharpen clean recovery restoration super resolution upscale 2x 4x face portrait skin detail",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX)
+        ),
+        StudioToolDescriptor(
             kind = EditNodeKind.NOISE_REDUCTION,
             title = "Denoise",
             subtitle = "Luma & Chroma NR",
@@ -233,6 +241,7 @@ private fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
     EditNodeKind.CROP_TRANSFORM -> Icons.Rounded.Crop
     EditNodeKind.HEAL_RETOUCH -> Icons.Rounded.Healing
     EditNodeKind.SELECTIVE_POINTS -> Icons.Rounded.Adjust
+    EditNodeKind.AI_RESTORE -> Icons.Rounded.AutoFixHigh
     EditNodeKind.NOISE_REDUCTION -> Icons.Rounded.BlurOn
     EditNodeKind.DEHAZE -> Icons.Rounded.WbCloudy
     EditNodeKind.CHROMATIC_ABERRATION -> Icons.Rounded.LensBlur

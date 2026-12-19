@@ -85,6 +85,7 @@ fun PixelEdgeApp(
                     customPresetRepository = container.customPresetRepository,
                     presetDocumentStorage = container.presetDocumentStorage,
                     hardwareProfileInspector = container.hardwareProfileInspector,
+                    aiRuntimeManager = container.aiRuntimeManager,
                     memoryPressureEvents = container.memoryPressureEvents
                 )
             )
