@@ -85,6 +85,7 @@ import com.example.core.graph.DraftRecoverySource
 import com.example.core.graph.EditHistoryState
 import com.example.core.graph.EditNode
 import com.example.core.imaging.CurveChannel
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 import kotlin.math.max
@@ -131,11 +132,15 @@ fun EditorFloatingTopBar(
     val latestHoldCompareChanged = rememberUpdatedState(onHoldCompareChanged)
     val latestToggleCompare = rememberUpdatedState(onToggleCompare)
     var moreMenuExpanded by remember { mutableStateOf(false) }
+    val colorScheme = MaterialTheme.colorScheme
+    val onSurface = colorScheme.onSurface
+    val onSurfaceVariant = colorScheme.onSurfaceVariant
+    val disabledTint = colorScheme.onSurface.copy(alpha = 0.38f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF0D1016))
+            .background(colorScheme.surfaceContainerLowest)
             .statusBarsPadding()
             .displayCutoutPadding()
             .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -157,7 +162,7 @@ fun EditorFloatingTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
-                        tint = Color(0xFFF3F4F6)
+                        tint = onSurface
                     )
                 }
                 if (hasReadyImage) {
@@ -169,7 +174,7 @@ fun EditorFloatingTopBar(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Undo,
                             contentDescription = stringResource(R.string.editor_undo),
-                            tint = if (historyState.canUndo) Color(0xFFF3F4F6) else Color(0xFF525A69)
+                            tint = if (historyState.canUndo) onSurface else disabledTint
                         )
                     }
                     IconButton(
@@ -180,7 +185,7 @@ fun EditorFloatingTopBar(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Redo,
                             contentDescription = stringResource(R.string.editor_redo),
-                            tint = if (historyState.canRedo) Color(0xFFF3F4F6) else Color(0xFF525A69)
+                            tint = if (historyState.canRedo) onSurface else disabledTint
                         )
                     }
                     if (draftSaveStatus == DraftAutoSaveStatus.PENDING ||
@@ -188,8 +193,8 @@ fun EditorFloatingTopBar(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF171B24),
-                            border = BorderStroke(1.dp, Color(0xFF282E3B)),
+                            color = colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant),
                             modifier = Modifier
                                 .padding(start = 4.dp)
                                 .weight(1f, fill = false)
@@ -205,9 +210,9 @@ fun EditorFloatingTopBar(
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (draftSaveStatus == DraftAutoSaveStatus.PENDING) {
-                                    MaterialTheme.colorScheme.secondary
+                                    colorScheme.secondary
                                 } else {
-                                    Color(0xFF9AA2B1)
+                                    onSurfaceVariant
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -247,9 +252,9 @@ fun EditorFloatingTopBar(
                             imageVector = Icons.Outlined.Compare,
                             contentDescription = null,
                             tint = if (historyState.showBeforeOriginal) {
-                                MaterialTheme.colorScheme.primary
+                                colorScheme.primary
                             } else {
-                                Color(0xFFF3F4F6)
+                                onSurface
                             }
                         )
                     }
@@ -261,7 +266,7 @@ fun EditorFloatingTopBar(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                             contentDescription = stringResource(R.string.editor_top_help),
-                            tint = Color(0xFFF3F4F6)
+                            tint = onSurface
                         )
                     }
 
@@ -273,24 +278,24 @@ fun EditorFloatingTopBar(
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = stringResource(R.string.editor_top_more),
-                                tint = Color(0xFFF3F4F6)
+                                tint = onSurface
                             )
                         }
                         DropdownMenu(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false },
-                            containerColor = Color(0xFF151922)
+                            containerColor = colorScheme.surfaceContainerHigh
                         ) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = stringResource(R.string.editor_more_layers_count, activeLayerCount),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Outlined.Layers, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                    Icon(Icons.Outlined.Layers, contentDescription = null, tint = onSurfaceVariant)
                                 },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -303,11 +308,11 @@ fun EditorFloatingTopBar(
                                     Text(
                                         text = stringResource(R.string.editor_more_mask),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Outlined.FilterTiltShift, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                    Icon(Icons.Outlined.FilterTiltShift, contentDescription = null, tint = onSurfaceVariant)
                                 },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -320,11 +325,11 @@ fun EditorFloatingTopBar(
                                     Text(
                                         text = stringResource(R.string.editor_more_auto_tone),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = onSurfaceVariant)
                                 },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -332,13 +337,13 @@ fun EditorFloatingTopBar(
                                 },
                                 modifier = Modifier.testTag("editor_more_auto_tone_item")
                             )
-                            HorizontalDivider(color = Color(0xFF262D3B))
+                            HorizontalDivider(color = colorScheme.outlineVariant)
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = stringResource(R.string.editor_more_snapshots),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
@@ -348,7 +353,7 @@ fun EditorFloatingTopBar(
                                         tint = if (historyState.snapshots.isNotEmpty()) {
                                             MaterialTheme.colorScheme.secondary
                                         } else {
-                                            Color(0xFFD1D5DB)
+                                            onSurfaceVariant
                                         }
                                     )
                                 },
@@ -366,14 +371,14 @@ fun EditorFloatingTopBar(
                                             else R.string.editor_more_pin_draft
                                         ),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = if (isDraftPinned) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                                         contentDescription = null,
-                                        tint = if (isDraftPinned) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                        tint = if (isDraftPinned) MaterialTheme.colorScheme.primary else onSurfaceVariant
                                     )
                                 },
                                 onClick = {
@@ -387,11 +392,11 @@ fun EditorFloatingTopBar(
                                     Text(
                                         text = stringResource(R.string.editor_more_photo_info),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = Color(0xFFD1D5DB))
+                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = onSurfaceVariant)
                                 },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -399,7 +404,7 @@ fun EditorFloatingTopBar(
                                 },
                                 modifier = Modifier.testTag("editor_info_button")
                             )
-                            HorizontalDivider(color = Color(0xFF262D3B))
+                            HorizontalDivider(color = colorScheme.outlineVariant)
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -411,7 +416,7 @@ fun EditorFloatingTopBar(
                                             }
                                         ),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
@@ -422,7 +427,7 @@ fun EditorFloatingTopBar(
                                             Icons.Outlined.Tune
                                         },
                                         contentDescription = null,
-                                        tint = Color(0xFFD1D5DB)
+                                        tint = onSurfaceVariant
                                     )
                                 },
                                 onClick = {
@@ -437,14 +442,14 @@ fun EditorFloatingTopBar(
                                         Text(
                                             text = stringResource(R.string.editor_more_curve_graph),
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color(0xFFF3F4F6)
+                                            color = onSurface
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
                                             Icons.AutoMirrored.Rounded.ShowChart,
                                             contentDescription = null,
-                                            tint = if (showCurveMiniGraph) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                            tint = if (showCurveMiniGraph) MaterialTheme.colorScheme.primary else onSurfaceVariant
                                         )
                                     },
                                     trailingIcon = if (showCurveMiniGraph) {
@@ -463,7 +468,7 @@ fun EditorFloatingTopBar(
                                         Text(
                                             text = stringResource(R.string.editor_more_reset_zoom),
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color(0xFFF3F4F6)
+                                            color = onSurface
                                         )
                                     },
                                     leadingIcon = {
@@ -485,14 +490,14 @@ fun EditorFloatingTopBar(
                                     Text(
                                         text = stringResource(R.string.editor_more_grid),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Outlined.GridOn,
                                         contentDescription = null,
-                                        tint = if (showGridOverlay) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                        tint = if (showGridOverlay) MaterialTheme.colorScheme.primary else onSurfaceVariant
                                     )
                                 },
                                 trailingIcon = if (showGridOverlay) {
@@ -509,14 +514,14 @@ fun EditorFloatingTopBar(
                                     Text(
                                         text = stringResource(R.string.editor_more_hud),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFF3F4F6)
+                                        color = onSurface
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Outlined.Speed,
                                         contentDescription = null,
-                                        tint = if (showTelemetryHud) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB)
+                                        tint = if (showTelemetryHud) MaterialTheme.colorScheme.primary else onSurfaceVariant
                                     )
                                 },
                                 trailingIcon = if (showTelemetryHud) {
@@ -542,11 +547,12 @@ fun EditorHelpDialog(
     onDismiss: () -> Unit
 ) {
     if (!visible) return
+    val colorScheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF151922),
-        titleContentColor = Color(0xFFF3F4F6),
-        textContentColor = Color(0xFFCBD2DF),
+        containerColor = colorScheme.surfaceContainerHigh,
+        titleContentColor = colorScheme.onSurface,
+        textContentColor = colorScheme.onSurfaceVariant,
         title = {
             Text(
                 text = stringResource(R.string.editor_help_title),
@@ -592,10 +598,12 @@ fun EditorDraftRecoveryPill(
         DraftRecoverySource.SAVED_ROOM_DRAFT,
         DraftRecoverySource.NONE -> R.string.editor_draft_restored_banner
     }
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = Color(0xD911141A),
-        border = BorderStroke(1.dp, Color(0xFF2D3443)),
+        color = studioColors.overlaySurface,
+        border = BorderStroke(1.dp, studioColors.overlayBorder),
         modifier = modifier
             .widthIn(max = 360.dp)
             .testTag("editor_draft_recovery_banner")
@@ -608,7 +616,7 @@ fun EditorDraftRecoveryPill(
             Text(
                 text = stringResource(labelRes, recoveryBanner.editedNodeCount.coerceAtLeast(1)),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -622,7 +630,7 @@ fun EditorDraftRecoveryPill(
                 Text(
                     text = stringResource(R.string.editor_draft_revert_original),
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFF3F4F6)
+                    color = colorScheme.onSurface
                 )
             }
             TextButton(
@@ -634,7 +642,7 @@ fun EditorDraftRecoveryPill(
                 Text(
                     text = stringResource(R.string.editor_draft_dismiss),
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF9AA2B1)
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -654,7 +662,9 @@ fun EditorFloatingParamPill(
     onResetParam: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
+    val accent = colorScheme.primary
     val formatted = EditorGestureEngine.formatParamValue(spec, value)
     val normValue = EditorGestureEngine.normalizedPosition(spec, value)
     val normDefault = EditorGestureEngine.normalizedDefaultPosition(spec)
@@ -662,10 +672,10 @@ fun EditorFloatingParamPill(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isDragging) Color(0xE011141A) else Color(0xCC11141A),
+        color = if (isDragging) studioColors.overlaySurfaceElevated else studioColors.overlaySurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isDragging) accent.copy(alpha = 0.72f) else Color(0xFF2D3443)
+            color = if (isDragging) accent.copy(alpha = 0.72f) else studioColors.overlayBorder
         ),
         modifier = modifier
             .widthIn(min = 210.dp, max = 320.dp)
@@ -688,7 +698,7 @@ fun EditorFloatingParamPill(
                     Text(
                         text = spec.label,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFFF3F4F6),
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -696,7 +706,7 @@ fun EditorFloatingParamPill(
                         Text(
                             text = stringResource(R.string.editor_node_disabled_tag),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
+                            color = colorScheme.error
                         )
                     }
                 }
@@ -704,7 +714,7 @@ fun EditorFloatingParamPill(
                     Text(
                         text = formatted,
                         style = MonoSpecStyle.copy(fontWeight = FontWeight.Bold),
-                        color = if (isModified) accent else Color(0xFFCBD2DF),
+                        color = if (isModified) accent else colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("editor_active_param_value")
                     )
                     if (isModified && !isDragging) {
@@ -716,7 +726,7 @@ fun EditorFloatingParamPill(
                             Icon(
                                 imageVector = Icons.Outlined.RestartAlt,
                                 contentDescription = stringResource(R.string.editor_reset_param),
-                                tint = Color(0xFF9AA2B1),
+                                tint = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -731,7 +741,7 @@ fun EditorFloatingParamPill(
             ) {
                 val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(
-                    color = Color(0xFF2B3240),
+                    color = colorScheme.surfaceContainerHighest,
                     topLeft = Offset.Zero,
                     size = size,
                     cornerRadius = trackRadius
@@ -748,7 +758,7 @@ fun EditorFloatingParamPill(
                 }
                 val anchorX = normDefault * size.width
                 drawCircle(
-                    color = Color(0xFFE5E7EB),
+                    color = colorScheme.onSurface,
                     radius = size.height * 0.72f,
                     center = Offset(anchorX, size.height / 2f)
                 )
@@ -770,7 +780,9 @@ fun EditorVerticalParamSelectorOverlay(
     selectedSelectivePointIndex: Int = -1,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
+    val accent = colorScheme.primary
     // Keep vertical menu compact when nodes have many parameters (e.g. Curves + Levels)
     val visibleWindow = if (params.size <= 7) {
         params.indices.toList()
@@ -782,8 +794,8 @@ fun EditorVerticalParamSelectorOverlay(
     }
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xDC0E1117),
-        border = BorderStroke(1.dp, Color(0xFF333B4D)),
+        color = studioColors.overlaySurface,
+        border = BorderStroke(1.dp, studioColors.overlayBorder),
         modifier = modifier
             .widthIn(min = 224.dp, max = 280.dp)
             .heightIn(max = 320.dp)
@@ -798,7 +810,7 @@ fun EditorVerticalParamSelectorOverlay(
             Text(
                 text = node.label,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Color(0xFF8B95A8),
+                color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
             visibleWindow.forEach { idx ->
@@ -813,7 +825,7 @@ fun EditorVerticalParamSelectorOverlay(
                 val formatted = EditorGestureEngine.formatParamValue(spec, value)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
+                    color = if (isSelected) accent.copy(alpha = 0.18f) else Color.Transparent,
                     border = if (isSelected) BorderStroke(1.dp, accent.copy(alpha = 0.75f)) else null
                 ) {
                     Row(
@@ -828,14 +840,14 @@ fun EditorVerticalParamSelectorOverlay(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                             ),
-                            color = if (isSelected) Color(0xFFF9FAFB) else Color(0xFF9AA2B1)
+                            color = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = formatted,
                             style = MonoSpecStyle.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                             ),
-                            color = if (isSelected) accent else Color(0xFF7D8596)
+                            color = if (isSelected) accent else colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         )
                     }
                 }
@@ -856,17 +868,19 @@ fun EditorFloatingLookPill(
     onResetStrength: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
+    val accent = colorScheme.primary
     val clamped = com.example.core.imaging.StudioLookEngine.clampLookStrength(strength)
     val normPos = (clamped / com.example.core.imaging.StudioLookEngine.MAX_LOOK_STRENGTH).coerceIn(0f, 1f)
     val normDefault = (1.0f / com.example.core.imaging.StudioLookEngine.MAX_LOOK_STRENGTH).coerceIn(0f, 1f)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isDragging) Color(0xE011141A) else Color(0xCC11141A),
+        color = if (isDragging) studioColors.overlaySurfaceElevated else studioColors.overlaySurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isDragging) accent.copy(alpha = 0.72f) else Color(0xFF2D3443)
+            color = if (isDragging) accent.copy(alpha = 0.72f) else studioColors.overlayBorder
         ),
         modifier = modifier
             .widthIn(min = 216.dp, max = 320.dp)
@@ -884,7 +898,7 @@ fun EditorFloatingLookPill(
                 Text(
                     text = lookName,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFF3F4F6),
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -905,7 +919,7 @@ fun EditorFloatingLookPill(
                             Icon(
                                 imageVector = Icons.Outlined.RestartAlt,
                                 contentDescription = stringResource(R.string.editor_looks_reset),
-                                tint = Color(0xFF9AA2B1),
+                                tint = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -920,7 +934,7 @@ fun EditorFloatingLookPill(
             ) {
                 val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(
-                    color = Color(0xFF2B3240),
+                    color = colorScheme.surfaceContainerHighest,
                     topLeft = Offset.Zero,
                     size = size,
                     cornerRadius = trackRadius
@@ -934,7 +948,7 @@ fun EditorFloatingLookPill(
                 )
                 val anchorX = normDefault * size.width
                 drawCircle(
-                    color = Color(0xFFE5E7EB),
+                    color = colorScheme.onSurface,
                     radius = size.height * 0.72f,
                     center = Offset(anchorX, size.height / 2f)
                 )
@@ -953,7 +967,9 @@ fun EditorVerticalLookSelectorOverlay(
     selectedLookId: String?,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
+    val accent = colorScheme.primary
     val totalItems = looks.size + 1 // Index 0 = Original / Neutral
     val activeIdx = if (selectedLookId == null) {
         0
@@ -970,8 +986,8 @@ fun EditorVerticalLookSelectorOverlay(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xDC0E1117),
-        border = BorderStroke(1.dp, Color(0xFF333B4D)),
+        color = studioColors.overlaySurface,
+        border = BorderStroke(1.dp, studioColors.overlayBorder),
         modifier = modifier
             .widthIn(min = 232.dp, max = 290.dp)
             .heightIn(max = 320.dp)
@@ -986,7 +1002,7 @@ fun EditorVerticalLookSelectorOverlay(
             Text(
                 text = packTitle,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Color(0xFF8B95A8),
+                color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
             visibleIndices.forEach { idx ->
@@ -1008,7 +1024,7 @@ fun EditorVerticalLookSelectorOverlay(
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
+                    color = if (isSelected) accent.copy(alpha = 0.18f) else Color.Transparent,
                     border = if (isSelected) BorderStroke(1.dp, accent.copy(alpha = 0.75f)) else null
                 ) {
                     Row(
@@ -1023,7 +1039,7 @@ fun EditorVerticalLookSelectorOverlay(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                             ),
-                            color = if (isSelected) Color(0xFFF9FAFB) else Color(0xFF9AA2B1),
+                            color = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -1031,7 +1047,7 @@ fun EditorVerticalLookSelectorOverlay(
                         Text(
                             text = itemTag,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) accent else Color(0xFF7D8596)
+                            color = if (isSelected) accent else colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         )
                     }
                 }

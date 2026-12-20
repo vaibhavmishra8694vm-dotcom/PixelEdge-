@@ -195,8 +195,12 @@
     <string name="editor_mask_hint_luma">Choose Shadows / Midtones / Highlights or tune Luma bounds  •  Pinch to zoom</string>
     <string name="editor_mask_hint_color">Tap or drag on canvas to sample color  •  Refine Tolerance &amp; Smoothness</string>
     <string name="editor_mask_hint_subject">Offline Subject matte active  •  Refine Edges or paint Brush/Eraser touch-ups</string>
+    <string name="editor_mask_hint_subject_ml">AI model  •  Subject mask active  •  Refine Edges or paint touch-ups</string>
+    <string name="editor_mask_hint_subject_classic">Classic detection  •  Subject mask active  •  Refine Edges or paint touch-ups</string>
     <string name="editor_mask_hint_background">Offline Background matte active  •  Refine Edges or paint Brush/Eraser touch-ups</string>
-    <string name="editor_mask_hint_sky">Offline Sky matte active  •  Refine Edges or paint Brush/Eraser touch-ups</string>
+    <string name="editor_mask_hint_background_ml">AI model  •  Background mask active  •  Refine Edges or paint touch-ups</string>
+    <string name="editor_mask_hint_background_classic">Classic detection  •  Background mask active  •  Refine Edges or paint touch-ups</string>
+    <string name="editor_mask_hint_sky">Classic detection  •  Sky mask active  •  Refine Edges or paint touch-ups</string>
     <string name="editor_mask_hint_refine">↕ Select Edge Snap / Feather / Shift / Density  •  ↔ Swipe canvas to refine</string>
     <string name="editor_mask_subject_detecting">Detecting Subject…</string>
     <string name="editor_mask_sky_detecting">Detecting Sky…</string>
@@ -471,4 +475,28 @@
     <string name="editor_layers_mask_brush">Brush</string>
     <string name="editor_ai_restore_classic_short">Classic filter</string>
     <string name="editor_ai_restore_tool_subtitle">Upscale &amp; Denoise</string>
+
+    <!-- Appearance & Theme -->
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+
+    <!-- Snapseed-style bottom strips & polish -->
+    <string name="editor_tools_expand">Expand full tool grid</string>
+    <string name="editor_tools_collapse">Close tool grid</string>
+    <string name="editor_tools_search_toggle">Search tools</string>
+    <string name="editor_strip_export_full">Export full-res</string>
+    <string name="editor_strip_export_share">Share</string>
+    <string name="editor_strip_export_copy">Save a copy</string>
+    <string name="editor_strip_export_batch">Batch export</string>
+    <string name="editor_strip_export_pxe">Export .pxe</string>
+    <string name="editor_tool_close_strip">Back to tools</string>
+    <string name="editor_strip_close">Close strip</string>
+    <string name="editor_strip_styles_more">Packs &amp; Strength</string>
+    <string name="editor_share_chooser_title">Share photo</string>
+    <string name="editor_share_preparing">Rendering photo to share…</string>
+    <string name="editor_export_copy_started">Saving copy…</string>
+    <string name="editor_strip_tool_controls">Adjust on photo</string>
 </resources>

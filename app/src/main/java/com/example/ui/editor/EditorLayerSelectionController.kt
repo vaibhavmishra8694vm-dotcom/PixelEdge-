@@ -27,7 +27,8 @@ internal class EditorLayerSelectionController(
     private val aiRestoreController: EditorAiRestoreController,
     private val exitLooksMode: () -> Unit,
     private val exitMaskMode: () -> Unit,
-    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit
+    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit,
+    private val onGestureUsed: () -> Unit = {}
 ) {
 
     fun selectNode(nodeId: EditNodeId) {
@@ -238,8 +239,14 @@ internal class EditorLayerSelectionController(
         }
     }
 
-    fun onGestureEnded() = uiState.update {
-        it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = false, axisLock = GestureAxisLock.NONE))
+    fun onGestureEnded() {
+        val wasDragging = uiState.value.gestureOverlay.isDragging
+        uiState.update {
+            it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = false, axisLock = GestureAxisLock.NONE))
+        }
+        if (wasDragging) {
+            onGestureUsed()
+        }
     }
 
     fun hideParamHud() = uiState.update { state ->

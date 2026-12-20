@@ -4,6 +4,8 @@ import com.example.core.common.AppResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
@@ -54,12 +56,14 @@ class MlSubjectSegmentationRunner(
      */
     suspend fun segmentOrNull(
         source: FloatRgbImage,
-        maxGridEdge: Int = 128
+        maxGridEdge: Int = 512
     ): MlSegmentationOutput? = withContext(inferenceDispatcher) {
+        currentCoroutineContext().ensureActive()
         val entry = backend.manifestEntryForRole(AiModelRole.SUBJECT_SEGMENTATION) ?: return@withContext null
         var loaded: TensorAiModelHandle? = null
         try {
             for (delegate in preferredDelegates) {
+                currentCoroutineContext().ensureActive()
                 if (delegate == AiDelegateType.FALLBACK_DSP || delegate == AiDelegateType.NPU_NNAPI) continue
                 val res = try {
                     backend.loadRoleWithDelegate(AiModelRole.SUBJECT_SEGMENTATION, delegate)
@@ -78,6 +82,7 @@ class MlSubjectSegmentationRunner(
                 }
             }
             val handle = loaded ?: return@withContext null
+            currentCoroutineContext().ensureActive()
             val rawAlpha = handle.runSegmentation(source) ?: return@withContext null
             if (rawAlpha.size != source.width * source.height) return@withContext null
 
@@ -103,6 +108,11 @@ class MlSubjectSegmentationRunner(
 
     fun isAvailableInManifest(): Boolean =
         backend.manifestEntryForRole(AiModelRole.SUBJECT_SEGMENTATION) != null
+
+    fun preferredInputLongEdge(): Int {
+        val entry = backend.manifestEntryForRole(AiModelRole.SUBJECT_SEGMENTATION) ?: return 256
+        return max(entry.inputWidth, entry.inputHeight).coerceIn(64, 1024)
+    }
 
     private fun estimateMatteConfidence(alpha: FloatArray): Float {
         if (alpha.isEmpty()) return 0f

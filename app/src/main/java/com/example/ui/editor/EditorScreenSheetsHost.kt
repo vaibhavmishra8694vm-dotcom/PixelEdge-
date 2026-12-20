@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
@@ -77,24 +77,25 @@ internal fun EditorDockedPanelHost(
 
     if (!showMaskBar && !showDockedSheet && !showLooks) return
 
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        color = Color(0xFF11141B),
-        contentColor = Color(0xFFF3F4F6),
+        color = colorScheme.surfaceContainerLow,
+        contentColor = colorScheme.onSurface,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            HorizontalDivider(color = Color(0xFF242B38))
+            HorizontalDivider(color = colorScheme.outlineVariant)
             Box(
                 modifier = Modifier
                     .padding(top = 8.dp, bottom = 2.dp)
                     .width(34.dp)
                     .height(3.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFF343C4D))
+                    .background(colorScheme.outline)
             )
 
             when {

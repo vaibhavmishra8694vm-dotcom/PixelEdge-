@@ -21,9 +21,12 @@ import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SubjectSegmentationEngine
 import com.example.core.imaging.SubjectSegmentationResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -330,7 +333,7 @@ internal class EditorMaskController(
                     val bmp = lease.value
                     if (target == SubjectMaskTarget.SKY) {
                         SkyZoneSegmentationEngine.segmentSkyBitmap(bmp).copy(
-                            engineLabel = "Classic (Sky)",
+                            engineLabel = "Classic detection",
                             usedMlModel = false
                         )
                     } else {
@@ -473,7 +476,7 @@ internal class EditorMaskController(
                     } else null
                     val skyRes = if (needSky) {
                         cachedSkySegmentation ?: SkyZoneSegmentationEngine.segmentSkyBitmap(bmp).copy(
-                            engineLabel = "Classic (Sky)",
+                            engineLabel = "Classic detection",
                             usedMlModel = false
                         )
                     } else null
@@ -910,25 +913,43 @@ internal class EditorMaskController(
     private suspend fun segmentSubjectWithMlFallback(bitmap: Bitmap): SubjectSegmentationResult {
         val runner = mlSubjectSegmentationRunner
         if (runner != null && runner.isAvailableInManifest() && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
-            val rgb = downsampleBitmapToFloatRgb(bitmap, SubjectSegmentationEngine.DEFAULT_ANALYSIS_LONG_EDGE)
-            val mlOut = runCatching {
-                runner.segmentOrNull(rgb, SubjectSegmentationEngine.DEFAULT_ANALYSIS_LONG_EDGE)
-            }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            val inputLongEdge = runner.preferredInputLongEdge()
+            val modelInputRgb = downsampleBitmapToFloatRgb(bitmap, inputLongEdge)
+            val mlOut = try {
+                runner.segmentOrNull(modelInputRgb, maxGridEdge = inputLongEdge)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
             if (mlOut != null) {
+                currentCoroutineContext().ensureActive()
+                // Refine coarse ML matte edges against a higher-resolution photo guide (up to 512px)
+                val guideLongEdge = maxOf(bitmap.width, bitmap.height).coerceIn(inputLongEdge, 512)
+                val guideRgb = downsampleBitmapToFloatRgb(bitmap, guideLongEdge)
+                val refinedAlpha = MaskRefinementEngine.refineSegmentationMatteWithGuide(
+                    lowResAlpha = mlOut.alphaGrid,
+                    lowW = mlOut.width,
+                    lowH = mlOut.height,
+                    guideRgb = guideRgb.rgb,
+                    guideW = guideRgb.width,
+                    guideH = guideRgb.height
+                )
                 return SubjectSegmentationResult(
-                    width = mlOut.width,
-                    height = mlOut.height,
-                    alphaGrid = mlOut.alphaGrid,
-                    alphaB64 = SubjectSegmentationEngine.encodeAlphaB64(mlOut.alphaGrid),
+                    width = guideRgb.width,
+                    height = guideRgb.height,
+                    alphaGrid = refinedAlpha,
+                    alphaB64 = SubjectSegmentationEngine.encodeAlphaB64(refinedAlpha),
                     confidence = mlOut.confidence,
                     isFallback = false,
-                    engineLabel = "ML",
+                    engineLabel = "AI model",
                     usedMlModel = true
                 )
             }
         }
         return SubjectSegmentationEngine.segmentBitmap(bitmap).copy(
-            engineLabel = "Classic",
+            engineLabel = "Classic detection",
             usedMlModel = false
         )
     }

@@ -16,7 +16,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.imaging.HealMode
 import com.example.core.imaging.HealingEngine
 import com.example.core.imaging.HealingNodeParams
+import com.example.ui.theme.LocalStudioColors
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -67,7 +67,11 @@ fun EditorHealingOverlay(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
-    val sourceColor = Color(0xFFF59E0B)
+    val studioColors = LocalStudioColors.current
+    val sourceColor = studioColors.warning
+    val cloneColor = studioColors.maskCyan
+    val photoScrim = studioColors.photoScrim
+    val photoOnScrim = studioColors.photoOnScrim
 
     var liveStartUv by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var liveEndUv by remember { mutableStateOf<Pair<Float, Float>?>(null) }
@@ -306,15 +310,15 @@ fun EditorHealingOverlay(
                     ).coerceAtLeast(with(density) { 8.dp.toPx() })
 
                     val ringColor = when {
-                        isSelected && stroke.mode == HealMode.CLONE -> Color(0xFF38BDF8)
+                        isSelected && stroke.mode == HealMode.CLONE -> cloneColor
                         isSelected -> accent
-                        else -> Color.White.copy(alpha = 0.55f)
+                        else -> photoOnScrim.copy(alpha = 0.65f)
                     }
 
                     if (!isSelected) {
                         // Subtle compact pin dot for non-selected strokes so canvas stays clean
                         drawCircle(
-                            color = Color(0x880B0E14),
+                            color = photoScrim.copy(alpha = 0.65f),
                             radius = with(density) { 6.dp.toPx() },
                             center = Offset(cx, cy)
                         )
@@ -387,7 +391,7 @@ fun EditorHealingOverlay(
                             style = Stroke(width = activeStroke)
                         )
                         drawCircle(
-                            color = Color.White,
+                            color = photoOnScrim,
                             radius = with(density) { 2.5.dp.toPx() },
                             center = dstCenter
                         )
@@ -429,7 +433,7 @@ fun EditorHealingOverlay(
                     params.brush.radius, canvasW, canvasH, displayedImageAspect, viewport.scale
                 ).coerceAtLeast(with(density) { 10.dp.toPx() })
                 val innerRPx = rPx * (1f - params.brush.feather * 0.88f).coerceIn(0.10f, 0.94f)
-                val brushColor = if (params.brush.mode == HealMode.CLONE) Color(0xFF38BDF8) else accent
+                val brushColor = if (params.brush.mode == HealMode.CLONE) cloneColor else accent
 
                 if ((Offset(sx, sy) - Offset(ex, ey)).getDistance() > 3f) {
                     drawLine(
@@ -442,7 +446,7 @@ fun EditorHealingOverlay(
                 }
                 // Outer brush boundary
                 drawCircle(
-                    color = Color(0x66000000),
+                    color = photoScrim.copy(alpha = 0.5f),
                     radius = rPx + 1.5f,
                     center = Offset(ex, ey),
                     style = Stroke(width = activeStroke + 1.5f)
@@ -455,7 +459,7 @@ fun EditorHealingOverlay(
                 )
                 // Inner feather hardness ring
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = photoOnScrim.copy(alpha = 0.72f),
                     radius = innerRPx,
                     center = Offset(ex, ey),
                     style = Stroke(width = thinStroke, pathEffect = dashEffect)

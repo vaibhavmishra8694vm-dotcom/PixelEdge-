@@ -45,7 +45,9 @@ import com.example.R
 import com.example.core.graph.EditNode
 import com.example.core.imaging.CurveChannel
 import com.example.core.imaging.ToneCurveEngine
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.StudioSemanticColors
 import kotlin.math.abs
 
 /**
@@ -68,19 +70,22 @@ fun EditorCurveFloatingOverlay(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val studioColors = LocalStudioColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val points = remember(node, selectedChannel) {
         ToneCurveEngine.decodePoints(node.floatListParam(selectedChannel.paramKey))
     }
     val spline = remember(points) { ToneCurveEngine.buildSpline(points) }
-    val channelColor = curveChannelColor(selectedChannel)
+    val channelColor = curveChannelColor(selectedChannel, onSurface, studioColors)
     val latestPoints = rememberUpdatedState(points)
     val latestUpsert = rememberUpdatedState(onUpsertPoint)
     val latestRemove = rememberUpdatedState(onRemovePoint)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xD40E1117),
-        border = BorderStroke(1.dp, Color(0xFF2E3545)),
+        color = studioColors.overlaySurface,
+        border = BorderStroke(1.dp, studioColors.overlayBorder),
         modifier = modifier
             .widthIn(min = 248.dp, max = 280.dp)
             .testTag("editor_curve_floating_overlay")
@@ -108,7 +113,7 @@ fun EditorCurveFloatingOverlay(
                         Icon(
                             imageVector = Icons.Outlined.RestartAlt,
                             contentDescription = stringResource(R.string.editor_curve_reset_channel),
-                            tint = Color(0xFF9AA2B1),
+                            tint = onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -119,7 +124,7 @@ fun EditorCurveFloatingOverlay(
                         Icon(
                             imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = stringResource(R.string.editor_curve_toggle),
-                            tint = Color(0xFF9AA2B1),
+                            tint = onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -131,14 +136,14 @@ fun EditorCurveFloatingOverlay(
             ) {
                 CurveChannel.entries.forEach { ch ->
                     val active = ch == selectedChannel
-                    val chTint = curveChannelColor(ch)
+                    val chTint = curveChannelColor(ch, onSurface, studioColors)
                     Surface(
                         onClick = { onSelectChannel(ch) },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (active) chTint.copy(alpha = 0.22f) else Color(0xFF171C26),
+                        color = if (active) chTint.copy(alpha = 0.22f) else studioColors.overlaySurfaceElevated,
                         border = BorderStroke(
                             1.dp,
-                            if (active) chTint.copy(alpha = 0.85f) else Color(0xFF29303E)
+                            if (active) chTint.copy(alpha = 0.85f) else studioColors.overlayBorder
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -150,7 +155,7 @@ fun EditorCurveFloatingOverlay(
                             style = MonoBadgeStyle.copy(
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (active) chTint else Color(0xFF9AA2B1),
+                            color = if (active) chTint else onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
                         )
                     }
@@ -231,11 +236,11 @@ fun EditorCurveFloatingOverlay(
                         lineTo(w, h)
                         close()
                     }
-                    drawPath(path = histPath, color = Color.White.copy(alpha = 0.09f))
+                    drawPath(path = histPath, color = studioColors.histogramL.copy(alpha = 0.14f))
                 }
 
                 // 4x4 studio reference grid
-                val gridColor = Color.White.copy(alpha = 0.11f)
+                val gridColor = studioColors.histogramGrid
                 for (g in 1..3) {
                     val gx = w * (g / 4f)
                     val gy = h * (g / 4f)
@@ -245,7 +250,7 @@ fun EditorCurveFloatingOverlay(
 
                 // Diagonal identity line
                 drawLine(
-                    color = Color.White.copy(alpha = 0.2f),
+                    color = onSurface.copy(alpha = 0.22f),
                     start = Offset(0f, h),
                     end = Offset(w, 0f),
                     strokeWidth = 1f
@@ -272,12 +277,12 @@ fun EditorCurveFloatingOverlay(
                     val center = Offset(pt.x * w, (1f - pt.y) * h)
                     val isSelected = idx == selectedParamIndex
                     drawCircle(
-                        color = Color(0xFF0E1117),
+                        color = studioColors.overlaySurfaceElevated,
                         radius = if (isSelected) 5.5.dp.toPx() else 4.dp.toPx(),
                         center = center
                     )
                     drawCircle(
-                        color = if (isSelected) Color.White else channelColor,
+                        color = if (isSelected) onSurface else channelColor,
                         radius = if (isSelected) 5.5.dp.toPx() else 4.dp.toPx(),
                         center = center,
                         style = Stroke(width = if (isSelected) 2.2.dp.toPx() else 1.5.dp.toPx())
@@ -288,9 +293,13 @@ fun EditorCurveFloatingOverlay(
     }
 }
 
-private fun curveChannelColor(channel: CurveChannel): Color = when (channel) {
-    CurveChannel.MASTER -> Color(0xFFF3F4F6)
-    CurveChannel.RED -> Color(0xFFFF6B6B)
-    CurveChannel.GREEN -> Color(0xFF4ADE80)
-    CurveChannel.BLUE -> Color(0xFF60A5FA)
+private fun curveChannelColor(
+    channel: CurveChannel,
+    masterColor: Color,
+    studioColors: StudioSemanticColors
+): Color = when (channel) {
+    CurveChannel.MASTER -> masterColor
+    CurveChannel.RED -> studioColors.histogramR
+    CurveChannel.GREEN -> studioColors.histogramG
+    CurveChannel.BLUE -> studioColors.histogramB
 }

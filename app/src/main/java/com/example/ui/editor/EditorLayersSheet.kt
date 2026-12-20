@@ -47,7 +47,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +61,7 @@ import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -127,7 +127,7 @@ fun EditorLayersSheet(
                 Text(
                     text = stringResource(R.string.editor_layers_title),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFF3F4F6)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = stringResource(R.string.editor_layers_active_count, activeLayerCount),
@@ -142,7 +142,7 @@ fun EditorLayersSheet(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.action_close),
-                    tint = Color(0xFF9AA2B1),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -175,7 +175,7 @@ fun EditorLayersSheet(
             }
 
             if (selectedNode != null) {
-                HorizontalDivider(color = Color(0xFF252B37))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -184,7 +184,7 @@ fun EditorLayersSheet(
                     Text(
                         text = "${selectedNode.label} • ${stringResource(R.string.editor_blend_mode)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = Color(0xFF9AA2B1),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -223,8 +223,8 @@ fun EditorLayersSheet(
                     if (selectedNode.kind != EditNodeKind.CROP_TRANSFORM) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF171B24),
-                            border = BorderStroke(1.dp, Color(0xFF282F3D))
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -247,7 +247,7 @@ fun EditorLayersSheet(
                                 Text(
                                     text = "OP ${(selectedNode.clampedOpacity * 100f).roundToInt()}%",
                                     style = MonoBadgeStyle,
-                                    color = Color(0xFFE5E7EB)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 IconButton(
                                     onClick = { onAdjustNodeOpacity(selectedNode.id, +0.10f) },
@@ -277,7 +277,7 @@ fun EditorLayersSheet(
 
                 // Selective Masks management section for maskable nodes
                 if (selectedNode.kind != EditNodeKind.CROP_TRANSFORM) {
-                    HorizontalDivider(color = Color(0xFF252B37))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     NodeMasksSection(
                         node = selectedNode,
                         maskStack = selectedNode.effectiveMaskStack(),
@@ -313,7 +313,7 @@ fun EditorLayersSheet(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF252B37))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -360,7 +360,7 @@ fun EditorLayersSheet(
                     Icon(
                         imageVector = Icons.Outlined.Compare,
                         contentDescription = null,
-                        tint = if (showBeforeOriginal) MaterialTheme.colorScheme.primary else Color(0xFFF3F4F6),
+                        tint = if (showBeforeOriginal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.size(6.dp))
@@ -398,10 +398,11 @@ private fun LayerStackRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit
 ) {
+    val studioColors = LocalStudioColors.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color(0xFF171B24),
-        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFF282F3D)),
+        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -429,7 +430,7 @@ private fun LayerStackRow(
                     Text(
                         text = node.label,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (node.isEnabled) Color(0xFFF3F4F6) else Color(0xFF6B7280),
+                        color = if (node.isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -456,9 +457,9 @@ private fun LayerStackRow(
                     text = meta,
                     style = MonoBadgeStyle,
                     color = when {
-                        !node.isEnabled -> Color(0xFF6B7280)
-                        maskLabel != null -> Color(0xFF38BDF8)
-                        else -> Color(0xFF8B94A6)
+                        !node.isEnabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        maskLabel != null -> studioColors.maskCyan
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -472,7 +473,7 @@ private fun LayerStackRow(
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
                     contentDescription = stringResource(R.string.editor_node_move_earlier),
-                    tint = if (index > 0) Color(0xFFD1D5DB) else Color(0xFF374151),
+                    tint = if (index > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -484,7 +485,7 @@ private fun LayerStackRow(
                 Icon(
                     imageVector = Icons.Rounded.ArrowDownward,
                     contentDescription = stringResource(R.string.editor_node_move_later),
-                    tint = if (index < totalCount - 1) Color(0xFFD1D5DB) else Color(0xFF374151),
+                    tint = if (index < totalCount - 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }

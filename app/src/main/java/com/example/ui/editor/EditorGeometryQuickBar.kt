@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.imaging.CropAspectRatio
 import com.example.core.imaging.GeometryTransformParams
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 
@@ -60,6 +61,7 @@ fun EditorGeometryQuickBar(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
 
     Column(
         modifier = modifier
@@ -71,8 +73,8 @@ fun EditorGeometryQuickBar(
         // Row 1: Rotate 90°, Flip H, Flip V, Swap Aspect, Auto-Fit, Preview/Edit Frame
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xCC0D1017),
-            border = BorderStroke(1.dp, Color(0x33FFFFFF))
+            color = studioColors.overlaySurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
                 modifier = Modifier
@@ -144,8 +146,8 @@ fun EditorGeometryQuickBar(
         // Row 2: Aspect ratio chips (Free, Original, 1:1, 4:3, 3:2, 16:9, 5:4)
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xCC0D1017),
-            border = BorderStroke(1.dp, Color(0x33FFFFFF))
+            color = studioColors.overlaySurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
                 modifier = Modifier
@@ -169,7 +171,7 @@ fun EditorGeometryQuickBar(
                         Text(
                             text = ratio.label(params.aspectSwapped),
                             style = MonoBadgeStyle,
-                            color = if (active) Color.White else Color(0xFFB5BDCB),
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -208,7 +210,7 @@ private fun GeometryActionChip(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDesc,
-                tint = if (active) accent else Color(0xFFE5E7EB),
+                tint = if (active) accent else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .size(15.dp)
                     .rotate(iconRotation)
@@ -216,7 +218,7 @@ private fun GeometryActionChip(
             Text(
                 text = label,
                 style = MonoBadgeStyle,
-                color = if (active) Color.White else Color(0xFFB5BDCB)
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

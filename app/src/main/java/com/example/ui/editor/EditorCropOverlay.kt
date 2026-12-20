@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -44,6 +43,7 @@ import com.example.core.imaging.CropDragHandle
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.NormalizedCropRect
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -68,6 +68,10 @@ fun EditorCropOverlay(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
+    val photoScrim = studioColors.photoScrim
+    val photoOnScrim = studioColors.photoOnScrim
+    val photoBorder = studioColors.photoBorder
 
     val (orientedW, orientedH) = GeometryTransformEngine.computeOrientedDimensions(
         inputWidth = sourceFullWidth,
@@ -110,7 +114,7 @@ fun EditorCropOverlay(
 
         // Dimmed outside scrim + rule-of-thirds grid + L-bracket corner & edge handles
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val scrim = Color(0xA605070B)
+            val scrim = photoScrim
             // 4 scrim bands around the crop rect
             if (cropTopPx > 0f) {
                 drawRect(scrim, Offset(0f, 0f), Size(size.width, cropTopPx.coerceAtLeast(0f)))
@@ -138,7 +142,7 @@ fun EditorCropOverlay(
             }
 
             // Crisp border
-            val borderColor = if (activeHandle != null) accent else Color(0xFFF3F4F6)
+            val borderColor = if (activeHandle != null) accent else photoOnScrim
             drawRect(
                 color = borderColor,
                 topLeft = Offset(cropLeftPx, cropTopPx),
@@ -148,7 +152,7 @@ fun EditorCropOverlay(
 
             // Rule-of-thirds grid inside crop frame
             val gridAlpha = if (activeHandle != null) 0.42f else 0.22f
-            val gridColor = Color.White.copy(alpha = gridAlpha)
+            val gridColor = photoOnScrim.copy(alpha = gridAlpha)
             val gridStroke = with(density) { 0.85.dp.toPx() }
             for (i in 1..2) {
                 val gx = cropLeftPx + cropWidthPx * (i / 3f)
@@ -160,7 +164,7 @@ fun EditorCropOverlay(
             // Precision L-bracket corner handles
             val arm = with(density) { 20.dp.toPx() }.coerceAtMost(minOf(cropWidthPx, cropHeightPx) * 0.35f)
             val bracketStroke = with(density) { 3.dp.toPx() }
-            val bracketColor = if (activeHandle != null) accent else Color.White
+            val bracketColor = if (activeHandle != null) accent else photoOnScrim
 
             // Top-Left
             drawLine(bracketColor, Offset(cropLeftPx, cropTopPx), Offset(cropLeftPx + arm, cropTopPx), bracketStroke, StrokeCap.Square)
@@ -195,8 +199,8 @@ fun EditorCropOverlay(
 
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xCC0D1017),
-            border = BorderStroke(1.dp, if (activeHandle != null) accent else Color(0x44FFFFFF)),
+            color = photoScrim.copy(alpha = 0.82f),
+            border = BorderStroke(1.dp, if (activeHandle != null) accent else photoBorder),
             modifier = Modifier
                 .offset {
                     IntOffset(
@@ -210,7 +214,7 @@ fun EditorCropOverlay(
             Text(
                 text = badgeText,
                 style = MonoBadgeStyle,
-                color = Color(0xFFF3F4F6),
+                color = photoOnScrim,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
@@ -326,12 +330,12 @@ fun EditorCropOverlay(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(28.dp)
-                        .background(Color(0x990D1017), CircleShape)
+                        .background(photoScrim.copy(alpha = 0.75f), CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenWith,
                         contentDescription = stringResource(R.string.editor_crop_move_frame),
-                        tint = if (activeHandle == CropDragHandle.MOVE_CENTER) accent else Color(0xDDE5E7EB),
+                        tint = if (activeHandle == CropDragHandle.MOVE_CENTER) accent else photoOnScrim,
                         modifier = Modifier.size(16.dp)
                     )
                 }

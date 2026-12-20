@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,6 +20,7 @@ import com.example.R
 import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.RenderTargetPrecision
 import com.example.core.imaging.raw.RawDecodePath
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoSpecStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -47,11 +47,12 @@ fun EditorTelemetryHud(
         ""
     }
     val proxySummary = "Proxy ${state.descriptor.decodedWidth}×${state.descriptor.decodedHeight} (L${state.pyramidPlan.interactivePreviewLevelIndex}/${state.pyramidPlan.levels.size})"
+    val studioColors = LocalStudioColors.current
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xCC121418),
-        border = BorderStroke(1.dp, Color(0xFF2B313F)),
+        color = studioColors.overlaySurface,
+        border = BorderStroke(1.dp, studioColors.overlayBorder),
         modifier = modifier.testTag("editor_telemetry_hud")
     ) {
         Column(
@@ -65,7 +66,7 @@ fun EditorTelemetryHud(
                 Text(
                     text = "${state.descriptor.width}×${state.descriptor.height}",
                     style = MonoSpecStyle,
-                    color = Color(0xFFF3F4F6)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = precisionTag,
@@ -75,7 +76,7 @@ fun EditorTelemetryHud(
                 Text(
                     text = stringResource(R.string.editor_zoom_percent, (scale * 100f).roundToInt()),
                     style = MonoSpecStyle,
-                    color = Color(0xFF9AA2B1)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (gpu.lastFrameDurationMs > 0f) {
                     Text(
@@ -95,7 +96,7 @@ fun EditorTelemetryHud(
             Text(
                 text = "$proxySummary • $tileSummary$cacheSummary",
                 style = MonoSpecStyle,
-                color = Color(0xFF9AA2B1),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -103,7 +104,7 @@ fun EditorTelemetryHud(
                 val badgeColor = if (state.descriptor.rawDecodePath.isLinearRaw) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    Color(0xFFF59E0B)
+                    studioColors.warning
                 }
                 val rawInfo = buildString {
                     append(state.descriptor.rawDecodePath.hudBadge)

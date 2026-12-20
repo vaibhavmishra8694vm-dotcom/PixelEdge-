@@ -73,6 +73,7 @@ import com.example.domain.model.ImageFormat
 import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
 import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
@@ -238,6 +239,7 @@ fun PhotoGridTile(
     onToggleFavorite: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val studioColors = LocalStudioColors.current
     val imageRequest = remember(photo.uriString, photo.dateModifiedSeconds) {
         ImageRequest.Builder(context)
             .data(photo.uriString)
@@ -280,11 +282,11 @@ fun PhotoGridTile(
                     .clip(CircleShape)
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primary
-                        else Color(0x990D1016)
+                        else studioColors.photoScrim
                     )
                     .border(
                         1.5.dp,
-                        if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFFF3F4F6),
+                        if (isSelected) MaterialTheme.colorScheme.primary else studioColors.photoOnScrim,
                         CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -347,7 +349,7 @@ fun PhotoGridTile(
                     modifier = Modifier
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(Color(0x990D1016)),
+                        .background(studioColors.photoScrim),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -355,7 +357,7 @@ fun PhotoGridTile(
                         contentDescription = stringResource(
                             if (isFavorite) R.string.gallery_favorite_remove else R.string.gallery_favorite_add
                         ),
-                        tint = if (isFavorite) Color(0xFFF43F5E) else Color(0xFFF3F4F6),
+                        tint = if (isFavorite) studioColors.maskRuby else studioColors.photoOnScrim,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -379,6 +381,7 @@ fun PhotoListRow(
 ) {
     val context = LocalContext.current
     val spacing = LocalStudioSpacing.current
+    val studioColors = LocalStudioColors.current
     val imageRequest = remember(photo.uriString, photo.dateModifiedSeconds) {
         ImageRequest.Builder(context)
             .data(photo.uriString)
@@ -485,7 +488,7 @@ fun PhotoListRow(
                         contentDescription = stringResource(
                             if (isFavorite) R.string.gallery_favorite_remove else R.string.gallery_favorite_add
                         ),
-                        tint = if (isFavorite) Color(0xFFF43F5E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isFavorite) studioColors.maskRuby else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -502,16 +505,17 @@ fun FormatBadge(
     label: String,
     modifier: Modifier = Modifier
 ) {
+    val studioColors = LocalStudioColors.current
     val bgColor = when {
         format == ImageFormat.DNG -> MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
         format.isRaw -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f)
-        format == ImageFormat.HEIC -> Color(0xCC1E2430)
-        else -> Color(0xB814171D)
+        format == ImageFormat.HEIC -> studioColors.photoScrim
+        else -> studioColors.photoScrim
     }
     val fgColor = when {
         format == ImageFormat.DNG -> MaterialTheme.colorScheme.onPrimary
         format.isRaw -> MaterialTheme.colorScheme.onSecondary
-        else -> Color(0xFFF3F4F6)
+        else -> studioColors.photoOnScrim
     }
 
     Box(

@@ -29,6 +29,7 @@ import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.ColorGradingEngine
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.HslBand
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.abs
@@ -50,12 +51,13 @@ fun EditorColorQuickBar(
 ) {
     if (selectedNode == null) return
 
+    val studioColors = LocalStudioColors.current
     when (selectedNode.kind) {
         EditNodeKind.COLOR_GRADE_LUT -> {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color(0xCC0D1017),
-                border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                color = studioColors.overlaySurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = modifier.testTag("editor_color_wheel_bar")
             ) {
                 Row(
@@ -92,7 +94,7 @@ fun EditorColorQuickBar(
                                 Text(
                                     text = zone.displayName,
                                     style = MonoBadgeStyle,
-                                    color = if (active) Color(0xFFFFFFFF) else Color(0xFFB5BDCB)
+                                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (edited) {
                                     Box(
@@ -115,8 +117,8 @@ fun EditorColorQuickBar(
             )
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color(0xCC0D1017),
-                border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                color = studioColors.overlaySurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = modifier.testTag("editor_hsl_band_bar")
             ) {
                 Row(
@@ -143,7 +145,7 @@ fun EditorColorQuickBar(
                                 color = if (active) swatchColor.copy(alpha = 0.28f) else Color.Transparent,
                                 border = BorderStroke(
                                     width = if (active) 1.5.dp else 1.dp,
-                                    color = if (active) swatchColor else Color(0x33FFFFFF)
+                                    color = if (active) swatchColor else MaterialTheme.colorScheme.outlineVariant
                                 ),
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -161,7 +163,7 @@ fun EditorColorQuickBar(
                                                 .padding(3.dp)
                                                 .size(5.dp)
                                                 .clip(CircleShape)
-                                                .background(Color.White)
+                                                .background(MaterialTheme.colorScheme.onSurface)
                                         )
                                     }
                                 }

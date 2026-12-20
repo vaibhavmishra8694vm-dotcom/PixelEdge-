@@ -1,17 +1,20 @@
 package com.example.ui.editor
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,15 +24,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -39,37 +47,42 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
+import com.example.core.imaging.ExportFormat
+import com.example.core.imaging.ExportPhase
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SelectivePointsNodeParams
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.LocalStudioSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 @Composable
 fun EditorScreen(
@@ -79,12 +92,22 @@ fun EditorScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val spacing = LocalStudioSpacing.current
+    val studioColors = LocalStudioColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val view = LocalView.current
+    val context = LocalContext.current
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var activeStrip by rememberSaveable { mutableStateOf(EditorBottomStripTab.NONE) }
+    var showToolControlsBar by rememberSaveable { mutableStateOf(false) }
+    var pendingShareAfterExport by rememberSaveable { mutableStateOf(false) }
+    val shareChooserTitle = stringResource(R.string.editor_share_chooser_title)
+    val sharePreparingMessage = stringResource(R.string.editor_share_preparing)
+    val saveCopyStartedMessage = stringResource(R.string.editor_export_copy_started)
+    val coroutineScope = rememberCoroutineScope()
+
     val navigateBackWithFlush = remember(viewModel, onNavigateBack) {
         {
             viewModel.flushPendingDraftSave()
@@ -99,22 +122,6 @@ fun EditorScreen(
     DisposableEffect(viewModel) {
         onDispose {
             viewModel.flushPendingDraftSave()
-        }
-    }
-
-    // Ensure crisp light system-bar icons while over the darkroom full-screen canvas
-    DisposableEffect(view) {
-        val window = view.context.findActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val prevLightStatus = controller?.isAppearanceLightStatusBars
-        val prevLightNav = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
-        onDispose {
-            if (controller != null) {
-                if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
-                if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
-            }
         }
     }
 
@@ -178,8 +185,45 @@ fun EditorScreen(
         }
     }
 
+    LaunchedEffect(uiState.exportState.phase, uiState.exportState.lastResult, pendingShareAfterExport) {
+        if (pendingShareAfterExport && uiState.exportState.phase == ExportPhase.COMPLETE) {
+            val result = uiState.exportState.lastResult
+            pendingShareAfterExport = false
+            if (result != null) {
+                val shareMime = when (result.format) {
+                    ExportFormat.JPEG -> "image/jpeg"
+                    ExportFormat.PNG -> "image/png"
+                    ExportFormat.WEBP -> "image/webp"
+                    ExportFormat.TIFF_16 -> "image/tiff"
+                }
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = shareMime
+                    putExtra(Intent.EXTRA_STREAM, Uri.parse(result.uriString))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(shareIntent, shareChooserTitle))
+                }
+            }
+        } else if (pendingShareAfterExport &&
+            (uiState.exportState.phase == ExportPhase.ERROR || uiState.exportState.phase == ExportPhase.CANCELLED)
+        ) {
+            pendingShareAfterExport = false
+        }
+    }
+
     BackHandler(enabled = uiState.isComparingSnapshot) {
         viewModel.clearSnapshotComparison()
+    }
+
+    BackHandler(
+        enabled = !uiState.isComparingSnapshot &&
+            !uiState.isMaskEditingMode &&
+            !uiState.activeSheet.isDockedPanel() &&
+            !uiState.isLooksMode &&
+            activeStrip != EditorBottomStripTab.NONE
+    ) {
+        activeStrip = EditorBottomStripTab.NONE
     }
 
     BackHandler(enabled = !uiState.isComparingSnapshot && uiState.isMaskEditingMode) {
@@ -262,13 +306,20 @@ fun EditorScreen(
     val maxHorizontalSweepWidthPx = with(density) { 520.dp.toPx() }
 
     val activeLayerCount = currentGraph.nodes.count { it.isEnabled }
+    val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
+        uiState.aiRestoreState.activeDelegateBadge != "CLASSIC" &&
+        uiState.aiRestoreState.activeDelegateBadge != "DSP"
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07080A))
+            .background(studioColors.canvasBg)
     ) {
-        val maxPanelHeight = maxHeight * 0.40f
+        val maxPanelHeight = if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
+            maxHeight * 0.50f
+        } else {
+            maxHeight * 0.42f
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             EditorFloatingTopBar(
@@ -302,10 +353,22 @@ fun EditorScreen(
                 onResetViewport = viewModel::resetViewport
             )
 
+            if (readyState != null) {
+                EditorActiveParamHudBar(
+                    uiState = uiState,
+                    currentGraph = currentGraph,
+                    selectedNode = selectedNode,
+                    activeSpec = activeSpec,
+                    isMaskRefineSwipeMode = isMaskRefineSwipeMode,
+                    viewModel = viewModel
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .animateContentSize(animationSpec = tween(200))
             ) {
                 when (val state = uiState.canvasState) {
             EditorCanvasState.Loading -> {
@@ -327,15 +390,15 @@ fun EditorScreen(
                         Text(
                             text = rawProgress.stageLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFF3F4F6),
+                            color = colorScheme.onBackground,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("editor_raw_decode_stage")
                         )
                         Spacer(modifier = Modifier.height(spacing.sm))
                         LinearProgressIndicator(
                             progress = { clamped },
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = Color(0xFF232834),
+                            color = colorScheme.primary,
+                            trackColor = colorScheme.surfaceContainerHighest,
                             modifier = Modifier
                                 .width(220.dp)
                                 .testTag("editor_raw_decode_progress_bar")
@@ -347,15 +410,15 @@ fun EditorScreen(
                                 (clamped * 100f).toInt().coerceIn(0, 100)
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF9AA2B1)
+                            color = colorScheme.onSurfaceVariant
                         )
                     } else {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        CircularProgressIndicator(color = colorScheme.primary)
                         Spacer(modifier = Modifier.height(spacing.md))
                         Text(
                             text = stringResource(R.string.editor_loading),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFF9AA2B1)
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -371,20 +434,20 @@ fun EditorScreen(
                     Icon(
                         imageVector = Icons.Rounded.ErrorOutline,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = colorScheme.error,
                         modifier = Modifier.size(44.dp)
                     )
                     Spacer(modifier = Modifier.height(spacing.md))
                     Text(
                         text = stringResource(R.string.editor_error_title),
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color(0xFFF3F4F6)
+                        color = colorScheme.onBackground
                     )
                     Spacer(modifier = Modifier.height(spacing.xs))
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF9AA2B1),
+                        color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(spacing.lg))
@@ -568,8 +631,9 @@ fun EditorScreen(
                     }
 
                     if (uiState.showGridOverlay && !showInteractiveCropOverlay) {
+                        val gridLineColor = studioColors.photoOnScrim.copy(alpha = 0.24f)
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val lineColor = Color.White.copy(alpha = 0.24f)
+                            val lineColor = gridLineColor
                             val thirdW = size.width / 3f
                             val thirdH = size.height / 3f
                             drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 1f)
@@ -620,6 +684,80 @@ fun EditorScreen(
             }
 
             if (readyState != null) {
+                if (!uiState.activeSheet.isDockedPanel() && !uiState.isLooksMode) {
+                    EditorGestureHintBar(
+                        uiState = uiState,
+                        selectedNode = selectedNode,
+                        isHealNodeSelected = isHealNodeSelected,
+                        isSelectiveNodeSelected = isSelectiveNodeSelected
+                    )
+                }
+
+                // Active tool indicator bar replacing the Tools strip when a tool is selected from it
+                val showActiveToolStripBar = showToolControlsBar &&
+                    selectedNode != null &&
+                    !uiState.isMaskEditingMode &&
+                    !uiState.isLooksMode &&
+                    !uiState.activeSheet.isDockedPanel() &&
+                    activeStrip == EditorBottomStripTab.NONE
+
+                if (showActiveToolStripBar && selectedNode != null) {
+                    Surface(
+                        color = colorScheme.surfaceContainerLow,
+                        contentColor = colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_active_tool_strip_bar")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = studioColors.overlayBorder.copy(alpha = 0.7f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        showToolControlsBar = false
+                                        activeStrip = EditorBottomStripTab.TOOLS
+                                    },
+                                    modifier = Modifier.testTag("editor_tool_back_to_strip")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = stringResource(R.string.editor_tool_close_strip),
+                                        tint = colorScheme.onSurface
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = StudioToolCatalog.stripLabelForKind(selectedNode.kind),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.editor_strip_tool_controls),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showToolControlsBar = false },
+                                    modifier = Modifier.testTag("editor_tool_strip_close")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.editor_strip_close),
+                                        tint = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 EditorDockedPanelHost(
                     uiState = uiState,
                     readyState = readyState,
@@ -635,33 +773,132 @@ fun EditorScreen(
                     modifier = Modifier.heightIn(max = maxPanelHeight)
                 )
 
+                if (!uiState.isMaskEditingMode && !uiState.activeSheet.isDockedPanel() && !uiState.isLooksMode) {
+                    EditorBottomStrip(
+                        activeStrip = activeStrip,
+                        graph = currentGraph,
+                        selectedNode = selectedNode,
+                        activeLook = currentGraph.activeLook,
+                        customPresets = uiState.customPresets,
+                        hasAiModel = hasAiModel,
+                        onSelectTool = { kind ->
+                            viewModel.selectToolFromHub(kind)
+                            activeStrip = EditorBottomStripTab.NONE
+                            showToolControlsBar = true
+                        },
+                        onExpandToolGrid = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            showToolControlsBar = false
+                            if (uiState.isLooksMode) viewModel.exitLooksMode()
+                            viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
+                        },
+                        onApplyLook = { look ->
+                            viewModel.applyStudioLook(look)
+                        },
+                        onClearLook = {
+                            viewModel.clearActiveLook()
+                        },
+                        onOpenFullStyles = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            showToolControlsBar = false
+                            viewModel.enterLooksMode()
+                        },
+                        onExportFullRes = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            showToolControlsBar = false
+                            viewModel.openExportSheet()
+                        },
+                        onShare = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            pendingShareAfterExport = true
+                            coroutineScope.launch { snackbarHostState.showSnackbar(sharePreparingMessage) }
+                            viewModel.startMediaStoreExport()
+                        },
+                        onSaveCopy = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            coroutineScope.launch { snackbarHostState.showSnackbar(saveCopyStartedMessage) }
+                            viewModel.startMediaStoreExport()
+                        },
+                        onBatchExport = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            batchPhotoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onExportPxe = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            val baseName = readyState.displayName.substringBeforeLast('.')
+                                .ifBlank { "pixeledge_edit" }
+                            exportPxeLauncher.launch("$baseName.pxe")
+                        }
+                    )
+                }
+
                 if (!uiState.isMaskEditingMode) {
                     EditorCompactBottomBar(
-                        isStylesSelected = uiState.isLooksMode && !uiState.activeSheet.isDockedPanel(),
-                        isToolsSelected = uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
-                        isExportSelected = uiState.activeSheet == EditorActiveSheet.EXPORT,
+                        isStylesSelected = activeStrip == EditorBottomStripTab.STYLES ||
+                            (uiState.isLooksMode && !uiState.activeSheet.isDockedPanel()),
+                        isToolsSelected = activeStrip == EditorBottomStripTab.TOOLS ||
+                            uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
+                        isExportSelected = activeStrip == EditorBottomStripTab.EXPORT ||
+                            uiState.activeSheet == EditorActiveSheet.EXPORT,
                         onOpenStyles = {
                             if (uiState.activeSheet.isDockedPanel()) {
                                 viewModel.dismissSheet()
                             }
-                            viewModel.toggleLooksMode()
+                            if (uiState.isLooksMode) {
+                                viewModel.exitLooksMode()
+                                activeStrip = EditorBottomStripTab.NONE
+                            } else {
+                                showToolControlsBar = false
+                                activeStrip = if (activeStrip == EditorBottomStripTab.STYLES) {
+                                    EditorBottomStripTab.NONE
+                                } else {
+                                    EditorBottomStripTab.STYLES
+                                }
+                            }
                         },
                         onOpenTools = {
+                            if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
                                 viewModel.dismissSheet()
+                                activeStrip = EditorBottomStripTab.NONE
                             } else {
-                                if (uiState.isLooksMode) viewModel.exitLooksMode()
-                                viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
+                                if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
+                                showToolControlsBar = false
+                                activeStrip = if (activeStrip == EditorBottomStripTab.TOOLS) {
+                                    EditorBottomStripTab.NONE
+                                } else {
+                                    EditorBottomStripTab.TOOLS
+                                }
                             }
                         },
                         onOpenExport = {
+                            if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet == EditorActiveSheet.EXPORT) {
                                 viewModel.dismissSheet()
+                                activeStrip = EditorBottomStripTab.NONE
                             } else {
-                                if (uiState.isLooksMode) viewModel.exitLooksMode()
-                                viewModel.openExportSheet()
+                                if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
+                                showToolControlsBar = false
+                                activeStrip = if (activeStrip == EditorBottomStripTab.EXPORT) {
+                                    EditorBottomStripTab.NONE
+                                } else {
+                                    EditorBottomStripTab.EXPORT
+                                }
                             }
-                        }
+                        },
+                        onExpandToolGrid = {
+                            activeStrip = EditorBottomStripTab.NONE
+                            showToolControlsBar = false
+                            if (uiState.isLooksMode) viewModel.exitLooksMode()
+                            if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
+                                viewModel.dismissSheet()
+                            } else {
+                                viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
+                            }
+                        },
+                        showToolsExpandCaret = true
                     )
                 }
             }
@@ -681,10 +918,4 @@ fun EditorScreen(
         },
         onLaunchBackupPresetPack = { backupPresetPackLauncher.launch(it) }
     )
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

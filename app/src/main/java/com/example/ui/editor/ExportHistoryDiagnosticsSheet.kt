@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +51,7 @@ import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportHistoryRecord
 import com.example.core.imaging.ExportJobStatus
 import com.example.core.imaging.ExportPlanner
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 
@@ -79,8 +79,8 @@ fun ExportHistoryDiagnosticsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF101319),
-        contentColor = Color(0xFFF3F4F6)
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
@@ -101,7 +101,7 @@ fun ExportHistoryDiagnosticsSheet(
                         text = stringResource(R.string.export_history_sheet_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = stringResource(R.string.export_history_sheet_subtitle, history.size),
@@ -128,7 +128,7 @@ fun ExportHistoryDiagnosticsSheet(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.action_close),
-                        tint = Color(0xFF9AA2B1)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -144,8 +144,8 @@ fun ExportHistoryDiagnosticsSheet(
                     Surface(
                         onClick = { onSelectFilter(filter) },
                         shape = RoundedCornerShape(999.dp),
-                        color = if (selected) accent.copy(alpha = 0.16f) else Color(0xFF171B24),
-                        border = BorderStroke(1.dp, if (selected) accent else Color(0xFF282E3B)),
+                        color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("export_diagnostics_filter_${filter.name.lowercase()}")
@@ -153,14 +153,14 @@ fun ExportHistoryDiagnosticsSheet(
                         Text(
                             text = filter.shortLabel,
                             style = MonoBadgeStyle,
-                            color = if (selected) accent else Color(0xFFD1D5DB),
+                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF232936))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             if (filteredRecords.isEmpty() && (selectedFilter != ExportHistoryFilter.BATCHES || batchSummaries.isEmpty())) {
                 Text(
@@ -170,7 +170,7 @@ fun ExportHistoryDiagnosticsSheet(
                         stringResource(R.string.export_history_empty_filter)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8B93A3),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .padding(vertical = 24.dp)
                         .testTag("export_diagnostics_empty_state")
@@ -215,15 +215,16 @@ fun ExportHistoryDiagnosticsSheet(
 
 @Composable
 private fun BatchJobSummaryCard(batch: ExportBatchSummaryRecord) {
+    val studioColors = LocalStudioColors.current
     val badgeColor = when (batch.jobStatus) {
-        ExportJobStatus.SUCCEEDED -> Color(0xFF22C55E)
-        ExportJobStatus.PARTIAL -> Color(0xFFF59E0B)
-        ExportJobStatus.CANCELLED -> Color(0xFF9AA2B1)
+        ExportJobStatus.SUCCEEDED -> studioColors.success
+        ExportJobStatus.PARTIAL -> studioColors.warning
+        ExportJobStatus.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
         ExportJobStatus.FAILED -> MaterialTheme.colorScheme.error
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF151922),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -242,7 +243,7 @@ private fun BatchJobSummaryCard(batch: ExportBatchSummaryRecord) {
                     text = "${batch.succeededCount}/${batch.totalCount} saved • ${batch.format.displayName} • ${ExportHistoryDiagnostics.presetDisplayName(batch.presetId)}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFF3F4F6),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -262,7 +263,7 @@ private fun BatchJobSummaryCard(batch: ExportBatchSummaryRecord) {
             Text(
                 text = "Pictures/${batch.outputSubfolder} • ${ExportPlanner.formatEstimatedSize(batch.totalBytes)} • ${ExportHistoryDiagnostics.formatTimestamp(batch.createdAtMillis)}",
                 style = MonoSpecStyle,
-                color = Color(0xFF9AA2B1),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -270,7 +271,7 @@ private fun BatchJobSummaryCard(batch: ExportBatchSummaryRecord) {
                 Text(
                     text = diag,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (batch.failedCount > 0) MaterialTheme.colorScheme.error else Color(0xFF8B93A3),
+                    color = if (batch.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -284,15 +285,16 @@ private fun ExportDiagnosticRecordRow(
     record: ExportHistoryRecord,
     onDelete: () -> Unit
 ) {
+    val studioColors = LocalStudioColors.current
     val (icon, tint) = when (record.status) {
-        BatchExportItemStatus.SUCCEEDED -> Icons.Rounded.CheckCircle to Color(0xFF22C55E)
+        BatchExportItemStatus.SUCCEEDED -> Icons.Rounded.CheckCircle to studioColors.success
         BatchExportItemStatus.FAILED -> Icons.Rounded.ErrorOutline to MaterialTheme.colorScheme.error
-        else -> Icons.Rounded.Block to Color(0xFF9AA2B1)
+        else -> Icons.Rounded.Block to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF141820),
-        border = BorderStroke(1.dp, Color(0xFF232936)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("export_history_row_${record.id}")
@@ -323,7 +325,7 @@ private fun ExportDiagnosticRecordRow(
                         text = record.outputDisplayName,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFFF3F4F6),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -331,7 +333,7 @@ private fun ExportDiagnosticRecordRow(
                     Text(
                         text = ExportHistoryDiagnostics.formatTimestamp(record.createdAtMillis),
                         style = MonoSpecStyle,
-                        color = Color(0xFF7D8699)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
@@ -347,7 +349,7 @@ private fun ExportDiagnosticRecordRow(
                     color = if (record.status == BatchExportItemStatus.FAILED) {
                         MaterialTheme.colorScheme.error
                     } else {
-                        Color(0xFF8B93A3)
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -360,7 +362,7 @@ private fun ExportDiagnosticRecordRow(
                 Icon(
                     imageVector = Icons.Outlined.DeleteOutline,
                     contentDescription = stringResource(R.string.export_history_delete_entry),
-                    tint = Color(0xFF8B93A3),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }

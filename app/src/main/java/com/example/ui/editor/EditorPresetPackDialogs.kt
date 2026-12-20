@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,9 +52,9 @@ fun PresetPackManagerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141822),
-        titleContentColor = Color(0xFFF3F4F6),
-        textContentColor = Color(0xFFCBD2DF),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
                 text = stringResource(R.string.preset_pack_dialog_title),
@@ -90,7 +89,7 @@ fun PresetPackManagerDialog(
                 Text(
                     text = stringResource(R.string.preset_pack_library_count, customPresetCount),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFB5BECE)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Button(
@@ -130,7 +129,7 @@ fun PresetPackManagerDialog(
                     Text(
                         text = stringResource(R.string.preset_pack_backup_empty_hint),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF8B94A6)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -160,9 +159,9 @@ fun PresetImportConflictDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141822),
-        titleContentColor = Color(0xFFF3F4F6),
-        textContentColor = Color(0xFFCBD2DF),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
                 text = stringResource(R.string.preset_import_review_title, preview.totalInFile),
@@ -178,8 +177,8 @@ fun PresetImportConflictDialog(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF1B2130),
-                    border = BorderStroke(1.dp, Color(0xFF2D3648)),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -194,7 +193,7 @@ fun PresetImportConflictDialog(
                                 doc.minAppSchemaVersion
                             ),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color(0xFFF3F4F6)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = stringResource(
@@ -212,7 +211,7 @@ fun PresetImportConflictDialog(
                 Text(
                     text = stringResource(R.string.preset_import_strategy_heading),
                     style = MonoBadgeStyle,
-                    color = Color(0xFF9AA2B1),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp)
                 )
 
@@ -238,10 +237,10 @@ fun PresetImportConflictDialog(
                     val selected = selectedStrategy == strategy
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color(0xFF171C27),
+                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(
                             1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else Color(0xFF283040)
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -265,12 +264,12 @@ fun PresetImportConflictDialog(
                                 Text(
                                     text = title,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color(0xFFF3F4F6)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = desc,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF9AA2B1)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

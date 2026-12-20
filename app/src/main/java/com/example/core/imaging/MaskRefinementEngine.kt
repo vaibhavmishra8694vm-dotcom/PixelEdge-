@@ -282,4 +282,212 @@ object MaskRefinementEngine {
             1f - 0.5f * (2f * (1f - c)).pow(power)
         }
     }
+
+    /**
+     * Edge-aware upsampling and refinement of a coarse segmentation matte ([lowResAlpha], e.g. 256x256)
+     * using a higher-resolution sRGB guide image ([guideRgb] packed row-major `[r, g, b]` in `[0..1]`).
+     *
+     * Pipeline:
+     * 1. **Joint Bilateral Upsampling**: upsamples the coarse matte onto the `guideW x guideH` grid
+     *    while weighting neighbors by spatial distance and perceptual luminance+chroma similarity.
+     * 2. **Fast Guided Filter (He et al., O(N))**: refines the boundary transition band against the
+     *    high-res guide luminance so hair wisps, fingers, and narrow background gaps snap tightly to
+     *    real photo edges while keeping solid interiors and flat backgrounds clean.
+     * 3. **Optional transition-band sharpening**: keeps hard edges crisp without ringing.
+     */
+    fun refineSegmentationMatteWithGuide(
+        lowResAlpha: FloatArray,
+        lowW: Int,
+        lowH: Int,
+        guideRgb: FloatArray,
+        guideW: Int,
+        guideH: Int,
+        bilateralRadius: Int = 2,
+        guidedRadius: Int = 4,
+        guidedEps: Float = 0.002f,
+        sharpenEdge: Float = 0.30f
+    ): FloatArray {
+        val totalGuide = guideW * guideH
+        if (lowW <= 0 || lowH <= 0 || guideW <= 0 || guideH <= 0 ||
+            lowResAlpha.size < lowW * lowH || guideRgb.size < totalGuide * 3
+        ) {
+            return if (guideW > 0 && guideH > 0) FloatArray(totalGuide) else FloatArray(0)
+        }
+
+        // Precompute guide perceptual luma & chroma channels for edge-aware weighting.
+        val gL = FloatArray(totalGuide)
+        val gCa = FloatArray(totalGuide)
+        val gCb = FloatArray(totalGuide)
+        for (i in 0 until totalGuide) {
+            val base = i * 3
+            val r = guideRgb[base].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+            val g = guideRgb[base + 1].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+            val b = guideRgb[base + 2].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+            val l = 0.299f * r + 0.587f * g + 0.114f * b
+            gL[i] = l
+            gCa[i] = (r - l) * 1.15f
+            gCb[i] = (b - l) * 1.15f
+        }
+
+        // Downsampled guide color at low resolution for joint bilateral reference comparison.
+        val lowL = FloatArray(lowW * lowH)
+        val lowCa = FloatArray(lowW * lowH)
+        val lowCb = FloatArray(lowW * lowH)
+        for (ly in 0 until lowH) {
+            val gy = if (lowH <= 1) 0 else ((ly.toFloat() / (lowH - 1)) * (guideH - 1)).roundToInt().coerceIn(0, guideH - 1)
+            val rowOff = ly * lowW
+            val gRow = gy * guideW
+            for (lx in 0 until lowW) {
+                val gx = if (lowW <= 1) 0 else ((lx.toFloat() / (lowW - 1)) * (guideW - 1)).roundToInt().coerceIn(0, guideW - 1)
+                val gi = gRow + gx
+                val li = rowOff + lx
+                lowL[li] = gL[gi]
+                lowCa[li] = gCa[gi]
+                lowCb[li] = gCb[gi]
+            }
+        }
+
+        // Step 1: Joint Bilateral Upsampling (coarse matte -> guide grid)
+        val rB = bilateralRadius.coerceIn(1, 4)
+        val invSpatial2 = 1f / max(2f * (rB * 0.85f) * (rB * 0.85f), 0.25f)
+        val invColor2 = 1f / (2f * 0.085f * 0.085f)
+        val jbu = FloatArray(totalGuide)
+        val sxScale = if (guideW <= 1) 0f else (lowW - 1).toFloat() / (guideW - 1).toFloat()
+        val syScale = if (guideH <= 1) 0f else (lowH - 1).toFloat() / (guideH - 1).toFloat()
+
+        for (y in 0 until guideH) {
+            val fy = y * syScale
+            val cy = fy.roundToInt().coerceIn(0, lowH - 1)
+            val gRow = y * guideW
+            for (x in 0 until guideW) {
+                val fx = x * sxScale
+                val cx = fx.roundToInt().coerceIn(0, lowW - 1)
+                val gi = gRow + x
+                val cL = gL[gi]
+                val cCa = gCa[gi]
+                val cCb = gCb[gi]
+
+                var wSum = 0f
+                var mSum = 0f
+                for (dy in -rB..rB) {
+                    val ny = (cy + dy).coerceIn(0, lowH - 1)
+                    val lRow = ny * lowW
+                    val distY = ny - fy
+                    for (dx in -rB..rB) {
+                        val nx = (cx + dx).coerceIn(0, lowW - 1)
+                        val li = lRow + nx
+                        val distX = nx - fx
+                        val spatial = exp(-(distX * distX + distY * distY) * invSpatial2)
+                        val dL = lowL[li] - cL
+                        val dA = lowCa[li] - cCa
+                        val dB = lowCb[li] - cCb
+                        val colorDistSq = dL * dL + dA * dA + dB * dB
+                        val w = spatial * exp(-colorDistSq * invColor2)
+                        val m = lowResAlpha[li].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                        if (w.isFinite()) {
+                            wSum += w
+                            mSum += m * w
+                        }
+                    }
+                }
+                jbu[gi] = if (wSum > 1e-6f) {
+                    (mSum / wSum).coerceIn(0f, 1f)
+                } else {
+                    lowResAlpha[cy * lowW + cx].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                }
+            }
+        }
+
+        // Step 2: Fast He et al. Guided Filter (O(N) via separable box mean)
+        val rG = guidedRadius.coerceIn(1, 12)
+        val eps = guidedEps.coerceIn(1e-5f, 0.25f)
+        val meanI = boxBlurSeparable(gL, guideW, guideH, rG)
+        val meanP = boxBlurSeparable(jbu, guideW, guideH, rG)
+        val ii = FloatArray(totalGuide) { i -> gL[i] * gL[i] }
+        val ip = FloatArray(totalGuide) { i -> gL[i] * jbu[i] }
+        val meanII = boxBlurSeparable(ii, guideW, guideH, rG)
+        val meanIP = boxBlurSeparable(ip, guideW, guideH, rG)
+
+        val a = FloatArray(totalGuide)
+        val b = FloatArray(totalGuide)
+        for (i in 0 until totalGuide) {
+            val varI = (meanII[i] - meanI[i] * meanI[i]).coerceAtLeast(0f)
+            val covIP = meanIP[i] - meanI[i] * meanP[i]
+            val ai = covIP / (varI + eps)
+            a[i] = if (ai.isFinite()) ai else 0f
+            b[i] = meanP[i] - a[i] * meanI[i]
+        }
+
+        val meanA = boxBlurSeparable(a, guideW, guideH, rG)
+        val meanB = boxBlurSeparable(b, guideW, guideH, rG)
+
+        val snapPow = 1f + sharpenEdge.coerceIn(0f, 1f) * 1.6f
+        val out = FloatArray(totalGuide)
+        for (i in 0 until totalGuide) {
+            val p = jbu[i]
+            val q = (meanA[i] * gL[i] + meanB[i]).let { if (it.isFinite()) it.coerceIn(0f, 1f) else p }
+            // Apply full guided refinement across edge transitions while keeping solid 0/1 interiors locked.
+            val edgeBand = (4f * p * (1f - p)).coerceIn(0f, 1f)
+            val mixed = p + (q - p) * (0.25f + 0.75f * edgeBand)
+            val snapped = if (snapPow > 1.001f) contrastSnap(mixed, snapPow) else mixed
+            out[i] = if (snapped.isFinite()) snapped.coerceIn(0f, 1f) else p
+        }
+        return out
+    }
+
+    private fun boxBlurSeparable(src: FloatArray, w: Int, h: Int, radius: Int): FloatArray {
+        val temp = FloatArray(w * h)
+        val dst = FloatArray(w * h)
+        val r = radius.coerceAtLeast(1)
+
+        // Horizontal pass using running sum
+        for (y in 0 until h) {
+            val rowOff = y * w
+            var sum = 0.0
+            var count = 0
+            val initEnd = (r).coerceAtMost(w - 1)
+            for (x in 0..initEnd) {
+                sum += src[rowOff + x]
+                count++
+            }
+            for (x in 0 until w) {
+                temp[rowOff + x] = (sum / count).toFloat()
+                val removeIdx = x - r
+                if (removeIdx >= 0) {
+                    sum -= src[rowOff + removeIdx]
+                    count--
+                }
+                val addIdx = x + r + 1
+                if (addIdx < w) {
+                    sum += src[rowOff + addIdx]
+                    count++
+                }
+            }
+        }
+
+        // Vertical pass using running sum
+        for (x in 0 until w) {
+            var sum = 0.0
+            var count = 0
+            val initEnd = r.coerceAtMost(h - 1)
+            for (y in 0..initEnd) {
+                sum += temp[y * w + x]
+                count++
+            }
+            for (y in 0 until h) {
+                dst[y * w + x] = (sum / count).toFloat()
+                val removeIdx = y - r
+                if (removeIdx >= 0) {
+                    sum -= temp[removeIdx * w + x]
+                    count--
+                }
+                val addIdx = y + r + 1
+                if (addIdx < h) {
+                    sum += temp[addIdx * w + x]
+                    count++
+                }
+            }
+        }
+        return dst
+    }
 }

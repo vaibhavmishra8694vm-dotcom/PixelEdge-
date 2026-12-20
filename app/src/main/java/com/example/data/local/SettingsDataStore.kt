@@ -21,6 +21,7 @@ import com.example.core.imaging.ExportPreferences
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportScaleMode
 import com.example.domain.model.AppSettings
+import com.example.domain.model.AppThemeMode
 import com.example.domain.model.GallerySortOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -37,6 +38,8 @@ class SettingsDataStore(
     private object Keys {
         val DEFAULT_SORT_ORDER = stringPreferencesKey("default_sort_order")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val GESTURE_HINT_USE_COUNT = intPreferencesKey("gesture_hint_use_count")
         val EXPORT_PRESET_ID = stringPreferencesKey("export_preset_id")
         val EXPORT_FORMAT = stringPreferencesKey("export_format")
         val EXPORT_QUALITY = intPreferencesKey("export_quality")
@@ -65,9 +68,13 @@ class SettingsDataStore(
             val sortOrder = GallerySortOrder.fromKey(prefs[Keys.DEFAULT_SORT_ORDER])
             val cols = (prefs[Keys.GRID_COLUMNS] ?: AppConstants.DEFAULT_GRID_COLUMNS)
                 .coerceIn(AppConstants.MIN_GRID_COLUMNS, AppConstants.MAX_GRID_COLUMNS)
+            val themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE])
+            val hintUseCount = (prefs[Keys.GESTURE_HINT_USE_COUNT] ?: 0).coerceAtLeast(0)
             AppSettings(
                 defaultSortOrder = sortOrder,
-                gridColumns = cols
+                gridColumns = cols,
+                themeMode = themeMode,
+                gestureHintUseCount = hintUseCount
             )
         }
 
@@ -137,6 +144,21 @@ class SettingsDataStore(
         val clamped = columns.coerceIn(AppConstants.MIN_GRID_COLUMNS, AppConstants.MAX_GRID_COLUMNS)
         context.pixelEdgeDataStore.edit { prefs ->
             prefs[Keys.GRID_COLUMNS] = clamped
+        }
+    }
+
+    suspend fun setThemeMode(themeMode: AppThemeMode) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.key
+        }
+    }
+
+    suspend fun incrementGestureHintUseCount() {
+        context.pixelEdgeDataStore.edit { prefs ->
+            val current = (prefs[Keys.GESTURE_HINT_USE_COUNT] ?: 0).coerceAtLeast(0)
+            if (current < 10) {
+                prefs[Keys.GESTURE_HINT_USE_COUNT] = current + 1
+            }
         }
     }
 

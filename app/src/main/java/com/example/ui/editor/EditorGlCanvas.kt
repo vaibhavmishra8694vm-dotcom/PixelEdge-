@@ -30,6 +30,7 @@ import com.example.core.graph.EditNodeId
 import com.example.core.imaging.ColorPipelineTransform
 import com.example.core.imaging.DisplayColorTarget
 import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.ui.theme.LocalStudioColors
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import javax.microedition.khronos.egl.EGL10
@@ -62,16 +63,25 @@ fun EditorGlCanvas(
     modifier: Modifier = Modifier,
     linearRgba16F: LinearRgba16FBuffer? = null
 ) {
+    val canvasBg = LocalStudioColors.current.canvasBg
     val renderer = remember(budget.useHalfFloat16Bit) {
         PixelEdgeGlRenderer(
             preferHalfFloat16Bit = budget.useHalfFloat16Bit,
             maxCachedFbos = budget.maxCachedFbos
-        ).apply { updateMemoryBudget(budget) }
+        ).apply {
+            updateMemoryBudget(budget)
+            setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
+        }
     }
 
     val telemetry by renderer.telemetry.collectAsStateWithLifecycle()
     var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
     var glSetupFailed by remember { mutableStateOf(!supportsGlEs3) }
+
+    LaunchedEffect(canvasBg, glSurfaceViewRef) {
+        renderer.setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
+        glSurfaceViewRef?.requestRender()
+    }
 
     LaunchedEffect(telemetry) {
         onTelemetryChanged(telemetry)

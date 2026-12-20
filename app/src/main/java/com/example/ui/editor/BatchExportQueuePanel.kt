@@ -24,7 +24,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +34,7 @@ import com.example.core.imaging.BatchExportItemResult
 import com.example.core.imaging.BatchExportItemStatus
 import com.example.core.imaging.BatchExportProgressState
 import com.example.core.imaging.ExportPlanner
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 
@@ -56,18 +56,19 @@ internal fun BatchQueueProgressPanel(
             )
         }
     }
+    val studioColors = LocalStudioColors.current
     val summary = batchState.summary
     val borderColor = when {
-        summary != null && summary.failedCount == 0 && !summary.wasCancelled -> Color(0xFF22C55E)
-        summary != null && summary.failedCount > 0 -> Color(0xFFF59E0B)
-        batchState.isCancelled -> Color(0xFF9AA2B1)
+        summary != null && summary.failedCount == 0 && !summary.wasCancelled -> studioColors.success
+        summary != null && summary.failedCount > 0 -> studioColors.warning
+        batchState.isCancelled -> MaterialTheme.colorScheme.onSurfaceVariant
         batchState.isRunning -> MaterialTheme.colorScheme.primary
-        else -> Color(0xFF282E3B)
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF151922),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -109,7 +110,7 @@ internal fun BatchQueueProgressPanel(
                 Text(
                     text = batchState.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFF3F4F6)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 LinearProgressIndicator(
                     progress = { batchState.overallFraction },
@@ -120,13 +121,13 @@ internal fun BatchQueueProgressPanel(
                 Text(
                     text = batchState.currentItemProgress.statusMessage,
                     style = MonoSpecStyle,
-                    color = Color(0xFF9AA2B1)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else if (batchState.statusMessage.isNotBlank()) {
                 Text(
                     text = batchState.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFF3F4F6)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
@@ -137,11 +138,11 @@ internal fun BatchQueueProgressPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val (icon, tint) = when (item.status) {
-                        BatchExportItemStatus.SUCCEEDED -> Icons.Rounded.CheckCircle to Color(0xFF22C55E)
+                        BatchExportItemStatus.SUCCEEDED -> Icons.Rounded.CheckCircle to studioColors.success
                         BatchExportItemStatus.FAILED -> Icons.Rounded.ErrorOutline to MaterialTheme.colorScheme.error
-                        BatchExportItemStatus.CANCELLED -> Icons.Rounded.Block to Color(0xFF9AA2B1)
+                        BatchExportItemStatus.CANCELLED -> Icons.Rounded.Block to MaterialTheme.colorScheme.onSurfaceVariant
                         BatchExportItemStatus.RUNNING -> Icons.Rounded.PlayCircle to MaterialTheme.colorScheme.primary
-                        BatchExportItemStatus.QUEUED -> Icons.Outlined.HourglassTop to Color(0xFF6B7280)
+                        BatchExportItemStatus.QUEUED -> Icons.Outlined.HourglassTop to MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     }
                     Icon(
                         imageVector = icon,
@@ -153,7 +154,7 @@ internal fun BatchQueueProgressPanel(
                         Text(
                             text = item.outputDisplayName ?: item.displayName,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE5E7EB),
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -168,7 +169,7 @@ internal fun BatchQueueProgressPanel(
                         Text(
                             text = detail,
                             style = MonoSpecStyle,
-                            color = Color(0xFF8B93A3),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -179,7 +180,7 @@ internal fun BatchQueueProgressPanel(
                 Text(
                     text = "+${displayItems.size - 8} more items",
                     style = MonoBadgeStyle,
-                    color = Color(0xFF8B93A3)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

@@ -33,7 +33,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -88,8 +87,8 @@ fun BatchExportBottomSheet(
             if (!batchState.isRunning) onDismiss()
         },
         sheetState = sheetState,
-        containerColor = Color(0xFF101319),
-        contentColor = Color(0xFFF3F4F6)
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
@@ -111,7 +110,7 @@ fun BatchExportBottomSheet(
                         text = stringResource(R.string.batch_export_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = stringResource(R.string.batch_export_subtitle, queuedItems.size),
@@ -126,12 +125,12 @@ fun BatchExportBottomSheet(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.action_close),
-                        tint = Color(0xFF9AA2B1)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF232936))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             ExportPresetSelectorRow(
                 activePreset = activePreset,

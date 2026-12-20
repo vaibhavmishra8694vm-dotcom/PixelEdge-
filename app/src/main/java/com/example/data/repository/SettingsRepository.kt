@@ -4,6 +4,7 @@ import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPreferences
 import com.example.data.local.SettingsDataStore
 import com.example.domain.model.AppSettings
+import com.example.domain.model.AppThemeMode
 import com.example.domain.model.GallerySortOrder
 import kotlinx.coroutines.flow.Flow
 
@@ -20,6 +21,14 @@ class SettingsRepository(
 
     suspend fun updateGridColumns(columns: Int) {
         settingsDataStore.setGridColumns(columns)
+    }
+
+    suspend fun updateThemeMode(themeMode: AppThemeMode) {
+        settingsDataStore.setThemeMode(themeMode)
+    }
+
+    suspend fun incrementGestureHintUseCount() {
+        settingsDataStore.incrementGestureHintUseCount()
     }
 
     suspend fun saveExportPreferences(presetId: String?, options: ExportOptions) {

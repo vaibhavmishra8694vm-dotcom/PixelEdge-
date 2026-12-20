@@ -48,6 +48,16 @@ enum class EditorActiveSheet {
 }
 
 /**
+ * Active Snapseed-style single-row horizontal strip docked directly above the 3-tab bottom bar.
+ */
+enum class EditorBottomStripTab {
+    NONE,
+    STYLES,
+    TOOLS,
+    EXPORT
+}
+
+/**
  * Primary single-finger interaction mode over the full-screen canvas.
  * - [TUNE]: Vertical swipe switches active tool parameter; horizontal swipe adjusts value live.
  * - [INSPECT]: Single-finger drag pans across the canvas (2-finger pinch-zoom works in BOTH modes).
@@ -203,7 +213,8 @@ data class EditorUiState(
     val lastSavedDraftAtMillis: Long = 0L,
     val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState(),
     val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState(),
-    val rawDecodeProgress: RawDecodeProgress? = null
+    val rawDecodeProgress: RawDecodeProgress? = null,
+    val gestureHintUseCount: Int = 0
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->

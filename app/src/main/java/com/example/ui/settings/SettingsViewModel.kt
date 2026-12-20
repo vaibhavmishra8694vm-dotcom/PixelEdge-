@@ -20,6 +20,7 @@ import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
 import com.example.domain.model.AppSettings
+import com.example.domain.model.AppThemeMode
 import com.example.domain.model.GallerySortOrder
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,6 +136,12 @@ class SettingsViewModel(
     fun updateGridColumns(columns: Int) {
         viewModelScope.launch {
             settingsRepository.updateGridColumns(columns)
+        }
+    }
+
+    fun updateThemeMode(themeMode: AppThemeMode) {
+        viewModelScope.launch {
+            settingsRepository.updateThemeMode(themeMode)
         }
     }
 

@@ -56,6 +56,7 @@ import com.example.R
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import kotlin.math.roundToInt
 
@@ -73,7 +74,8 @@ internal fun SubjectMaskControlsRow(
     onJumpToTool: (MaskToolMode) -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val rubyColor = Color(0xFFFF4D6D)
+    val studioColors = LocalStudioColors.current
+    val rubyColor = studioColors.maskRuby
     val effectiveTarget = component?.target ?: activeTarget
 
     if (isGenerating) {
@@ -122,7 +124,7 @@ internal fun SubjectMaskControlsRow(
         icon = Icons.Rounded.Landscape,
         label = stringResource(R.string.editor_mask_subject_target_bg),
         highlighted = effectiveTarget == SubjectMaskTarget.BACKGROUND,
-        highlightColor = Color(0xFF38BDF8),
+        highlightColor = studioColors.maskCyan,
         onClick = { onSelectTarget(SubjectMaskTarget.BACKGROUND) },
         modifier = Modifier.testTag("mask_subject_target_background")
     )
@@ -131,7 +133,7 @@ internal fun SubjectMaskControlsRow(
         icon = Icons.Rounded.Cloud,
         label = stringResource(R.string.editor_mask_subject_target_sky),
         highlighted = effectiveTarget == SubjectMaskTarget.SKY,
-        highlightColor = Color(0xFF60A5FA),
+        highlightColor = studioColors.maskSky,
         onClick = { onSelectTarget(SubjectMaskTarget.SKY) },
         modifier = Modifier.testTag("mask_subject_target_sky")
     )
@@ -147,13 +149,13 @@ internal fun SubjectMaskControlsRow(
         }
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xFF171C27),
+            color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(
                 1.dp,
                 when {
-                    component.isFallback -> Color(0xFFF59E0B)
+                    component.isFallback -> studioColors.warning
                     component.usedMlModel -> accent
-                    else -> Color(0xFF2E3646)
+                    else -> MaterialTheme.colorScheme.outlineVariant
                 }
             ),
             modifier = Modifier.testTag("mask_subject_confidence_badge")
@@ -162,9 +164,9 @@ internal fun SubjectMaskControlsRow(
                 text = statusText,
                 style = MonoBadgeStyle,
                 color = when {
-                    component.isFallback -> Color(0xFFF59E0B)
+                    component.isFallback -> studioColors.warning
                     component.usedMlModel -> accent
-                    else -> Color(0xFF9AA2B1)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -195,7 +197,7 @@ internal fun SubjectMaskControlsRow(
         icon = Icons.Outlined.AutoFixNormal,
         label = stringResource(R.string.editor_mask_subject_erase),
         highlighted = false,
-        highlightColor = Color(0xFF38BDF8),
+        highlightColor = studioColors.maskCyan,
         onClick = { onJumpToTool(MaskToolMode.ERASER) },
         modifier = Modifier.testTag("mask_subject_jump_eraser")
     )
@@ -230,10 +232,11 @@ internal fun EditorMaskToolStrip(
         mutableStateOf(activeTool in secondaryTools)
     }
 
+    val studioColors = LocalStudioColors.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF151922),
-        border = BorderStroke(1.dp, Color(0xFF283040)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .widthIn(max = 580.dp)
             .fillMaxWidth()
@@ -266,7 +269,7 @@ internal fun EditorMaskToolStrip(
                     icon = Icons.Rounded.Landscape,
                     label = stringResource(R.string.editor_mask_tool_background),
                     selected = activeTool == MaskToolMode.BACKGROUND,
-                    activeColor = Color(0xFF38BDF8),
+                    activeColor = studioColors.maskCyan,
                     onClick = { onSelectTool(MaskToolMode.BACKGROUND) },
                     modifier = Modifier
                         .widthIn(min = 58.dp)
@@ -276,7 +279,7 @@ internal fun EditorMaskToolStrip(
                     icon = Icons.Rounded.Cloud,
                     label = stringResource(R.string.editor_mask_tool_sky),
                     selected = activeTool == MaskToolMode.SKY,
-                    activeColor = Color(0xFF60A5FA),
+                    activeColor = studioColors.maskSky,
                     onClick = { onSelectTool(MaskToolMode.SKY) },
                     modifier = Modifier
                         .widthIn(min = 58.dp)
@@ -308,7 +311,7 @@ internal fun EditorMaskToolStrip(
                         if (showMoreTools) R.string.editor_less_toggle else R.string.editor_more_toggle
                     ),
                     selected = showMoreTools,
-                    activeColor = Color(0xFFCBD2DF),
+                    activeColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = { showMoreTools = !showMoreTools },
                     modifier = Modifier
                         .widthIn(min = 58.dp)
@@ -338,7 +341,7 @@ internal fun EditorMaskToolStrip(
                         icon = Icons.Outlined.AutoFixNormal,
                         label = stringResource(R.string.editor_mask_tool_eraser),
                         selected = activeTool == MaskToolMode.ERASER,
-                        activeColor = Color(0xFF38BDF8),
+                        activeColor = studioColors.maskCyan,
                         onClick = { onSelectTool(MaskToolMode.ERASER) },
                         modifier = Modifier
                             .widthIn(min = 60.dp)
@@ -358,7 +361,7 @@ internal fun EditorMaskToolStrip(
                         icon = Icons.Rounded.Colorize,
                         label = stringResource(R.string.editor_mask_tool_color),
                         selected = activeTool == MaskToolMode.COLOR_RANGE,
-                        activeColor = Color(0xFF38BDF8),
+                        activeColor = studioColors.maskCyan,
                         onClick = { onSelectTool(MaskToolMode.COLOR_RANGE) },
                         modifier = Modifier
                             .widthIn(min = 60.dp)
@@ -402,13 +405,13 @@ internal fun MaskToolTabButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) activeColor else Color(0xFFD1D5DB),
+            tint = if (selected) activeColor else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(20.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (selected) activeColor else Color(0xFFB5BDCB),
+            color = if (selected) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -426,14 +429,14 @@ internal fun MaskMicroPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) accentColor.copy(alpha = 0.22f) else Color(0xCC161B26),
-        border = BorderStroke(1.dp, if (selected) accentColor else Color(0xFF2E3646)),
+        color = if (selected) accentColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (selected) accentColor else Color(0xFFC5CCD9),
+            color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
         )
     }
@@ -451,8 +454,8 @@ internal fun MaskIconPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = if (highlighted) highlightColor.copy(alpha = 0.22f) else Color(0xCC161B26),
-        border = BorderStroke(1.dp, if (highlighted) highlightColor else Color(0xFF2E3646)),
+        color = if (highlighted) highlightColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (highlighted) highlightColor else MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Row(
@@ -463,13 +466,13 @@ internal fun MaskIconPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (highlighted) highlightColor else Color(0xFFD1D5DB),
+                tint = if (highlighted) highlightColor else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (highlighted) highlightColor else Color(0xFFD1D5DB),
+                color = if (highlighted) highlightColor else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
         }
@@ -487,7 +490,7 @@ internal fun MaskValueStepper(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFF171C27))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -504,7 +507,7 @@ internal fun MaskValueStepper(
             Icon(
                 imageVector = Icons.Rounded.Remove,
                 contentDescription = stringResource(R.string.action_decrease_param, label),
-                tint = Color(0xFFD1D5DB),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
         }
@@ -515,13 +518,13 @@ internal fun MaskValueStepper(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF8B94A6),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
             Text(
                 text = valueText,
                 style = MonoBadgeStyle,
-                color = Color(0xFFF3F4F6),
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
         }
@@ -537,7 +540,7 @@ internal fun MaskValueStepper(
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = stringResource(R.string.action_increase_param, label),
-                tint = Color(0xFFD1D5DB),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
         }

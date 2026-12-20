@@ -67,9 +67,22 @@ data class ExifSummary(
         ).distinct().joinToString(" ").ifEmpty { null }
 }
 
+enum class AppThemeMode(val key: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromKey(key: String?): AppThemeMode =
+            entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
 data class AppSettings(
     val defaultSortOrder: GallerySortOrder = GallerySortOrder.DATE_MODIFIED_DESC,
-    val gridColumns: Int = AppConstants.DEFAULT_GRID_COLUMNS
+    val gridColumns: Int = AppConstants.DEFAULT_GRID_COLUMNS,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val gestureHintUseCount: Int = 0
 )
 
 enum class MediaPermissionState {

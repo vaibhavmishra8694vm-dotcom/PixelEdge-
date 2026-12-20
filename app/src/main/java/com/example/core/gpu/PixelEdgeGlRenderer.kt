@@ -81,6 +81,12 @@ class PixelEdgeGlRenderer(
     private var viewportPanPixelsY: Float = 0f
     @Volatile
     private var surfaceSupportsWideP3: Boolean = false
+    @Volatile
+    private var clearRed: Float = 0.027f
+    @Volatile
+    private var clearGreen: Float = 0.031f
+    @Volatile
+    private var clearBlue: Float = 0.039f
 
     private var viewportWidth: Int = 1
     private var viewportHeight: Int = 1
@@ -177,6 +183,16 @@ class PixelEdgeGlRenderer(
         surfaceSupportsWideP3 = enabled
     }
 
+    /**
+     * Updates the GL clear color for the empty area around the photo so the canvas follows
+     * the active Light/Dark UI theme. Image shaders and photo colors are never affected.
+     */
+    fun setCanvasBackgroundColor(red: Float, green: Float, blue: Float) {
+        clearRed = red.coerceIn(0f, 1f)
+        clearGreen = green.coerceIn(0f, 1f)
+        clearBlue = blue.coerceIn(0f, 1f)
+    }
+
     fun updateMemoryBudget(budget: TileMemoryBudget) {
         fboPool.updateBudgets(
             newMaxCapacity = budget.maxCachedFbos.coerceAtLeast(3),
@@ -200,7 +216,7 @@ class PixelEdgeGlRenderer(
         contextActive.set(true)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glClearColor(0.027f, 0.031f, 0.039f, 1f)
+        GLES30.glClearColor(clearRed, clearGreen, clearBlue, 1f)
 
         val p1 = GlShaderProgram.compileAndLink(
             label = "SceneLinearPass1",
@@ -275,6 +291,7 @@ class PixelEdgeGlRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val startNs = SystemClock.elapsedRealtimeNanos()
+        GLES30.glClearColor(clearRed, clearGreen, clearBlue, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         val p1 = pass1Program ?: return

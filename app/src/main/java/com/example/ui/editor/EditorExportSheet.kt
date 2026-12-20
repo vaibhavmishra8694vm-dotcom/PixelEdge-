@@ -39,7 +39,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +55,7 @@ import com.example.core.imaging.ExportPlanner
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportProgressState
 import com.example.core.imaging.ExportScaleMode
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 import java.util.Locale
@@ -139,7 +139,7 @@ fun EditorExportSheet(
                         text = stringResource(R.string.editor_export_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = stringResource(
@@ -167,12 +167,12 @@ fun EditorExportSheet(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.action_close),
-                        tint = Color(0xFF9AA2B1)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF232936))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             ExportPresetSelectorRow(
                 activePreset = activePreset,
@@ -396,14 +396,15 @@ private fun ExportStatusCard(
     state: ExportProgressState,
     onCancel: () -> Unit
 ) {
+    val studioColors = LocalStudioColors.current
     val borderColor = when (state.phase) {
-        ExportPhase.COMPLETE -> Color(0xFF22C55E)
+        ExportPhase.COMPLETE -> studioColors.success
         ExportPhase.ERROR -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
     }
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF161B24),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -427,7 +428,7 @@ private fun ExportStatusCard(
                         ExportPhase.COMPLETE -> Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF22C55E),
+                            tint = studioColors.success,
                             modifier = Modifier.size(18.dp)
                         )
                         ExportPhase.ERROR -> Icon(
@@ -459,7 +460,7 @@ private fun ExportStatusCard(
                     Text(
                         text = message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFF3F4F6)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 

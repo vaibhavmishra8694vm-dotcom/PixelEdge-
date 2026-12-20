@@ -37,6 +37,7 @@ import com.example.core.imaging.HealingEngine
 import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.SelectiveControlPoint
 import com.example.core.imaging.SelectivePointsNodeParams
+import com.example.ui.theme.LocalStudioColors
 import kotlin.math.hypot
 
 private enum class SelectiveTouchAction {
@@ -81,6 +82,9 @@ fun EditorSelectiveOverlay(
     val haptic = LocalHapticFeedback.current
     val textMeasurer = rememberTextMeasurer()
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
+    val photoScrim = studioColors.photoScrim
+    val photoOnScrim = studioColors.photoOnScrim
 
     var isResizingRadius by remember { mutableStateOf(false) }
 
@@ -436,11 +440,11 @@ fun EditorSelectiveOverlay(
                 if (isSelected) {
                     val spatialRadiusPx = (pt.radius * unitPx)
                         .coerceAtLeast(with(density) { 24.dp.toPx() })
-                    val ringColor = if (pt.isEnabled) accent else Color(0xFF9CA3AF)
+                    val ringColor = if (pt.isEnabled) accent else photoOnScrim.copy(alpha = 0.6f)
 
                     // Spatial extent circle
                     drawCircle(
-                        color = Color(0x66000000),
+                        color = photoScrim.copy(alpha = 0.5f),
                         radius = spatialRadiusPx,
                         center = center,
                         style = Stroke(width = thinStroke + 1.5f, pathEffect = dashEffect)
@@ -455,12 +459,12 @@ fun EditorSelectiveOverlay(
                     // Resize knob on right edge of radius ring
                     val handlePos = Offset(cx + spatialRadiusPx, cy)
                     drawCircle(
-                        color = Color(0xDD0D1016),
+                        color = photoScrim.copy(alpha = 0.9f),
                         radius = knobRadiusPx,
                         center = handlePos
                     )
                     drawCircle(
-                        color = if (isResizingRadius) Color.White else ringColor,
+                        color = if (isResizingRadius) photoOnScrim else ringColor,
                         radius = knobRadiusPx,
                         center = handlePos,
                         style = Stroke(width = activeStroke)
@@ -470,7 +474,7 @@ fun EditorSelectiveOverlay(
                 val r = if (isSelected) pinRadiusPx else smallPinRadiusPx
                 // Outer dark contrast halo
                 drawCircle(
-                    color = Color(0xCC0B0E14),
+                    color = photoScrim.copy(alpha = 0.85f),
                     radius = r + 2f,
                     center = center
                 )
@@ -492,7 +496,7 @@ fun EditorSelectiveOverlay(
                 }
                 // Inner dark pill background + numbered pin index
                 drawCircle(
-                    color = Color(0xE011141B),
+                    color = photoScrim.copy(alpha = 0.92f),
                     radius = r - with(density) { 2.dp.toPx() },
                     center = center
                 )
@@ -502,7 +506,7 @@ fun EditorSelectiveOverlay(
                     style = TextStyle(
                         fontSize = if (isSelected) 11.sp else 9.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (pt.isEnabled) Color.White else Color(0xFF9CA3AF)
+                        color = if (pt.isEnabled) photoOnScrim else photoOnScrim.copy(alpha = 0.6f)
                     )
                 )
                 drawText(

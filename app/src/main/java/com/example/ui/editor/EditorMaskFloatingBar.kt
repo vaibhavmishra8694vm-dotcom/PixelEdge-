@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -50,6 +49,7 @@ import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
 import androidx.compose.foundation.verticalScroll
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -95,7 +95,8 @@ fun EditorMaskFloatingBar(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val rubyColor = Color(0xFFFF4D6D)
+    val studioColors = LocalStudioColors.current
+    val rubyColor = studioColors.maskRuby
     val maskStack = selectedNode.effectiveMaskStack()
     val components = maskStack?.components.orEmpty()
     val activeComponent = maskStack?.findComponent(selectedComponentId) ?: components.lastOrNull()
@@ -110,7 +111,7 @@ fun EditorMaskFloatingBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF11141B))
+            .background(MaterialTheme.colorScheme.surface)
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .displayCutoutPadding()
@@ -122,8 +123,8 @@ fun EditorMaskFloatingBar(
         // Row 1: Context controls
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = Color(0xE011151E),
-            border = BorderStroke(1.dp, Color(0xFF283040)),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .widthIn(max = 580.dp)
                 .fillMaxWidth()
@@ -185,14 +186,14 @@ fun EditorMaskFloatingBar(
                             modifier = Modifier
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF1A202D)),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(previewDotDp)
                                     .clip(CircleShape)
-                                    .background(if (activeTool == MaskToolMode.ERASER) Color(0xFF38BDF8) else rubyColor)
+                                    .background(if (activeTool == MaskToolMode.ERASER) studioColors.maskCyan else rubyColor)
                             )
                         }
                         MaskValueStepper(
@@ -321,7 +322,7 @@ fun EditorMaskFloatingBar(
                     MaskMicroPill(
                         label = readableLabel,
                         selected = selected,
-                        accentColor = if (comp.isEnabled) accent else Color(0xFF6B7280),
+                        accentColor = if (comp.isEnabled) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         onClick = { onSelectComponent(comp.id) },
                         modifier = Modifier.testTag("mask_comp_chip_${comp.id}")
                     )
@@ -329,8 +330,8 @@ fun EditorMaskFloatingBar(
                 Surface(
                     onClick = onAddComponent,
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0xD9151922),
-                    border = BorderStroke(1.dp, Color(0xFF334155)),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("mask_add_component_button")
@@ -342,7 +343,7 @@ fun EditorMaskFloatingBar(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = stringResource(R.string.editor_mask_add_component),
-                            tint = Color(0xFFE5E7EB),
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -387,13 +388,13 @@ fun EditorMaskFloatingBar(
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = stringResource(R.string.editor_mask_done),
-                            tint = Color(0xFF07080A),
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = stringResource(R.string.editor_mask_done),
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFF07080A)
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }

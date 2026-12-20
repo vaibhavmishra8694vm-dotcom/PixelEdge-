@@ -458,8 +458,8 @@ sealed interface MaskComponent {
             id = id.ifBlank { "mask_subj" },
             label = label.ifBlank { target.displayName },
             opacity = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f,
-            maskWidth = maskWidth.coerceIn(8, 256),
-            maskHeight = maskHeight.coerceIn(8, 256),
+            maskWidth = maskWidth.coerceIn(8, 512),
+            maskHeight = maskHeight.coerceIn(8, 512),
             confidence = if (confidence.isFinite()) confidence.coerceIn(0f, 1f) else 0f
         )
 

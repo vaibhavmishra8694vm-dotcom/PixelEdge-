@@ -46,6 +46,7 @@ import com.example.core.imaging.ExportHistoryRecord
 import com.example.core.imaging.ExportMetadataMode
 import com.example.core.imaging.ExportPlanner
 import com.example.core.imaging.ExportPresetProfile
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 
@@ -65,8 +66,8 @@ internal fun ExportPresetSelectorRow(
             if (activePreset == null) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFF212633),
-                    border = BorderStroke(1.dp, Color(0xFF333B4D))
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
                         text = stringResource(R.string.editor_export_preset_custom),
@@ -92,8 +93,8 @@ internal fun ExportPresetSelectorRow(
                     onClick = { onSelectPreset(preset) },
                     enabled = enabled,
                     shape = RoundedCornerShape(12.dp),
-                    color = if (selected) accent.copy(alpha = 0.16f) else Color(0xFF171B24),
-                    border = BorderStroke(1.dp, if (selected) accent else Color(0xFF282E3B)),
+                    color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("export_preset_${preset.id}")
@@ -106,13 +107,13 @@ internal fun ExportPresetSelectorRow(
                             text = preset.shortLabel,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color(0xFFF3F4F6) else Color(0xFFD1D5DB),
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
                         Text(
                             text = preset.subtitle,
                             style = MonoBadgeStyle,
-                            color = if (selected) accent else Color(0xFF7D8699),
+                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
                     }
@@ -161,7 +162,7 @@ internal fun ExportMetadataModeSelector(
                 else -> stringResource(R.string.editor_export_exif_unsupported)
             },
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF8B93A3)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -172,12 +173,13 @@ internal fun ExportHistorySection(
     onClearHistory: () -> Unit,
     onOpenDiagnostics: (() -> Unit)? = null
 ) {
+    val studioColors = LocalStudioColors.current
     var expanded by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF151922),
-        border = BorderStroke(1.dp, Color(0xFF242A36)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("export_history_card")
@@ -210,12 +212,12 @@ internal fun ExportHistorySection(
                         Text(
                             text = "${stringResource(R.string.editor_export_history_title)} (${history.size})",
                             style = MonoBadgeStyle,
-                            color = Color(0xFFD1D5DB)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Icon(
                             imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
-                            tint = Color(0xFF8B93A3),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -244,7 +246,7 @@ internal fun ExportHistorySection(
                     ) {
                         Text(
                             text = stringResource(R.string.editor_export_history_clear),
-                            color = Color(0xFF9AA2B1)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -255,7 +257,7 @@ internal fun ExportHistorySection(
                     Text(
                         text = stringResource(R.string.editor_export_history_empty),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF7D8699),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                 } else {
@@ -277,9 +279,9 @@ internal fun ExportHistorySection(
                                     else -> Icons.Rounded.Block
                                 }
                                 val tint = when (record.status) {
-                                    BatchExportItemStatus.SUCCEEDED -> Color(0xFF22C55E)
+                                    BatchExportItemStatus.SUCCEEDED -> studioColors.success
                                     BatchExportItemStatus.FAILED -> MaterialTheme.colorScheme.error
-                                    else -> Color(0xFF9AA2B1)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                                 Icon(
                                     imageVector = icon,
@@ -291,7 +293,7 @@ internal fun ExportHistorySection(
                                     Text(
                                         text = record.outputDisplayName,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFE5E7EB),
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -304,7 +306,7 @@ internal fun ExportHistorySection(
                                     Text(
                                         text = detail,
                                         style = MonoSpecStyle,
-                                        color = Color(0xFF8B93A3),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -323,7 +325,7 @@ internal fun ExportSectionLabel(text: String) {
     Text(
         text = text,
         style = MonoBadgeStyle,
-        color = Color(0xFF9AA2B1)
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
@@ -341,8 +343,8 @@ internal fun ExportChoiceChip(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) accent.copy(alpha = 0.16f) else Color(0xFF171B24),
-        border = BorderStroke(1.dp, if (selected) accent else Color(0xFF282E3B)),
+        color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Column(
@@ -354,14 +356,14 @@ internal fun ExportChoiceChip(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) Color(0xFFF3F4F6) else Color(0xFFD1D5DB),
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = sublabel,
                 style = MonoBadgeStyle,
-                color = if (selected) accent else Color(0xFF7D8699),
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -382,8 +384,8 @@ internal fun ExportSwitchRow(
         onClick = { if (enabled) onCheckedChange(!checked) },
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF151922),
-        border = BorderStroke(1.dp, Color(0xFF242A36)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -405,12 +407,12 @@ internal fun ExportSwitchRow(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    color = if (enabled) Color(0xFFF3F4F6) else Color(0xFF6B7280)
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8B93A3)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.SelectivePointsNodeParams
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 
 /**
@@ -56,6 +57,7 @@ fun EditorSelectiveQuickBar(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
     val safeIndex = if (selectedPointIndex in params.points.indices) {
         selectedPointIndex
     } else {
@@ -65,8 +67,8 @@ fun EditorSelectiveQuickBar(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xDC11151E),
-        border = BorderStroke(1.dp, Color(0xFF283040)),
+        color = studioColors.overlaySurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .widthIn(max = 560.dp)
             .fillMaxWidth()
@@ -84,7 +86,7 @@ fun EditorSelectiveQuickBar(
                 Text(
                     text = stringResource(R.string.editor_selective_no_pins),
                     style = MonoBadgeStyle,
-                    color = Color(0xFF9AA2B1),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             } else {
@@ -99,13 +101,13 @@ fun EditorSelectiveQuickBar(
                     Surface(
                         onClick = { onSelectPoint(idx) },
                         shape = RoundedCornerShape(999.dp),
-                        color = if (isSelected) accent.copy(alpha = 0.22f) else Color(0xCC161B26),
+                        color = if (isSelected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(
                             1.dp,
                             when {
                                 isSelected -> accent
-                                pt.isEnabled -> Color(0xFF2E3646)
-                                else -> Color(0xFF232833)
+                                pt.isEnabled -> MaterialTheme.colorScheme.outlineVariant
+                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             }
                         ),
                         modifier = Modifier
@@ -121,7 +123,7 @@ fun EditorSelectiveQuickBar(
                                 modifier = Modifier
                                     .size(9.dp)
                                     .clip(CircleShape)
-                                    .background(if (pt.isEnabled) swatch else Color(0xFF4B5563))
+                                    .background(if (pt.isEnabled) swatch else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                             )
                             Text(
                                 text = "P${idx + 1}",
@@ -130,8 +132,8 @@ fun EditorSelectiveQuickBar(
                                 ),
                                 color = when {
                                     isSelected -> accent
-                                    pt.isEnabled -> Color(0xFFE5E7EB)
-                                    else -> Color(0xFF6B7280)
+                                    pt.isEnabled -> MaterialTheme.colorScheme.onSurface
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                 }
                             )
                         }
@@ -143,10 +145,10 @@ fun EditorSelectiveQuickBar(
                 Surface(
                     onClick = { onTogglePointEnabled(safeIndex) },
                     shape = RoundedCornerShape(999.dp),
-                    color = if (selectedPoint.isEnabled) accent.copy(alpha = 0.16f) else Color(0xCC161B26),
+                    color = if (selectedPoint.isEnabled) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(
                         1.dp,
-                        if (selectedPoint.isEnabled) accent else Color(0xFF2E3646)
+                        if (selectedPoint.isEnabled) accent else MaterialTheme.colorScheme.outlineVariant
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -160,7 +162,7 @@ fun EditorSelectiveQuickBar(
                         Icon(
                             imageVector = Icons.Rounded.PowerSettingsNew,
                             contentDescription = stringResource(R.string.editor_selective_toggle_pin),
-                            tint = if (selectedPoint.isEnabled) accent else Color(0xFF9AA2B1),
+                            tint = if (selectedPoint.isEnabled) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -170,7 +172,7 @@ fun EditorSelectiveQuickBar(
                                 stringResource(R.string.editor_selective_bypass)
                             },
                             style = MonoBadgeStyle,
-                            color = if (selectedPoint.isEnabled) accent else Color(0xFF9AA2B1)
+                            color = if (selectedPoint.isEnabled) accent else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -179,7 +181,7 @@ fun EditorSelectiveQuickBar(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(Color(0xFF171C27))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable(onClick = onDuplicateSelected)
                         .testTag("selective_duplicate_button"),
                     contentAlignment = Alignment.Center
@@ -187,7 +189,7 @@ fun EditorSelectiveQuickBar(
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
                         contentDescription = stringResource(R.string.editor_selective_duplicate),
-                        tint = Color(0xFFE5E7EB),
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -196,7 +198,7 @@ fun EditorSelectiveQuickBar(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(Color(0xFF171C27))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable(onClick = onDeleteSelected)
                         .testTag("selective_delete_button"),
                     contentAlignment = Alignment.Center
@@ -213,8 +215,8 @@ fun EditorSelectiveQuickBar(
             Surface(
                 onClick = onTogglePins,
                 shape = RoundedCornerShape(999.dp),
-                color = if (showPins) accent.copy(alpha = 0.22f) else Color(0xCC161B26),
-                border = BorderStroke(1.dp, if (showPins) accent else Color(0xFF2E3646)),
+                color = if (showPins) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, if (showPins) accent else MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("selective_pins_visibility_button")
@@ -227,13 +229,13 @@ fun EditorSelectiveQuickBar(
                     Icon(
                         imageVector = if (showPins) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                         contentDescription = stringResource(R.string.editor_selective_pins),
-                        tint = if (showPins) accent else Color(0xFFD1D5DB),
+                        tint = if (showPins) accent else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = stringResource(R.string.editor_selective_pins),
                         style = MonoBadgeStyle,
-                        color = if (showPins) accent else Color(0xFFD1D5DB)
+                        color = if (showPins) accent else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.imaging.HealMode
 import com.example.core.imaging.HealingNodeParams
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import kotlin.math.roundToInt
 
@@ -61,6 +62,7 @@ fun EditorHealingQuickBar(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
     val brush = params.brush
     val spotCount = params.strokes.size
 
@@ -74,8 +76,8 @@ fun EditorHealingQuickBar(
         // Row 1: Heal / Clone mode toggle, Spot count badge, Delete Spot, Pins visibility
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xCC0D1017),
-            border = BorderStroke(1.dp, Color(0x33FFFFFF))
+            color = studioColors.overlaySurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
                 modifier = Modifier
@@ -96,7 +98,7 @@ fun EditorHealingQuickBar(
                     icon = Icons.Rounded.ContentCopy,
                     label = stringResource(R.string.editor_heal_mode_clone),
                     active = brush.mode == HealMode.CLONE,
-                    activeColor = Color(0xFF38BDF8),
+                    activeColor = studioColors.maskCyan,
                     onClick = { onSelectMode(HealMode.CLONE) },
                     tag = "heal_mode_clone_button"
                 )
@@ -108,7 +110,7 @@ fun EditorHealingQuickBar(
                         stringResource(R.string.editor_heal_spot_plural, spotCount)
                     },
                     style = MonoBadgeStyle,
-                    color = if (spotCount > 0) Color(0xFFE5E7EB) else Color(0xFF7B8394),
+                    color = if (spotCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .padding(horizontal = 6.dp)
                         .testTag("heal_spot_count_badge")
@@ -129,7 +131,7 @@ fun EditorHealingQuickBar(
                     icon = if (showPins) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                     label = stringResource(R.string.editor_heal_pins),
                     active = showPins,
-                    activeColor = Color(0xFFF59E0B),
+                    activeColor = studioColors.warning,
                     onClick = onTogglePins,
                     tag = "heal_toggle_pins_button"
                 )
@@ -139,8 +141,8 @@ fun EditorHealingQuickBar(
         // Row 2: Compact Size, Feather, and Opacity steppers with live size dot preview
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xCC0D1017),
-            border = BorderStroke(1.dp, Color(0x33FFFFFF))
+            color = studioColors.overlaySurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
                 modifier = Modifier
@@ -160,7 +162,7 @@ fun EditorHealingQuickBar(
                         modifier = Modifier
                             .size(dotDp)
                             .clip(CircleShape)
-                            .background(if (brush.mode == HealMode.CLONE) Color(0xFF38BDF8) else accent)
+                            .background(if (brush.mode == HealMode.CLONE) studioColors.maskCyan else accent)
                     )
                 }
 
@@ -217,13 +219,13 @@ private fun HealModeChip(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) activeColor else Color(0xFFE5E7EB),
+                tint = if (active) activeColor else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
                 style = MonoBadgeStyle,
-                color = if (active) Color.White else Color(0xFFB5BDCB)
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -247,14 +249,14 @@ private fun BrushStepperControl(
                 .minimumInteractiveComponentSize()
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(Color(0x22FFFFFF))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickable(onClick = onDecrement)
                 .testTag("${tagPrefix}_dec")
         ) {
             Icon(
                 imageVector = Icons.Rounded.Remove,
                 contentDescription = stringResource(R.string.action_decrease_param, label),
-                tint = Color(0xFFE5E7EB),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -265,12 +267,12 @@ private fun BrushStepperControl(
             Text(
                 text = label,
                 style = MonoBadgeStyle,
-                color = Color(0xFF9AA2B1)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = valueText,
                 style = MonoBadgeStyle,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
         Box(
@@ -279,14 +281,14 @@ private fun BrushStepperControl(
                 .minimumInteractiveComponentSize()
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(Color(0x22FFFFFF))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickable(onClick = onIncrement)
                 .testTag("${tagPrefix}_inc")
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = stringResource(R.string.action_increase_param, label),
-                tint = Color(0xFFE5E7EB),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(15.dp)
             )
         }

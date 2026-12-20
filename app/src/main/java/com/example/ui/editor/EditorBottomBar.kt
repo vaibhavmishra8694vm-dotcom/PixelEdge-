@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,11 +50,14 @@ fun EditorCompactBottomBar(
     onOpenStyles: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenExport: () -> Unit,
+    onExpandToolGrid: () -> Unit = {},
+    showToolsExpandCaret: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = Color(0xFF0D1016),
-        contentColor = Color(0xFFF3F4F6),
+        color = colorScheme.surfaceContainerLowest,
+        contentColor = colorScheme.onSurface,
         modifier = modifier
             .fillMaxWidth()
             .testTag("editor_compact_bottom_bar")
@@ -65,7 +69,7 @@ fun EditorCompactBottomBar(
                 .displayCutoutPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            HorizontalDivider(color = Color(0xFF202633))
+            HorizontalDivider(color = colorScheme.outlineVariant)
             Row(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
@@ -84,15 +88,39 @@ fun EditorCompactBottomBar(
                         .weight(1f)
                         .testTag("editor_quick_looks_button")
                 )
-                EditorBottomTabButton(
-                    icon = Icons.Rounded.Tune,
-                    label = stringResource(R.string.editor_tab_tools),
-                    selected = isToolsSelected,
-                    onClick = onOpenTools,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("editor_quick_tools_button")
-                )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EditorBottomTabButton(
+                        icon = Icons.Rounded.Tune,
+                        label = stringResource(R.string.editor_tab_tools),
+                        selected = isToolsSelected,
+                        onClick = onOpenTools,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_quick_tools_button")
+                    )
+                    if (showToolsExpandCaret) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onExpandToolGrid)
+                                .padding(top = 0.dp)
+                                .testTag("editor_tools_expand_caret"),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.editor_tools_expand),
+                                tint = if (isToolsSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
                 EditorBottomTabButton(
                     icon = Icons.Outlined.Download,
                     label = stringResource(R.string.editor_tab_export),
@@ -116,7 +144,7 @@ private fun EditorBottomTabButton(
     modifier: Modifier = Modifier
 ) {
     val activeTint = MaterialTheme.colorScheme.primary
-    val contentColor = if (selected) activeTint else Color(0xFFCBD2DF)
+    val contentColor = if (selected) activeTint else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()

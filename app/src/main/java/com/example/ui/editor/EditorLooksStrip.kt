@@ -25,10 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ImportExport
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -60,6 +60,7 @@ import com.example.core.imaging.LookPreviewSwatch
 import com.example.core.imaging.StudioLookCatalog
 import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.StudioLookPreset
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
 import java.util.Locale
@@ -85,13 +86,14 @@ fun EditorLooksStrip(
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val accent = colorScheme.primary
     val visibleLooks = remember(selectedCategory, customPresets) {
         StudioLookCatalog.filterLooks(customPresets = customPresets, category = selectedCategory)
     }
 
     Surface(
-        color = Color(0xFF11141B),
+        color = colorScheme.surfaceContainerLow,
         modifier = modifier
             .fillMaxWidth()
             .testTag("editor_looks_strip")
@@ -115,7 +117,7 @@ fun EditorLooksStrip(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Palette,
+                        imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(18.dp)
@@ -123,7 +125,7 @@ fun EditorLooksStrip(
                     Text(
                         text = activeLook?.lookName ?: stringResource(R.string.editor_looks_title),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFFF3F4F6),
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -170,7 +172,7 @@ fun EditorLooksStrip(
                         Icon(
                             imageVector = Icons.Rounded.ImportExport,
                             contentDescription = stringResource(R.string.editor_looks_pack_backup),
-                            tint = Color(0xFF9AA2B1),
+                            tint = colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -183,7 +185,7 @@ fun EditorLooksStrip(
                             Icon(
                                 imageVector = Icons.Outlined.RestartAlt,
                                 contentDescription = stringResource(R.string.editor_looks_reset),
-                                tint = Color(0xFF9AA2B1),
+                                tint = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -205,13 +207,13 @@ fun EditorLooksStrip(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
-                                tint = Color(0xFF0A0D12),
+                                tint = colorScheme.onPrimary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = stringResource(R.string.editor_looks_done),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFF0A0D12)
+                                color = colorScheme.onPrimary
                             )
                         }
                     }
@@ -243,15 +245,15 @@ fun EditorLooksStrip(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accent.copy(alpha = 0.22f),
-                            selectedLabelColor = Color(0xFFF9FAFB),
-                            containerColor = Color(0xFF171B25),
-                            labelColor = Color(0xFF9AA2B1)
+                            selectedContainerColor = accent.copy(alpha = 0.18f),
+                            selectedLabelColor = colorScheme.onSurface,
+                            containerColor = colorScheme.surfaceContainer,
+                            labelColor = colorScheme.onSurfaceVariant
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
-                            borderColor = Color(0xFF283040),
+                            borderColor = colorScheme.outlineVariant,
                             selectedBorderColor = accent.copy(alpha = 0.7f)
                         ),
                         modifier = Modifier
@@ -271,7 +273,7 @@ fun EditorLooksStrip(
                     Text(
                         text = stringResource(R.string.editor_looks_strength),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF9AA2B1)
+                        color = colorScheme.onSurfaceVariant
                     )
                     Slider(
                         value = activeLook.strength.coerceIn(
@@ -283,7 +285,7 @@ fun EditorLooksStrip(
                         colors = SliderDefaults.colors(
                             thumbColor = accent,
                             activeTrackColor = accent,
-                            inactiveTrackColor = Color(0xFF2A3140)
+                            inactiveTrackColor = colorScheme.surfaceContainerHighest
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -292,7 +294,7 @@ fun EditorLooksStrip(
                     Surface(
                         onClick = { onStrengthChange(StudioLookEngine.DEFAULT_LOOK_STRENGTH) },
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF1A202C),
+                        color = colorScheme.surfaceContainerHigh,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
@@ -316,7 +318,7 @@ fun EditorLooksStrip(
                     Text(
                         text = stringResource(R.string.editor_looks_empty_custom),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF8B94A6),
+                        color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -357,11 +359,12 @@ private fun LookNeutralCard(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val accent = colorScheme.primary
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) accent.copy(alpha = 0.2f) else Color(0xFF171B24),
-        border = BorderStroke(1.dp, if (isSelected) accent else Color(0xFF282F3D)),
+        color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
         modifier = Modifier
             .width(84.dp)
             .minimumInteractiveComponentSize()
@@ -381,21 +384,25 @@ private fun LookNeutralCard(
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF222733), Color(0xFF6B7280), Color(0xFFE5E7EB))
+                            colors = listOf(
+                                colorScheme.outline,
+                                colorScheme.onSurfaceVariant,
+                                colorScheme.surfaceContainerHighest
+                            )
                         )
                     )
             )
             Text(
                 text = stringResource(R.string.editor_looks_none),
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isSelected) accent else Color(0xFFF3F4F6),
+                color = if (isSelected) accent else colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = stringResource(R.string.editor_look_raw_tag),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF8B94A6),
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
         }
@@ -409,11 +416,13 @@ private fun LookPresetCard(
     onClick: () -> Unit,
     onManageCustom: (() -> Unit)?
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
+    val accent = colorScheme.primary
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) accent.copy(alpha = 0.22f) else Color(0xFF171B24),
-        border = BorderStroke(1.dp, if (isSelected) accent else Color(0xFF282F3D)),
+        color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
         modifier = Modifier
             .width(106.dp)
             .minimumInteractiveComponentSize()
@@ -434,7 +443,7 @@ private fun LookPresetCard(
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     ),
-                    color = if (isSelected) Color(0xFFF9FAFB) else Color(0xFFE5E7EB),
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -445,7 +454,7 @@ private fun LookPresetCard(
                         stringResource(R.string.editor_look_custom_tag)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (!look.isBuiltIn) Color(0xFF38BDF8) else Color(0xFF8B94A6),
+                    color = if (!look.isBuiltIn) studioColors.maskCyan else colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
@@ -460,13 +469,13 @@ private fun LookPresetCard(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(Color(0xB80A0D12)),
+                            .background(studioColors.photoScrim),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = stringResource(R.string.editor_looks_manage_desc),
-                            tint = Color(0xFFF3F4F6),
+                            tint = studioColors.photoOnScrim,
                             modifier = Modifier.size(15.dp)
                         )
                     }

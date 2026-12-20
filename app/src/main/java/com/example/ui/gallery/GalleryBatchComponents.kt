@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 
 /**
@@ -46,6 +47,7 @@ fun GalleryBatchSelectionBar(
     onBatchExport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val studioColors = LocalStudioColors.current
     Surface(
         modifier = modifier
             .widthIn(max = 580.dp)
@@ -53,7 +55,7 @@ fun GalleryBatchSelectionBar(
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("gallery_batch_selection_bar"),
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xEE131720),
+        color = studioColors.overlaySurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
@@ -68,7 +70,7 @@ fun GalleryBatchSelectionBar(
                     text = stringResource(R.string.gallery_selected_count, selectedCount),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFF3F4F6)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = recipeLabel ?: "Per-photo drafts",
@@ -76,7 +78,7 @@ fun GalleryBatchSelectionBar(
                     color = if (recipeLabel != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        Color(0xFF9AA2B1)
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -91,7 +93,7 @@ fun GalleryBatchSelectionBar(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_close),
-                        tint = Color(0xFF9AA2B1)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

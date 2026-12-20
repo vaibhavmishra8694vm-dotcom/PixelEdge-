@@ -54,7 +54,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Thin orchestration facade exposing [uiState] and [effects] while delegating domain logic to
@@ -251,7 +253,12 @@ class EditorViewModel(
         aiRestoreController = aiRestoreController,
         exitLooksMode = lookPresetController::exitLooksMode,
         exitMaskMode = maskController::exitMaskMode,
-        syncHistoryToUiState = ::syncHistoryToUiState
+        syncHistoryToUiState = ::syncHistoryToUiState,
+        onGestureUsed = {
+            viewModelScope.launch {
+                settingsRepository.incrementGestureHintUseCount()
+            }
+        }
     )
 
     private val previewLoader = EditorPreviewLoader(
@@ -280,6 +287,11 @@ class EditorViewModel(
         exportController.startObserving()
         lookPresetController.startObserving()
         aiRestoreController.startObserving()
+        viewModelScope.launch {
+            settingsRepository.settings.collectLatest { appSettings ->
+                _uiState.update { it.copy(gestureHintUseCount = appSettings.gestureHintUseCount) }
+            }
+        }
         loadFullResolutionPreview()
     }
 

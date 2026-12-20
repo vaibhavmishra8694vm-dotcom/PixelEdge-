@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -89,6 +90,7 @@ internal fun NodeMasksSection(
     onClearMask: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
     val hasComponents = maskStack != null && !maskStack.isEmpty
     var showMoreMasks by remember { mutableStateOf(false) }
 
@@ -106,7 +108,7 @@ internal fun NodeMasksSection(
             Text(
                 text = "${node.label} • ${stringResource(R.string.editor_layers_masks_section)}",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = if (hasComponents) Color(0xFF38BDF8) else Color(0xFF9AA2B1),
+                color = if (hasComponents) studioColors.maskCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -207,12 +209,12 @@ internal fun NodeMasksSection(
                     if (showMoreMasks) R.string.editor_less_toggle else R.string.editor_more_toggle
                 ),
                 style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF9AA2B1)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Icon(
                 imageVector = if (showMoreMasks) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = null,
-                tint = Color(0xFF9AA2B1),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -273,7 +275,7 @@ internal fun NodeMasksSection(
                         Text(
                             text = maskStack.refinement.summaryBadge(),
                             style = MonoBadgeStyle,
-                            color = Color(0xFFE5E7EB),
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -297,8 +299,8 @@ internal fun NodeMasksSection(
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFF171B24),
-                    border = BorderStroke(1.dp, Color(0xFF282F3D))
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -321,7 +323,7 @@ internal fun NodeMasksSection(
                         Text(
                             text = "${stringResource(R.string.editor_mask_opacity)} ${(maskStack.clampedOpacity * 100f).roundToInt()}%",
                             style = MonoBadgeStyle,
-                            color = Color(0xFFE5E7EB)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         IconButton(
                             onClick = { onAdjustGlobalOpacity(+0.10f) },
@@ -363,7 +365,7 @@ internal fun NodeMasksSection(
             Text(
                 text = stringResource(R.string.editor_layers_mask_empty_hint),
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF8B94A6)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -404,10 +406,14 @@ private fun MaskComponentLayerRow(
         }
     }
 
+    val studioColors = LocalStudioColors.current
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF171B24),
-        border = BorderStroke(1.dp, if (component.isEnabled) Color(0xFF2D3546) else Color(0xFF1F2430)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (component.isEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -425,7 +431,7 @@ private fun MaskComponentLayerRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (component.isEnabled) Color(0xFF38BDF8) else Color(0xFF4B5563),
+                tint = if (component.isEnabled) studioColors.maskCyan else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 modifier = Modifier.size(18.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -436,7 +442,7 @@ private fun MaskComponentLayerRow(
                     Text(
                         text = component.label,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (component.isEnabled) Color(0xFFF3F4F6) else Color(0xFF6B7280),
+                        color = if (component.isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -444,7 +450,7 @@ private fun MaskComponentLayerRow(
                         onClick = onCycleCombine,
                         shape = RoundedCornerShape(6.dp),
                         color = if (component.combineMode == MaskCombineMode.SUBTRACT) {
-                            Color(0x33FF4D6D)
+                            studioColors.maskRuby.copy(alpha = 0.18f)
                         } else {
                             accent.copy(alpha = 0.18f)
                         },
@@ -455,7 +461,7 @@ private fun MaskComponentLayerRow(
                         Text(
                             text = component.combineMode.shortLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (component.combineMode == MaskCombineMode.SUBTRACT) Color(0xFFFF4D6D) else accent,
+                            color = if (component.combineMode == MaskCombineMode.SUBTRACT) studioColors.maskRuby else accent,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -463,7 +469,7 @@ private fun MaskComponentLayerRow(
                 Text(
                     text = if (component.inverted) "$subtitle • Inv" else subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8B94A6),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -475,7 +481,7 @@ private fun MaskComponentLayerRow(
                 Icon(
                     imageVector = if (component.isEnabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                     contentDescription = stringResource(R.string.editor_layers_mask_toggle),
-                    tint = if (component.isEnabled) Color(0xFFE5E7EB) else Color(0xFF4B5563),
+                    tint = if (component.isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -486,7 +492,7 @@ private fun MaskComponentLayerRow(
                 Icon(
                     imageVector = Icons.Rounded.InvertColors,
                     contentDescription = stringResource(R.string.editor_mask_invert),
-                    tint = if (component.inverted) accent else Color(0xFF8B94A6),
+                    tint = if (component.inverted) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -497,7 +503,7 @@ private fun MaskComponentLayerRow(
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
                     contentDescription = stringResource(R.string.editor_layers_mask_duplicate),
-                    tint = Color(0xFF9AA2B1),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -528,8 +534,8 @@ private fun BigMaskActionCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) accent.copy(alpha = 0.20f) else Color(0xFF171B24),
-        border = BorderStroke(1.dp, if (selected) accent else Color(0xFF2B3242)),
+        color = if (selected) accent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Row(
@@ -542,7 +548,7 @@ private fun BigMaskActionCard(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) accent else Color(0xFFE5E7EB),
+                tint = if (selected) accent else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(20.dp)
             )
             Text(
@@ -550,7 +556,7 @@ private fun BigMaskActionCard(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                 ),
-                color = if (selected) accent else Color(0xFFF3F4F6),
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 1
             )

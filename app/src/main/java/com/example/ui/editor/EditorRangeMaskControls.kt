@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskEngine
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -195,8 +196,8 @@ fun ColorRangeMaskControls(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xFF171C27),
-            border = BorderStroke(1.dp, Color(0xFF334155))
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -212,7 +213,7 @@ fun ColorRangeMaskControls(
                 Icon(
                     imageVector = Icons.Rounded.Colorize,
                     contentDescription = stringResource(R.string.editor_mask_color_sample),
-                    tint = Color(0xFFE5E7EB),
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -262,15 +263,17 @@ private fun TonalWindowPreviewBar(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val studioColors = LocalStudioColors.current
+    val midTone = studioColors.swatchBlack.copy(alpha = 0.5f)
     Surface(
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, Color(0xFF334155)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
         Canvas(modifier = Modifier) {
             drawRect(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF0A0C10), Color(0xFF6B7280), Color(0xFFF3F4F6))
+                    colors = listOf(studioColors.swatchBlack, midTone, studioColors.swatchWhite)
                 )
             )
             val loStart = (comp.minLuminance - comp.lowFeather).coerceIn(0f, 1f) * size.width
@@ -314,14 +317,14 @@ private fun RangePresetPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) accentColor.copy(alpha = 0.22f) else Color(0xCC161B26),
-        border = BorderStroke(1.dp, if (selected) accentColor else Color(0xFF2E3646)),
+        color = if (selected) accentColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
             style = MonoBadgeStyle,
-            color = if (selected) accentColor else Color(0xFFC5CCD9),
+            color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
         )
     }
@@ -338,7 +341,7 @@ private fun RangeValueStepper(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFF171C27))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -355,7 +358,7 @@ private fun RangeValueStepper(
             Icon(
                 imageVector = Icons.Rounded.Remove,
                 contentDescription = stringResource(R.string.action_decrease_param, label),
-                tint = Color(0xFFD1D5DB),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
         }
@@ -366,13 +369,13 @@ private fun RangeValueStepper(
             Text(
                 text = label,
                 style = MonoBadgeStyle,
-                color = Color(0xFF8B94A6),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
             Text(
                 text = valueText,
                 style = MonoBadgeStyle,
-                color = Color(0xFFF3F4F6),
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
         }
@@ -388,7 +391,7 @@ private fun RangeValueStepper(
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = stringResource(R.string.action_increase_param, label),
-                tint = Color(0xFFD1D5DB),
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
         }

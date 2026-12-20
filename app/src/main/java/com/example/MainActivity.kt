@@ -10,6 +10,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.AppSettings
+import com.example.domain.model.AppThemeMode
 import com.example.ui.navigation.PixelEdgeApp
 import com.example.ui.theme.PixelEdgeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +43,16 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            PixelEdgeTheme {
+            val settings by appContainer.settingsRepository.settings
+                .collectAsStateWithLifecycle(initialValue = AppSettings())
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (settings.themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            PixelEdgeTheme(darkTheme = darkTheme) {
                 PixelEdgeApp(
                     container = appContainer,
                     incomingExternalUriFlow = incomingExternalUri.asStateFlow(),

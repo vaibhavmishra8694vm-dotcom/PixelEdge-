@@ -69,6 +69,7 @@ import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.StudioLookPackCodec
 import com.example.core.imaging.ColorSpaceManager
 import com.example.core.ml.DeviceHardwareProfile
+import com.example.domain.model.AppThemeMode
 import com.example.ui.editor.PresetImportConflictDialog
 import com.example.ui.gallery.SortOrderBottomSheet
 import com.example.ui.gallery.labelResId
@@ -174,6 +175,40 @@ fun SettingsScreen(
                             style = MonoBadgeStyle,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
                         )
+                    }
+                }
+
+                SettingsSectionCard(title = stringResource(R.string.settings_section_appearance)) {
+                    Text(
+                        text = stringResource(R.string.settings_theme_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(spacing.sm))
+
+                    val themeOptions = listOf(
+                        AppThemeMode.SYSTEM to R.string.settings_theme_system,
+                        AppThemeMode.LIGHT to R.string.settings_theme_light,
+                        AppThemeMode.DARK to R.string.settings_theme_dark
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_theme_selector")
+                    ) {
+                        themeOptions.forEachIndexed { index, (mode, labelRes) ->
+                            SegmentedButton(
+                                selected = uiState.settings.themeMode == mode,
+                                onClick = { viewModel.updateThemeMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = themeOptions.size),
+                                modifier = Modifier.testTag("settings_theme_${mode.key}")
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
                     }
                 }
 

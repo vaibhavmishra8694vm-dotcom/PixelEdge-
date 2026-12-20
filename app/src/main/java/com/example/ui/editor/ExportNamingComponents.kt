@@ -65,8 +65,8 @@ internal fun ExportNamingAndFolderSection(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF151922),
-        border = BorderStroke(1.dp, Color(0xFF242A36)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("export_naming_card")
@@ -102,7 +102,7 @@ internal fun ExportNamingAndFolderSection(
                             Text(
                                 text = stringResource(R.string.editor_export_naming_section),
                                 style = MonoBadgeStyle,
-                                color = Color(0xFFD1D5DB)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Pictures/${cleanNaming.outputSubfolder}/$previewFile",
@@ -117,7 +117,7 @@ internal fun ExportNamingAndFolderSection(
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        tint = Color(0xFF8B93A3),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -146,8 +146,8 @@ internal fun ExportNamingAndFolderSection(
                                 },
                                 enabled = enabled,
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (selected) accent.copy(alpha = 0.16f) else Color(0xFF101319),
-                                border = BorderStroke(1.dp, if (selected) accent else Color(0xFF282E3B)),
+                                color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("export_naming_template_${tpl.id}")
@@ -156,7 +156,7 @@ internal fun ExportNamingAndFolderSection(
                                     text = tpl.shortLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) Color(0xFFF3F4F6) else Color(0xFFB4BCCB),
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
@@ -207,7 +207,7 @@ internal fun ExportNamingAndFolderSection(
                         Text(
                             text = stringResource(R.string.editor_export_naming_sequence),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD1D5DB),
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
                         Switch(
@@ -238,7 +238,7 @@ internal fun ExportNamingAndFolderSection(
                             Text(
                                 text = stringResource(R.string.editor_export_naming_folder),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFFD1D5DB)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
@@ -257,8 +257,8 @@ internal fun ExportNamingAndFolderSection(
                                     },
                                     enabled = enabled,
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) accent.copy(alpha = 0.16f) else Color(0xFF101319),
-                                    border = BorderStroke(1.dp, if (selected) accent else Color(0xFF282E3B)),
+                                    color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("export_subfolder_preset_${preset.replace('/', '_').lowercase()}")
@@ -266,7 +266,7 @@ internal fun ExportNamingAndFolderSection(
                                     Text(
                                         text = preset,
                                         style = MonoBadgeStyle,
-                                        color = if (selected) accent else Color(0xFFB4BCCB),
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                                     )
                                 }
@@ -299,12 +299,12 @@ internal fun ExportNamingAndFolderSection(
 
 @Composable
 private fun namingFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = Color(0xFF101319),
-    unfocusedContainerColor = Color(0xFF101319),
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = Color(0xFF282E3B),
-    focusedTextColor = Color(0xFFF3F4F6),
-    unfocusedTextColor = Color(0xFFE5E7EB),
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
     focusedLabelColor = MaterialTheme.colorScheme.primary,
-    unfocusedLabelColor = Color(0xFF8B93A3)
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
 )

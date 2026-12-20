@@ -25,9 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.ai.AiRestorationParams
@@ -36,13 +36,16 @@ import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HealingNodeParams
+import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.core.imaging.StudioLookCatalog
 import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.raw.RawDecodePath
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.MonoSpecStyle
 
 @Composable
 internal fun BoxScope.EditorTopStatusHud(
@@ -169,65 +172,13 @@ internal fun BoxScope.EditorTopStatusHud(
                 }
             }
         } else {
-            val showParamOrLookPill = (!uiState.isMaskEditingMode && uiState.isLooksMode &&
-                currentGraph.activeLook != null &&
-                (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging)) ||
-                ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) &&
-                    selectedNode != null &&
-                    activeSpec != null &&
-                    (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging))
-
+            val studioColors = LocalStudioColors.current
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (!uiState.isMaskEditingMode && uiState.isLooksMode) {
-                    val activeLook = currentGraph.activeLook
-                    AnimatedVisibility(
-                        visible = activeLook != null &&
-                            (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging),
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        if (activeLook != null) {
-                            EditorFloatingLookPill(
-                                lookName = activeLook.lookName,
-                                strength = activeLook.strength,
-                                isDragging = uiState.gestureOverlay.isDragging,
-                                onResetStrength = {
-                                    viewModel.adjustActiveLookStrength(StudioLookEngine.DEFAULT_LOOK_STRENGTH)
-                                }
-                            )
-                        }
-                    }
-                } else if ((!uiState.isMaskEditingMode || isMaskRefineSwipeMode) && selectedNode != null && activeSpec != null) {
-                    val activeVal = EditorGestureEngine.readParamValue(
-                        node = selectedNode,
-                        spec = activeSpec,
-                        curveChannel = uiState.selectedCurveChannel,
-                        selectivePointIndex = uiState.selectedSelectivePointIndex
-                    )
-                    AnimatedVisibility(
-                        visible = uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        EditorFloatingParamPill(
-                            node = selectedNode,
-                            spec = activeSpec,
-                            value = activeVal,
-                            isDragging = uiState.gestureOverlay.isDragging,
-                            onResetParam = if (isMaskRefineSwipeMode) {
-                                viewModel::resetActiveMaskRefinement
-                            } else {
-                                viewModel::resetActiveParameter
-                            }
-                        )
-                    }
-                }
-
                 AnimatedVisibility(
-                    visible = uiState.recoveryBanner.visible && !showParamOrLookPill,
+                    visible = uiState.recoveryBanner.visible,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -242,24 +193,23 @@ internal fun BoxScope.EditorTopStatusHud(
                 val rawPath = readyCanvas?.descriptor?.rawDecodePath ?: RawDecodePath.STANDARD
                 if (readyCanvas != null &&
                     rawPath != RawDecodePath.STANDARD &&
-                    !showParamOrLookPill &&
                     !uiState.recoveryBanner.visible
                 ) {
                     val isLinear = rawPath.isLinearRaw
                     val container = if (isLinear) {
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
                     } else {
-                        Color(0xD93B2A14)
+                        studioColors.warningContainer
                     }
                     val border = if (isLinear) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                     } else {
-                        Color(0xFFF59E0B).copy(alpha = 0.7f)
+                        studioColors.warning.copy(alpha = 0.7f)
                     }
                     val contentColor = if (isLinear) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        Color(0xFFFBBF24)
+                        studioColors.warning
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -279,6 +229,166 @@ internal fun BoxScope.EditorTopStatusHud(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Active parameter/look readout rendered cleanly ABOVE the photo (never overlapping the image)
+ * whenever the user is dragging or recently changed a parameter.
+ */
+@Composable
+internal fun EditorActiveParamHudBar(
+    uiState: EditorUiState,
+    currentGraph: EditGraph,
+    selectedNode: EditNode?,
+    activeSpec: AdjustableParamSpec?,
+    isMaskRefineSwipeMode: Boolean,
+    viewModel: EditorViewModel,
+    modifier: Modifier = Modifier
+) {
+    val activeLook = currentGraph.activeLook
+    val showLookPill = !uiState.isMaskEditingMode && uiState.isLooksMode &&
+        activeLook != null && (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging)
+    val showParamPill = (!uiState.isMaskEditingMode || isMaskRefineSwipeMode) &&
+        !(uiState.isLooksMode && !uiState.isMaskEditingMode) &&
+        selectedNode != null && activeSpec != null &&
+        (uiState.gestureOverlay.showParamHud || uiState.gestureOverlay.isDragging)
+
+    AnimatedVisibility(
+        visible = showLookPill || showParamPill,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (showLookPill && activeLook != null) {
+                EditorFloatingLookPill(
+                    lookName = activeLook.lookName,
+                    strength = activeLook.strength,
+                    isDragging = uiState.gestureOverlay.isDragging,
+                    onResetStrength = {
+                        viewModel.adjustActiveLookStrength(StudioLookEngine.DEFAULT_LOOK_STRENGTH)
+                    }
+                )
+            } else if (showParamPill && selectedNode != null && activeSpec != null) {
+                val activeVal = EditorGestureEngine.readParamValue(
+                    node = selectedNode,
+                    spec = activeSpec,
+                    curveChannel = uiState.selectedCurveChannel,
+                    selectivePointIndex = uiState.selectedSelectivePointIndex
+                )
+                EditorFloatingParamPill(
+                    node = selectedNode,
+                    spec = activeSpec,
+                    value = activeVal,
+                    isDragging = uiState.gestureOverlay.isDragging,
+                    onResetParam = if (isMaskRefineSwipeMode) {
+                        viewModel::resetActiveMaskRefinement
+                    } else {
+                        viewModel::resetActiveParameter
+                    }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hint bar placed BETWEEN the photo and the bottom strip (never overlapping the photo).
+ * Uses normal sans-serif (Inter) font and auto-hides the general gesture hint after 3 uses.
+ */
+@Composable
+internal fun EditorGestureHintBar(
+    uiState: EditorUiState,
+    selectedNode: EditNode?,
+    isHealNodeSelected: Boolean,
+    isSelectiveNodeSelected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val isContextualHint = uiState.isMaskEditingMode ||
+        isHealNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ||
+        isSelectiveNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ||
+        selectedNode?.kind == EditNodeKind.AI_RESTORE && uiState.interactionMode == EditorInteractionMode.TUNE ||
+        EditorGestureEngine.shouldSingleFingerPan(uiState.interactionMode, uiState.viewport)
+    val generalHintStillAllowed = uiState.gestureHintUseCount < 3 && !uiState.gestureOverlay.hasInteractedWithGesture
+    val shouldShow = !uiState.gestureOverlay.isDragging &&
+        !uiState.showTelemetryHud &&
+        (isContextualHint || generalHintStillAllowed)
+
+    AnimatedVisibility(
+        visible = shouldShow,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        val colorScheme = MaterialTheme.colorScheme
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                modifier = Modifier.testTag("editor_gesture_hint")
+            ) {
+                val hintText = when {
+                    uiState.isMaskEditingMode -> when (uiState.activeMaskTool) {
+                        MaskToolMode.RADIAL -> stringResource(R.string.editor_mask_hint_radial)
+                        MaskToolMode.LINEAR -> stringResource(R.string.editor_mask_hint_linear)
+                        MaskToolMode.BRUSH -> stringResource(R.string.editor_mask_hint_brush)
+                        MaskToolMode.ERASER -> stringResource(R.string.editor_mask_hint_eraser)
+                        MaskToolMode.LUMA_RANGE -> stringResource(R.string.editor_mask_hint_luma)
+                        MaskToolMode.COLOR_RANGE -> stringResource(R.string.editor_mask_hint_color)
+                        MaskToolMode.SUBJECT -> {
+                            val activeSeg = selectedNode?.effectiveMaskStack()
+                                ?.findComponent(uiState.selectedMaskComponentId) as? MaskComponent.SubjectSegmentation
+                            when {
+                                activeSeg?.usedMlModel == true -> stringResource(R.string.editor_mask_hint_subject_ml)
+                                activeSeg != null && !activeSeg.needsGeneration -> stringResource(R.string.editor_mask_hint_subject_classic)
+                                else -> stringResource(R.string.editor_mask_hint_subject)
+                            }
+                        }
+                        MaskToolMode.BACKGROUND -> {
+                            val activeSeg = selectedNode?.effectiveMaskStack()
+                                ?.findComponent(uiState.selectedMaskComponentId) as? MaskComponent.SubjectSegmentation
+                            when {
+                                activeSeg?.usedMlModel == true -> stringResource(R.string.editor_mask_hint_background_ml)
+                                activeSeg != null && !activeSeg.needsGeneration -> stringResource(R.string.editor_mask_hint_background_classic)
+                                else -> stringResource(R.string.editor_mask_hint_background)
+                            }
+                        }
+                        MaskToolMode.SKY -> stringResource(R.string.editor_mask_hint_sky)
+                        MaskToolMode.REFINE -> stringResource(R.string.editor_mask_hint_refine)
+                    }
+                    uiState.isLooksMode -> stringResource(R.string.editor_looks_hint)
+                    isHealNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
+                        stringResource(R.string.editor_heal_hint)
+                    isSelectiveNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
+                        stringResource(R.string.editor_selective_hint)
+                    selectedNode?.kind == EditNodeKind.AI_RESTORE && uiState.interactionMode == EditorInteractionMode.TUNE ->
+                        stringResource(R.string.editor_ai_restore_hint)
+                    EditorGestureEngine.shouldSingleFingerPan(
+                        uiState.interactionMode,
+                        uiState.viewport
+                    ) -> stringResource(R.string.editor_inspect_hint)
+                    else -> stringResource(R.string.editor_gesture_hint)
+                }
+                Text(
+                    text = hintText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+                    color = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
             }
         }
     }
@@ -384,56 +494,6 @@ internal fun BoxScope.EditorFloatingBottomControls(
                 scale = uiState.viewport.scale,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
-        }
-
-        AnimatedVisibility(
-            visible = !uiState.gestureOverlay.isDragging &&
-                (uiState.isMaskEditingMode || uiState.isLooksMode || !uiState.gestureOverlay.hasInteractedWithGesture) &&
-                !uiState.showTelemetryHud,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color(0x990D1016),
-                border = BorderStroke(1.dp, Color(0xFF282E3B)),
-                modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .testTag("editor_gesture_hint")
-            ) {
-                val hintText = when {
-                    uiState.isMaskEditingMode -> when (uiState.activeMaskTool) {
-                        MaskToolMode.RADIAL -> stringResource(R.string.editor_mask_hint_radial)
-                        MaskToolMode.LINEAR -> stringResource(R.string.editor_mask_hint_linear)
-                        MaskToolMode.BRUSH -> stringResource(R.string.editor_mask_hint_brush)
-                        MaskToolMode.ERASER -> stringResource(R.string.editor_mask_hint_eraser)
-                        MaskToolMode.LUMA_RANGE -> stringResource(R.string.editor_mask_hint_luma)
-                        MaskToolMode.COLOR_RANGE -> stringResource(R.string.editor_mask_hint_color)
-                        MaskToolMode.SUBJECT -> stringResource(R.string.editor_mask_hint_subject)
-                        MaskToolMode.BACKGROUND -> stringResource(R.string.editor_mask_hint_background)
-                        MaskToolMode.SKY -> stringResource(R.string.editor_mask_hint_sky)
-                        MaskToolMode.REFINE -> stringResource(R.string.editor_mask_hint_refine)
-                    }
-                    uiState.isLooksMode -> stringResource(R.string.editor_looks_hint)
-                    isHealNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
-                        stringResource(R.string.editor_heal_hint)
-                    isSelectiveNodeSelected && uiState.interactionMode == EditorInteractionMode.TUNE ->
-                        stringResource(R.string.editor_selective_hint)
-                    selectedNode?.kind == EditNodeKind.AI_RESTORE && uiState.interactionMode == EditorInteractionMode.TUNE ->
-                        stringResource(R.string.editor_ai_restore_hint)
-                    EditorGestureEngine.shouldSingleFingerPan(
-                        uiState.interactionMode,
-                        uiState.viewport
-                    ) -> stringResource(R.string.editor_inspect_hint)
-                    else -> stringResource(R.string.editor_gesture_hint)
-                }
-                Text(
-                    text = hintText,
-                    style = MonoBadgeStyle,
-                    color = Color(0xFFC5CCD9),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
         }
 
         if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&

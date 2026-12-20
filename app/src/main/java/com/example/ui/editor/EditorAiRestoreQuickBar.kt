@@ -26,7 +26,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.ai.AiRestorationParams
 import com.example.core.ai.AiRestoreMode
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 
@@ -53,13 +53,14 @@ fun EditorAiRestoreQuickBar(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val studioColors = LocalStudioColors.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xE0131720),
+        color = studioColors.overlaySurface,
         border = BorderStroke(
             1.dp,
             if (sessionState.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-            else Color(0xFF2B3242)
+            else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -117,11 +118,11 @@ fun EditorAiRestoreQuickBar(
                         color = if (params.bypassed) {
                             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
                         } else {
-                            Color(0xFF1E2430)
+                            MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (params.bypassed) MaterialTheme.colorScheme.error else Color(0xFF333B4D)
+                            if (params.bypassed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -139,7 +140,7 @@ fun EditorAiRestoreQuickBar(
                                     Icons.Rounded.Visibility
                                 },
                                 contentDescription = stringResource(R.string.editor_ai_restore_bypass),
-                                tint = if (params.bypassed) MaterialTheme.colorScheme.error else Color(0xFFD1D5DB),
+                                tint = if (params.bypassed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -187,13 +188,13 @@ fun EditorAiRestoreQuickBar(
                                 Icon(
                                     imageVector = Icons.Rounded.AutoFixHigh,
                                     contentDescription = stringResource(R.string.editor_ai_restore_run),
-                                    tint = Color(0xFF0A0C10),
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.editor_ai_restore_run),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF0A0C10),
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     maxLines = 1
                                 )
                             }
@@ -225,7 +226,7 @@ fun EditorAiRestoreQuickBar(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (sessionState.isError) MaterialTheme.colorScheme.error else Color(0xFF9AA2B1),
+                    color = if (sessionState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -234,7 +235,7 @@ fun EditorAiRestoreQuickBar(
                     Text(
                         text = stringResource(R.string.editor_ai_restore_face_guard_badge),
                         style = MonoBadgeStyle,
-                        color = Color(0xFFF59E0B),
+                        color = studioColors.warning,
                         maxLines = 1,
                         modifier = Modifier
                             .padding(start = 6.dp)
@@ -247,7 +248,7 @@ fun EditorAiRestoreQuickBar(
                     Text(
                         text = badgeText,
                         style = MonoBadgeStyle,
-                        color = Color(0xFF38BDF8),
+                        color = studioColors.maskCyan,
                         maxLines = 1,
                         modifier = Modifier
                             .padding(start = 6.dp)

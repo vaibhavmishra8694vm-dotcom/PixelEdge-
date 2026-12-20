@@ -37,6 +37,7 @@ import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.MaskToolMode
+import com.example.ui.theme.LocalStudioColors
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -85,8 +86,12 @@ fun EditorMaskOverlay(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
-    val rubyColor = Color(0xFFFF4D6D)
-    val eraserColor = Color(0xFF38BDF8)
+    val studioColors = LocalStudioColors.current
+    val rubyColor = studioColors.maskRuby
+    val eraserColor = studioColors.maskCyan
+    val warningColor = studioColors.warning
+    val photoScrim = studioColors.photoScrim
+    val photoOnScrim = studioColors.photoOnScrim
 
     var liveBrushPoints by remember { mutableStateOf<List<MaskBrushPoint>>(emptyList()) }
     var activeHandle by remember { mutableStateOf(MaskHandleAction.NONE) }
@@ -467,7 +472,7 @@ fun EditorMaskOverlay(
                     rotate(degrees = c.rotationDeg, pivot = center) {
                         // Outer ellipse boundary (0% falloff end)
                         drawOval(
-                            color = Color(0x88000000),
+                            color = photoScrim.copy(alpha = 0.65f),
                             topLeft = Offset(cx - rxPx, cy - ryPx),
                             size = Size(rxPx * 2f, ryPx * 2f),
                             style = Stroke(width = activeStroke + 1.5f)
@@ -483,7 +488,7 @@ fun EditorMaskOverlay(
                             val irx = rxPx * innerScale
                             val iry = ryPx * innerScale
                             drawOval(
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = photoOnScrim.copy(alpha = 0.72f),
                                 topLeft = Offset(cx - irx, cy - iry),
                                 size = Size(irx * 2f, iry * 2f),
                                 style = Stroke(width = thinStroke, pathEffect = dashEffect)
@@ -493,18 +498,18 @@ fun EditorMaskOverlay(
                         val topY = Offset(cx, cy - ryPx)
                         val rotKnob = Offset(cx, cy - ryPx - rotateStemPx)
                         drawLine(
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = photoOnScrim.copy(alpha = 0.85f),
                             start = topY,
                             end = rotKnob,
                             strokeWidth = thinStroke
                         )
                         drawCircle(
-                            color = Color(0xCC0D1016),
+                            color = photoScrim.copy(alpha = 0.88f),
                             radius = knobRadius,
                             center = rotKnob
                         )
                         drawCircle(
-                            color = Color(0xFFF59E0B),
+                            color = warningColor,
                             radius = knobRadius,
                             center = rotKnob,
                             style = Stroke(width = activeStroke)
@@ -514,18 +519,18 @@ fun EditorMaskOverlay(
                         val xHandles = listOf(Offset(cx + rxPx, cy), Offset(cx - rxPx, cy))
                         val yHandles = listOf(Offset(cx, cy + ryPx), Offset(cx, cy - ryPx))
                         xHandles.forEach { pt ->
-                            drawCircle(color = Color(0xDD0D1016), radius = knobRadius, center = pt)
+                            drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = knobRadius, center = pt)
                             drawCircle(
-                                color = if (activeHandle == MaskHandleAction.RADIAL_RADIUS_X) Color.White else primaryLine,
+                                color = if (activeHandle == MaskHandleAction.RADIAL_RADIUS_X) photoOnScrim else primaryLine,
                                 radius = knobRadius,
                                 center = pt,
                                 style = Stroke(width = activeStroke)
                             )
                         }
                         yHandles.forEach { pt ->
-                            drawCircle(color = Color(0xDD0D1016), radius = knobRadius, center = pt)
+                            drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = knobRadius, center = pt)
                             drawCircle(
-                                color = if (activeHandle == MaskHandleAction.RADIAL_RADIUS_Y) Color.White else primaryLine,
+                                color = if (activeHandle == MaskHandleAction.RADIAL_RADIUS_Y) photoOnScrim else primaryLine,
                                 radius = knobRadius,
                                 center = pt,
                                 style = Stroke(width = activeStroke)
@@ -534,7 +539,7 @@ fun EditorMaskOverlay(
                     }
 
                     // Center translation handle
-                    drawCircle(color = Color(0xCC0D1016), radius = centerRadius, center = center)
+                    drawCircle(color = photoScrim.copy(alpha = 0.88f), radius = centerRadius, center = center)
                     drawCircle(
                         color = primaryLine,
                         radius = centerRadius,
@@ -542,7 +547,7 @@ fun EditorMaskOverlay(
                         style = Stroke(width = activeStroke)
                     )
                     drawCircle(
-                        color = Color.White,
+                        color = photoOnScrim,
                         radius = with(density) { 2.5.dp.toPx() },
                         center = center
                     )
@@ -577,7 +582,7 @@ fun EditorMaskOverlay(
                         val p1 = Offset(pt.x - perpX * guideHalfLen, pt.y - perpY * guideHalfLen)
                         val p2 = Offset(pt.x + perpX * guideHalfLen, pt.y + perpY * guideHalfLen)
                         drawLine(
-                            color = if (dashed) Color.White.copy(alpha = 0.55f) else primaryLine.copy(alpha = 0.85f),
+                            color = if (dashed) photoOnScrim.copy(alpha = 0.55f) else primaryLine.copy(alpha = 0.85f),
                             start = p1,
                             end = p2,
                             strokeWidth = if (dashed) thinStroke else activeStroke,
@@ -594,20 +599,20 @@ fun EditorMaskOverlay(
                     )
 
                     // Start (+) handle
-                    drawCircle(color = Color(0xDD0D1016), radius = centerRadius, center = startPt)
+                    drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = centerRadius, center = startPt)
                     drawCircle(color = primaryLine, radius = centerRadius, center = startPt, style = Stroke(width = activeStroke))
                     val cross = with(density) { 4.dp.toPx() }
-                    drawLine(Color.White, Offset(startPt.x - cross, startPt.y), Offset(startPt.x + cross, startPt.y), activeStroke, StrokeCap.Round)
-                    drawLine(Color.White, Offset(startPt.x, startPt.y - cross), Offset(startPt.x, startPt.y + cross), activeStroke, StrokeCap.Round)
+                    drawLine(photoOnScrim, Offset(startPt.x - cross, startPt.y), Offset(startPt.x + cross, startPt.y), activeStroke, StrokeCap.Round)
+                    drawLine(photoOnScrim, Offset(startPt.x, startPt.y - cross), Offset(startPt.x, startPt.y + cross), activeStroke, StrokeCap.Round)
 
                     // Midpoint grip
-                    drawCircle(color = Color(0xDD0D1016), radius = knobRadius, center = midPt)
-                    drawCircle(color = Color.White, radius = knobRadius, center = midPt, style = Stroke(width = thinStroke))
+                    drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = knobRadius, center = midPt)
+                    drawCircle(color = photoOnScrim, radius = knobRadius, center = midPt, style = Stroke(width = thinStroke))
 
                     // End (-) handle
-                    drawCircle(color = Color(0xDD0D1016), radius = centerRadius, center = endPt)
+                    drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = centerRadius, center = endPt)
                     drawCircle(color = rubyColor, radius = centerRadius, center = endPt, style = Stroke(width = activeStroke))
-                    drawLine(Color.White, Offset(endPt.x - cross, endPt.y), Offset(endPt.x + cross, endPt.y), activeStroke, StrokeCap.Round)
+                    drawLine(photoOnScrim, Offset(endPt.x - cross, endPt.y), Offset(endPt.x + cross, endPt.y), activeStroke, StrokeCap.Round)
                 }
 
                 (activeTool == MaskToolMode.BRUSH || activeTool == MaskToolMode.ERASER) &&
@@ -652,13 +657,13 @@ fun EditorMaskOverlay(
                     // Live brush cursor reticle at latest touch point
                     val tip = screenPts.last()
                     drawCircle(
-                        color = Color(0x80000000),
+                        color = photoScrim.copy(alpha = 0.6f),
                         radius = brushRadiusPx + 1.5f,
                         center = tip,
                         style = Stroke(width = activeStroke + 1.5f)
                     )
                     drawCircle(
-                        color = if (isEraser) eraserColor else Color.White,
+                        color = if (isEraser) eraserColor else photoOnScrim,
                         radius = brushRadiusPx,
                         center = tip,
                         style = Stroke(width = activeStroke)
@@ -689,7 +694,7 @@ fun EditorMaskOverlay(
                     val crossArm = with(density) { 6.dp.toPx() }
 
                     // Sample target crosshair
-                    drawCircle(color = Color(0xCC0D1016), radius = reticleRadius + 2f, center = samplePos)
+                    drawCircle(color = photoScrim.copy(alpha = 0.88f), radius = reticleRadius + 2f, center = samplePos)
                     drawCircle(
                         color = swatch,
                         radius = reticleRadius,
@@ -703,13 +708,13 @@ fun EditorMaskOverlay(
                         style = Stroke(width = activeStroke)
                     )
                     drawLine(
-                        color = Color.White,
+                        color = photoOnScrim,
                         start = Offset(samplePos.x - crossArm, samplePos.y),
                         end = Offset(samplePos.x + crossArm, samplePos.y),
                         strokeWidth = thinStroke
                     )
                     drawLine(
-                        color = Color.White,
+                        color = photoOnScrim,
                         start = Offset(samplePos.x, samplePos.y - crossArm),
                         end = Offset(samplePos.x, samplePos.y + crossArm),
                         strokeWidth = thinStroke
@@ -723,10 +728,10 @@ fun EditorMaskOverlay(
                             y = (samplePos.y - loupeOffsetY).coerceAtLeast(48f)
                         )
                         val loupeRadius = with(density) { 22.dp.toPx() }
-                        drawCircle(color = Color(0xE60B0E14), radius = loupeRadius + 4f, center = loupeCenter)
+                        drawCircle(color = photoScrim.copy(alpha = 0.94f), radius = loupeRadius + 4f, center = loupeCenter)
                         drawCircle(color = swatch, radius = loupeRadius, center = loupeCenter)
                         drawCircle(
-                            color = Color.White,
+                            color = photoOnScrim,
                             radius = loupeRadius,
                             center = loupeCenter,
                             style = Stroke(width = activeStroke)

@@ -200,13 +200,57 @@ object ModelTensorCodec {
                     rawMap[i] = rawMap[i].coerceIn(0f, 1f)
                 }
             }
-        } else {
-            // Multi-channel: treat channel 0 as background, channel 1 as foreground (2-class softmax)
+        } else if (cCount == 2) {
+            // 2-channel: treat channel 0 as background, channel 1 as foreground (2-class softmax)
             for (y in 0 until outH) {
                 for (x in 0 until outW) {
                     val bg = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0))
                     val fg = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 1))
                     rawMap[y * outW + x] = sigmoid(fg - bg)
+                }
+            }
+        } else {
+            // Multi-class (e.g., 6-class MediaPipe Selfie Multiclass): channel 0 = background, 1..N-1 = foreground.
+            // Detect whether outputs are already normalized probabilities in [0, 1] or unnormalized logits.
+            var looksLikeLogits = false
+            for (y in 0 until outH) {
+                for (x in 0 until outW) {
+                    var sum = 0f
+                    for (c in 0 until cCount) {
+                        val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, c))
+                        if (v < -0.05f || v > 1.05f) {
+                            looksLikeLogits = true
+                            break
+                        }
+                        sum += v
+                    }
+                    if (!looksLikeLogits && (sum < 0.7f || sum > 1.3f)) {
+                        looksLikeLogits = true
+                    }
+                    if (looksLikeLogits) break
+                }
+                if (looksLikeLogits) break
+            }
+            for (y in 0 until outH) {
+                for (x in 0 until outW) {
+                    val bgProb = if (looksLikeLogits) {
+                        var maxLogit = Float.NEGATIVE_INFINITY
+                        for (c in 0 until cCount) {
+                            val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, c))
+                            if (v > maxLogit) maxLogit = v
+                        }
+                        var expSum = 0.0
+                        for (c in 0 until cCount) {
+                            val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, c))
+                            expSum += exp((v - maxLogit).coerceIn(-30f, 0f).toDouble())
+                        }
+                        val bgLogit = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0))
+                        val bgExp = exp((bgLogit - maxLogit).coerceIn(-30f, 0f).toDouble())
+                        (bgExp / expSum.coerceAtLeast(1e-9)).toFloat()
+                    } else {
+                        sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0)).coerceIn(0f, 1f)
+                    }
+                    rawMap[y * outW + x] = (1f - bgProb).coerceIn(0f, 1f)
                 }
             }
         }

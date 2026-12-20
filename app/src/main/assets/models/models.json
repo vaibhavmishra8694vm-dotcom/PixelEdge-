@@ -56,9 +56,9 @@
     {
       "id": "subject_segmentation",
       "role": "SUBJECT_SEGMENTATION",
-      "displayName": "Subject Segmentation Model",
-      "fileName": "subject_segmentation.tflite",
-      "sha256": "",
+      "displayName": "MediaPipe Selfie Segmenter",
+      "fileName": "selfie_segmenter.tflite",
+      "sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
       "inputShape": [1, 256, 256, 3],
       "outputShape": [1, 256, 256, 1],
       "layout": "NHWC",
@@ -68,14 +68,14 @@
       "normalization": {
         "min": 0.0,
         "max": 1.0,
-        "mean": [0.485, 0.456, 0.406],
-        "std": [0.229, 0.224, 0.225]
+        "mean": [0.0, 0.0, 0.0],
+        "std": [1.0, 1.0, 1.0]
       },
       "channelOrder": "RGB",
       "tileSize": 256,
       "overlap": 0,
       "scale": 1,
-      "maxBytes": 16777216,
+      "maxBytes": 18874368,
       "supportsGpu": true
     }
   ]

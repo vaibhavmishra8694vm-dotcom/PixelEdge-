@@ -35,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -96,12 +95,12 @@ fun EditorMaskSheet(
                 Text(
                     text = stringResource(R.string.editor_mask_title),
                     style = MaterialTheme.typography.titleSmall,
-                    color = Color(0xFFF3F4F6)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = stringResource(R.string.editor_mask_subtitle, selectedNode.label),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8B94A6)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -122,7 +121,7 @@ fun EditorMaskSheet(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_close),
-                        tint = Color(0xFF9AA2B1),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -137,11 +136,11 @@ fun EditorMaskSheet(
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
                         } else {
-                            Color(0xFF171B24)
+                            MaterialTheme.colorScheme.surfaceContainer
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFF282F3D)
+                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -162,19 +161,19 @@ fun EditorMaskSheet(
                             Icon(
                                 imageVector = iconForMaskPreset(preset),
                                 contentDescription = null,
-                                tint = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFFD1D5DB),
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(22.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = preset.displayName,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color(0xFFF3F4F6)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = preset.description,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF8B94A6)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -183,7 +182,7 @@ fun EditorMaskSheet(
             }
 
             if (currentPreset != StudioMaskPreset.NONE) {
-                HorizontalDivider(color = Color(0xFF252B37))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -193,7 +192,7 @@ fun EditorMaskSheet(
                     Text(
                         text = stringResource(R.string.editor_mask_invert),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFF3F4F6)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Switch(
                         checked = isInverted,
@@ -208,7 +207,7 @@ fun EditorMaskSheet(
                     Text(
                         text = stringResource(R.string.editor_mask_feather),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF9AA2B1)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),

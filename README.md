@@ -15,9 +15,17 @@ PixelEdge is a 100% offline Android photo editing studio built with Kotlin, Jetp
   - Non-destructive healing, spot removal, and clone engine
   - Radial, linear, brush, eraser, luminance/color range, and U-Point selective masks with edge-aware refinement and offline subject/background/sky segmentation
   - Built-in looks, custom presets, and `.pxlook.json` / `.pxpack.json` backup/restore
-- **Offline AI Restoration**: Thermal- and battery-aware tiled inference engine (`core/ai`) supporting deblur, denoise, 2x/4x super-resolution, and guarded face/detail restoration within a 100 MB bundled model budget (`92/100 MB` budgeted, single-active-model residency). Uses reflective LiteRT `CompiledModel` loading when `.tflite` weights are packaged, with pure-Kotlin/GLSL DSP fallbacks otherwise.
+- **Offline AI & Subject Segmentation**: Thermal- and battery-aware LiteRT (`2.4.1` `CompiledModel`) runtime (`core/ai`) with GPU → CPU → Classic fallback, strict `TFL3` header, size, and SHA-256 verification driven by `app/src/main/assets/models/models.json`. Bundles Google's official **MediaPipe Selfie Segmenter** (`selfie_segmenter.tflite`, ~244 KB, Apache 2.0) for offline Subject/Background masks refined with joint bilateral upsampling and guided filtering; Sky remains on the classical detector. AI Restore `.tflite` weights are optional and use DSP fallback until packaged.
 - **Full-Resolution Export & Batch Jobs**: Tiled GPU export with format/quality/scale/color-profile presets, EXIF control, custom naming templates, batch export queues, and local export diagnostics history.
 - **Storage & Settings**: Safe cache cleanup (never deletes `.pxe` drafts, snapshots, custom presets, or exported photos), hardware capability probe, and adaptive Material 3 UI.
+
+## Bundled ML Model & License
+
+| Model | Role | Size | SHA-256 | License |
+| --- | --- | --- | --- | --- |
+| `selfie_segmenter.tflite` (MediaPipe Selfie Segmenter, square 256×256) | Subject / Background mask | 249,537 bytes (~244 KB) | `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b` | Apache 2.0 (`app/src/main/assets/licenses/mediapipe_selfie_segmenter_LICENSE.txt`) |
+
+To swap the segmentation model (for example to `selfie_multiclass_256x256.tflite`), place the `.tflite` file under `app/src/main/assets/models/` and update its shape, dtype, normalization, and `sha256` in `app/src/main/assets/models/models.json` — no Kotlin code changes are required.
 
 ## Architecture Overview
 

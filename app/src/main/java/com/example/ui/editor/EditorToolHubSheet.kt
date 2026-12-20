@@ -3,6 +3,7 @@ package com.example.ui.editor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +74,7 @@ import com.example.R
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
+import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import java.util.Locale
 
@@ -217,6 +220,47 @@ object StudioToolCatalog {
         )
     )
 
+    private val stripOrder: List<EditNodeKind> = listOf(
+        EditNodeKind.EXPOSURE_TONE,
+        EditNodeKind.SHARPEN_DETAIL,
+        EditNodeKind.CURVE,
+        EditNodeKind.WHITE_BALANCE,
+        EditNodeKind.COLOR_GRADE_LUT,
+        EditNodeKind.HSL_MIXER,
+        EditNodeKind.SELECTIVE_POINTS,
+        EditNodeKind.HEAL_RETOUCH,
+        EditNodeKind.CROP_TRANSFORM,
+        EditNodeKind.AI_RESTORE
+    )
+
+    val stripTools: List<StudioToolDescriptor> by lazy {
+        val byKind = tools.associateBy { it.kind }
+        val ordered = stripOrder.mapNotNull { byKind[it] }
+        val remainder = tools.filter { it.kind !in stripOrder }
+        ordered + remainder
+    }
+
+    fun stripLabelForKind(kind: EditNodeKind): String = when (kind) {
+        EditNodeKind.EXPOSURE_TONE -> "Tune Image"
+        EditNodeKind.SHARPEN_DETAIL -> "Details"
+        EditNodeKind.CURVE -> "Curves"
+        EditNodeKind.WHITE_BALANCE -> "White Balance"
+        EditNodeKind.COLOR_GRADE_LUT -> "Color Grade"
+        EditNodeKind.HSL_MIXER -> "HSL"
+        EditNodeKind.SELECTIVE_POINTS -> "Selective"
+        EditNodeKind.HEAL_RETOUCH -> "Heal"
+        EditNodeKind.CROP_TRANSFORM -> "Crop"
+        EditNodeKind.AI_RESTORE -> "AI Restore"
+        EditNodeKind.NOISE_REDUCTION -> "Denoise"
+        EditNodeKind.DEHAZE -> "Dehaze"
+        EditNodeKind.CHROMATIC_ABERRATION -> "Lens Fringe"
+        EditNodeKind.BLOOM_GLOW -> "Bloom & Glow"
+        EditNodeKind.HALATION -> "Halation"
+        EditNodeKind.VIGNETTE_OPTICS -> "Vignette"
+        EditNodeKind.FILM_GRAIN -> "Film Grain"
+        else -> tools.firstOrNull { it.kind == kind }?.title ?: kind.displayName
+    }
+
     fun filter(category: ToolHubCategory, query: String): List<StudioToolDescriptor> {
         val needle = query.trim().lowercase(Locale.US)
         return tools.filter { tool ->
@@ -230,7 +274,7 @@ object StudioToolCatalog {
     }
 }
 
-private fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
+internal fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
     EditNodeKind.EXPOSURE_TONE -> Icons.Rounded.Tune
     EditNodeKind.CURVE -> Icons.AutoMirrored.Rounded.ShowChart
     EditNodeKind.WHITE_BALANCE -> Icons.Rounded.WbSunny
@@ -271,26 +315,42 @@ fun EditorToolHubSheet(
 
     var selectedCategory by rememberSaveable { mutableStateOf(ToolHubCategory.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     val filteredTools = remember(selectedCategory, searchQuery) {
         StudioToolCatalog.filter(selectedCategory, searchQuery)
     }
-    val showLooksTile = remember(selectedCategory, searchQuery) {
-        val catOk = selectedCategory == ToolHubCategory.ALL || selectedCategory == ToolHubCategory.STYLE
-        val q = searchQuery.trim().lowercase(Locale.US)
-        val queryOk = q.isEmpty() || "styles looks film style packs presets portra cinestill".contains(q)
-        catOk && queryOk
-    }
+    val colorScheme = MaterialTheme.colorScheme
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag("editor_tool_hub_sheet"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Compact header with title, numeric count, and close button
+        // Compact header with swipe-down-to-close, title, numeric count, and close button
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    var accumDy = 0f
+                    var dismissed = false
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            accumDy = 0f
+                            dismissed = false
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (!dismissed) {
+                                accumDy += dragAmount
+                                if (accumDy > 60f) {
+                                    dismissed = true
+                                    onDismiss()
+                                }
+                            }
+                        }
+                    )
+                },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -301,16 +361,16 @@ fun EditorToolHubSheet(
                 Text(
                     text = stringResource(R.string.editor_tool_hub_title),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFF3F4F6)
+                    color = colorScheme.onSurface
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFF1A1F2B)
+                    color = colorScheme.surfaceContainerHigh
                 ) {
                     Text(
                         text = filteredTools.size.toString(),
                         style = MonoBadgeStyle,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
@@ -321,84 +381,112 @@ fun EditorToolHubSheet(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.action_close),
-                    tint = Color(0xFF9AA2B1),
+                    contentDescription = stringResource(R.string.editor_tools_collapse),
+                    tint = colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        // Compact search + filter chips row
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.editor_tool_search_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8B94A6)
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = Color(0xFF9AA2B1),
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.action_clear_search),
-                            tint = Color(0xFF9AA2B1),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            },
-            textStyle = MaterialTheme.typography.bodySmall,
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = Color(0xFF2B3240),
-                focusedTextColor = Color(0xFFF3F4F6),
-                unfocusedTextColor = Color(0xFFF3F4F6),
-                focusedContainerColor = Color(0xFF171B24),
-                unfocusedContainerColor = Color(0xFF171B24)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("editor_tool_hub_search")
-        )
-
+        // Category chips + collapsed search icon button (expands search field only when tapped)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            ToolHubCategory.entries.forEach { category ->
-                FilterChip(
-                    selected = selectedCategory == category,
-                    onClick = { selectedCategory = category },
-                    label = {
-                        Text(
-                            text = category.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
-                        )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToolHubCategory.entries.forEach { category ->
+                    FilterChip(
+                        selected = selectedCategory == category,
+                        onClick = { selectedCategory = category },
+                        label = {
+                            Text(
+                                text = category.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tool_hub_cat_${category.name.lowercase(Locale.US)}")
+                    )
+                }
+            }
+            IconButton(
+                onClick = {
+                    if (isSearchExpanded && searchQuery.isNotEmpty()) {
+                        searchQuery = ""
+                    }
+                    isSearchExpanded = !isSearchExpanded
+                },
+                modifier = Modifier.testTag("tool_hub_search_toggle")
+            ) {
+                Icon(
+                    imageVector = if (isSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.editor_tools_search_toggle),
+                    tint = if (isSearchExpanded || searchQuery.isNotEmpty()) {
+                        colorScheme.primary
+                    } else {
+                        colorScheme.onSurfaceVariant
                     },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("tool_hub_cat_${category.name.lowercase(Locale.US)}")
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        if (filteredTools.isEmpty() && !showLooksTile) {
+        if (isSearchExpanded) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.editor_tool_search_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_clear_search),
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                textStyle = MaterialTheme.typography.bodySmall,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = colorScheme.outlineVariant,
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
+                    focusedContainerColor = colorScheme.surfaceContainer,
+                    unfocusedContainerColor = colorScheme.surfaceContainer
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_tool_hub_search")
+            )
+        }
+
+        if (filteredTools.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -408,7 +496,7 @@ fun EditorToolHubSheet(
                 Text(
                     text = stringResource(R.string.editor_tool_empty),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8B94A6)
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         } else {
@@ -421,18 +509,6 @@ fun EditorToolHubSheet(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
             ) {
-                if (showLooksTile) {
-                    item(key = "tool_hub_looks_pack") {
-                        LooksHubShortcutTile(
-                            isActive = isLooksActive,
-                            hasAppliedLook = graph.activeLook != null,
-                            onClick = {
-                                onOpenLooks()
-                                onDismiss()
-                            }
-                        )
-                    }
-                }
                 items(filteredTools, key = { it.kind.name }) { tool ->
                     val existingNode = graph.nodes.firstOrNull { it.kind == tool.kind }
                     val isActive = selectedNode?.kind == tool.kind
@@ -456,69 +532,6 @@ fun EditorToolHubSheet(
 }
 
 @Composable
-private fun LooksHubShortcutTile(
-    isActive: Boolean,
-    hasAppliedLook: Boolean,
-    onClick: () -> Unit
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    val bgColor = if (isActive) accent.copy(alpha = 0.20f) else Color(0xFF171B24)
-    val borderColor = if (isActive) accent else Color(0xFF282F3D)
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("tool_hub_item_looks")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 10.dp)
-        ) {
-            if (hasAppliedLook) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 2.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-            }
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Palette,
-                    contentDescription = stringResource(R.string.editor_tab_styles),
-                    tint = if (isActive || hasAppliedLook) accent else Color(0xFFF3F4F6),
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = stringResource(R.string.editor_tab_styles),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = Color(0xFFF3F4F6),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    softWrap = true
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ToolHubGridTile(
     tool: StudioToolDescriptor,
     isActive: Boolean,
@@ -527,9 +540,11 @@ private fun ToolHubGridTile(
     showClassicFilterHint: Boolean = false,
     onClick: () -> Unit
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    val bgColor = if (isActive) accent.copy(alpha = 0.20f) else Color(0xFF171B24)
-    val borderColor = if (isActive) accent else Color(0xFF282F3D)
+    val colorScheme = MaterialTheme.colorScheme
+    val studioColors = LocalStudioColors.current
+    val accent = colorScheme.primary
+    val bgColor = if (isActive) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer
+    val borderColor = if (isActive) accent else colorScheme.outlineVariant
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -555,7 +570,7 @@ private fun ToolHubGridTile(
                         .size(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (hasMask) Color(0xFF38BDF8) else accent
+                            if (hasMask) studioColors.maskCyan else accent
                         )
                 )
             }
@@ -567,7 +582,7 @@ private fun ToolHubGridTile(
                 Icon(
                     imageVector = iconForToolKind(tool.kind),
                     contentDescription = tool.title,
-                    tint = if (isActive) accent else Color(0xFFF3F4F6),
+                    tint = if (isActive) accent else colorScheme.onSurface,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
@@ -577,7 +592,7 @@ private fun ToolHubGridTile(
                         lineHeight = 13.sp,
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
                     ),
-                    color = Color(0xFFF3F4F6),
+                    color = colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     softWrap = true
@@ -589,7 +604,7 @@ private fun ToolHubGridTile(
                             fontSize = 9.5.sp,
                             lineHeight = 11.sp
                         ),
-                        color = Color(0xFF9AA2B1),
+                        color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         softWrap = true
