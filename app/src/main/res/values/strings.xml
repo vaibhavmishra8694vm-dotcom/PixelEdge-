@@ -117,7 +117,7 @@
     <string name="editor_undo">Undo</string>
     <string name="editor_redo">Redo</string>
     <string name="editor_before_after">Compare original</string>
-    <string name="editor_original_badge">ORIGINAL (BEFORE)</string>
+    <string name="editor_original_badge">Original</string>
     <string name="editor_snapshots">Snapshots</string>
     <string name="editor_snapshots_title">Edit Snapshots</string>
     <string name="editor_snapshot_name_hint">Snapshot name (e.g., Warm Film)</string>
@@ -531,4 +531,55 @@
     <string name="editor_simple_layers_mask_label_brush">Brush %1$d</string>
     <string name="editor_simple_layers_mask_label_luma">Luminance %1$d</string>
     <string name="editor_simple_layers_mask_label_color">Color %1$d</string>
+    <string name="editor_simple_layers_mask_label_lasso">Lasso %1$d</string>
+    <string name="editor_simple_layers_mask_label_shape">Shape %1$d</string>
+    <string name="editor_simple_layers_mask_label_wand">Wand %1$d</string>
+
+    <!-- Lasso, Shape & Magic Wand selection mask tools -->
+    <string name="editor_mask_tool_lasso">Lasso</string>
+    <string name="editor_mask_tool_shape">Shape</string>
+    <string name="editor_mask_tool_wand">Wand</string>
+    <string name="editor_layers_mask_lasso">Lasso</string>
+    <string name="editor_layers_mask_shape">Shape</string>
+    <string name="editor_layers_mask_wand">Wand</string>
+    <string name="editor_mask_lasso_freehand">Freehand</string>
+    <string name="editor_mask_lasso_polygon">Polygon</string>
+    <string name="editor_mask_lasso_close">Close</string>
+    <string name="editor_mask_lasso_undo_point">Undo pt</string>
+    <string name="editor_mask_lasso_clear_draft">Clear pts</string>
+    <string name="editor_mask_shape_rect">Rectangle</string>
+    <string name="editor_mask_shape_ellipse">Ellipse</string>
+    <string name="editor_mask_wand_tolerance">Tolerance</string>
+    <string name="editor_mask_wand_contiguous">Contiguous</string>
+    <string name="editor_mask_wand_on">On</string>
+    <string name="editor_mask_wand_off">Off</string>
+    <string name="editor_mask_hint_lasso">Draw a closed outline, or switch to Polygon to tap points</string>
+    <string name="editor_mask_hint_shape">Drag to move, side handles to resize, top knob to rotate</string>
+    <string name="editor_mask_hint_wand">Tap photo to select similar colors • Adjust Tolerance live</string>
+
+    <!-- Optics tool -->
+    <string name="editor_optics_title">Optics</string>
+    <string name="editor_optics_reset">Reset</string>
+    <string name="editor_optics_remove_ca">Remove Chromatic Aberration</string>
+    <string name="editor_optics_remove_ca_analyzing">Analyzing edges for color fringes…</string>
+    <string name="editor_optics_ca_auto_badge">Auto</string>
+    <string name="editor_optics_ca_red_cyan">Red / Cyan</string>
+    <string name="editor_optics_ca_blue_yellow">Blue / Yellow</string>
+    <string name="editor_optics_ca_defringe">Defringe</string>
+    <string name="editor_optics_ca_manual_hint">Fine-tune sliders override automatic values</string>
+    <string name="editor_optics_enable_lens_corrections">Enable Lens Corrections</string>
+    <string name="editor_optics_profile_label">Profile</string>
+    <string name="editor_optics_profile_embedded">Profile: embedded in DNG</string>
+    <string name="editor_optics_profile_none">No lens profile data in this file</string>
+    <string name="editor_optics_profile_jpeg_hint">Phone cameras usually correct JPEGs already.</string>
+    <string name="editor_optics_profile_db_unavailable">Lens profile database: not available offline yet</string>
+    <string name="editor_optics_profile_gain_map_note">GainMap detected (not applied)</string>
+    <string name="editor_optics_distortion">Distortion Correction</string>
+    <string name="editor_optics_vignetting">Vignetting</string>
+    <string name="editor_optics_manual_note">Manual correction</string>
+    <string name="editor_optics_ca_applied_msg">Auto Chromatic Aberration applied</string>
+    <string name="editor_optics_ca_clean_msg">No significant color fringing detected</string>
+    <string name="editor_optics_profile_applied_msg">Embedded DNG lens profile applied</string>
+    <string name="editor_optics_profile_cleared_msg">Embedded DNG lens profile turned off</string>
+    <string name="editor_optics_reset_msg">Optics reset</string>
 </resources>

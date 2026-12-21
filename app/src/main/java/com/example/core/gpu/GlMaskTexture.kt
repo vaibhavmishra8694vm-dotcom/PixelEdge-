@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.SelectionMaskEngine
 import com.example.core.imaging.SubjectSegmentationEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -206,6 +207,155 @@ internal class GlMaskTextureCache(
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
+        lru[key] = BrushTexEntry(texId, w, h)
+        return texId
+    }
+
+    fun acquireLassoMaskTexture(
+        component: MaskComponent.Lasso,
+        width: Int,
+        height: Int,
+        fullImageAspect: Float,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): Int {
+        val clean = component.sanitized()
+        if (clean.points.size < SelectionMaskEngine.MIN_LASSO_POINTS) return getFallbackWhiteTextureId()
+        val w = width.coerceIn(32, 1024)
+        val h = height.coerceIn(32, 1024)
+        var key = MaskEngine.computeLassoFingerprint(clean)
+        key = key * 31L + w.toLong()
+        key = key * 31L + h.toLong()
+        key = key * 31L + fullImageAspect.toBits().toLong()
+        key = key * 31L + uvLeft.toBits().toLong()
+        key = key * 31L + uvTop.toBits().toLong()
+        key = key * 31L + uvWidth.toBits().toLong()
+        key = key * 31L + uvHeight.toBits().toLong()
+        lru[key]?.let { entry ->
+            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) return entry.textureId
+            lru.remove(key)
+        }
+        val alpha = SelectionMaskEngine.rasterizeLassoMask(
+            comp = clean,
+            width = w,
+            height = h,
+            fullImageAspect = fullImageAspect,
+            uvLeft = uvLeft,
+            uvTop = uvTop,
+            uvWidth = uvWidth,
+            uvHeight = uvHeight
+        )
+        return uploadAndCacheAlpha(key, alpha, w, h, preferHalfFloat)
+    }
+
+    fun acquireShapeMaskTexture(
+        component: MaskComponent.Shape,
+        width: Int,
+        height: Int,
+        fullImageAspect: Float,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): Int {
+        val clean = component.sanitized()
+        val w = width.coerceIn(32, 1024)
+        val h = height.coerceIn(32, 1024)
+        var key = MaskEngine.computeShapeFingerprint(clean)
+        key = key * 31L + w.toLong()
+        key = key * 31L + h.toLong()
+        key = key * 31L + fullImageAspect.toBits().toLong()
+        key = key * 31L + uvLeft.toBits().toLong()
+        key = key * 31L + uvTop.toBits().toLong()
+        key = key * 31L + uvWidth.toBits().toLong()
+        key = key * 31L + uvHeight.toBits().toLong()
+        lru[key]?.let { entry ->
+            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) return entry.textureId
+            lru.remove(key)
+        }
+        val alpha = SelectionMaskEngine.rasterizeShapeMask(
+            comp = clean,
+            width = w,
+            height = h,
+            fullImageAspect = fullImageAspect,
+            uvLeft = uvLeft,
+            uvTop = uvTop,
+            uvWidth = uvWidth,
+            uvHeight = uvHeight
+        )
+        return uploadAndCacheAlpha(key, alpha, w, h, preferHalfFloat)
+    }
+
+    fun acquireMagicWandMaskTexture(
+        component: MaskComponent.MagicWand,
+        width: Int,
+        height: Int,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): Int {
+        val clean = component.sanitized()
+        val sourceGrid = clean.decodedAlphaOrNull() ?: return getFallbackWhiteTextureId()
+        val w = width.coerceIn(32, 512)
+        val h = height.coerceIn(32, 512)
+        var key = 0x57414E444D41534BL
+        key = key * 31L + clean.alphaB64.hashCode().toLong()
+        key = key * 31L + clean.maskWidth.toLong()
+        key = key * 31L + clean.maskHeight.toLong()
+        key = key * 31L + w.toLong()
+        key = key * 31L + h.toLong()
+        key = key * 31L + uvLeft.toBits().toLong()
+        key = key * 31L + uvTop.toBits().toLong()
+        key = key * 31L + uvWidth.toBits().toLong()
+        key = key * 31L + uvHeight.toBits().toLong()
+        lru[key]?.let { entry ->
+            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) return entry.textureId
+            lru.remove(key)
+        }
+        val alpha = SubjectSegmentationEngine.sampleTileAlphaGrid(
+            alphaGrid = sourceGrid,
+            gridWidth = clean.maskWidth,
+            gridHeight = clean.maskHeight,
+            targetWidth = w,
+            targetHeight = h,
+            uvLeft = uvLeft,
+            uvTop = uvTop,
+            uvWidth = uvWidth,
+            uvHeight = uvHeight
+        )
+        return uploadAndCacheAlpha(key, alpha, w, h, preferHalfFloat)
+    }
+
+    private fun uploadAndCacheAlpha(
+        key: Long,
+        alphaFloats: FloatArray,
+        w: Int,
+        h: Int,
+        preferHalfFloat: Boolean
+    ): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        if (texId == 0) return getFallbackWhiteTextureId()
+        GLES30.glActiveTexture(SCRATCH_UPLOAD_UNIT)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        val uploadedHalfFloat = preferHalfFloat && tryUploadR16F(alphaFloats, w, h)
+        if (!uploadedHalfFloat) {
+            uploadAsRgba8(alphaFloats, w, h)
+        }
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         lru[key] = BrushTexEntry(texId, w, h)
         return texId
     }

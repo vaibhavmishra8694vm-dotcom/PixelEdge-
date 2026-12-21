@@ -304,6 +304,8 @@ object MaskEngine {
         for (comp in clean.components) {
             if (!comp.isEnabled || comp.opacity <= 0.001f) continue
             if (comp is MaskComponent.BrushLayer && comp.strokes.isEmpty()) continue
+            if (comp is MaskComponent.Lasso && comp.points.size < SelectionMaskEngine.MIN_LASSO_POINTS) continue
+            if (comp is MaskComponent.MagicWand && comp.alphaB64.isBlank()) continue
             val raw = when (comp) {
                 is MaskComponent.RadialGradient -> evaluateRadialWeight(comp, u, v, imageAspect)
                 is MaskComponent.LinearGradient -> evaluateLinearWeight(comp, u, v, imageAspect)
@@ -311,6 +313,16 @@ object MaskEngine {
                 is MaskComponent.LuminanceRange -> evaluateLuminanceRangeWeight(comp, perceptualLuma)
                 is MaskComponent.ColorRange -> evaluateColorRangeWeight(comp, linearR, linearG, linearB)
                 is MaskComponent.SubjectSegmentation -> evaluateSubjectWeight(comp, u, v)
+                is MaskComponent.Lasso -> SelectionMaskEngine.evaluateLassoWeight(comp, u, v, imageAspect)
+                is MaskComponent.Shape -> SelectionMaskEngine.evaluateShapeWeight(comp, u, v, imageAspect)
+                is MaskComponent.MagicWand -> {
+                    val clean = comp.sanitized()
+                    val grid = clean.decodedAlphaOrNull()
+                    val sample = if (grid != null) {
+                        SubjectSegmentationEngine.sampleAtUv(grid, clean.maskWidth, clean.maskHeight, u, v)
+                    } else 0f
+                    if (clean.inverted) 1f - sample else sample
+                }
             }
             val scaled = (raw * comp.opacity).coerceIn(0f, 1f)
             accum = combineWeights(accum, scaled, comp.combineMode, isFirst)
@@ -595,8 +607,49 @@ object MaskEngine {
                     h = mixLong(h, comp.confidence.toBits().toLong())
                     h = mixLong(h, if (comp.isFallback) 1L else 0L)
                 }
+                is MaskComponent.Lasso -> {
+                    h = mixLong(h, 77L)
+                    h = mixLong(h, computeLassoFingerprint(comp))
+                }
+                is MaskComponent.Shape -> {
+                    h = mixLong(h, 88L)
+                    h = mixLong(h, computeShapeFingerprint(comp))
+                }
+                is MaskComponent.MagicWand -> {
+                    h = mixLong(h, 99L)
+                    h = mixLong(h, comp.maskWidth.toLong())
+                    h = mixLong(h, comp.maskHeight.toLong())
+                    h = mixLong(h, comp.alphaB64.hashCode().toLong())
+                    h = mixLong(h, comp.tolerance.toBits().toLong())
+                    h = mixLong(h, if (comp.contiguous) 1L else 0L)
+                    h = mixLong(h, comp.feather.toBits().toLong())
+                }
             }
         }
+        return h
+    }
+
+    fun computeLassoFingerprint(comp: MaskComponent.Lasso): Long {
+        var h = 0x4C4153534F4D4153L
+        h = mixLong(h, comp.feather.toBits().toLong())
+        h = mixLong(h, comp.points.size.toLong())
+        for (pt in comp.points) {
+            h = mixLong(h, pt.x.toBits().toLong())
+            h = mixLong(h, pt.y.toBits().toLong())
+        }
+        return h
+    }
+
+    fun computeShapeFingerprint(comp: MaskComponent.Shape): Long {
+        var h = 0x53484150454D4153L
+        h = mixLong(h, comp.shapeKind.ordinal.toLong())
+        h = mixLong(h, comp.centerX.toBits().toLong())
+        h = mixLong(h, comp.centerY.toBits().toLong())
+        h = mixLong(h, comp.halfWidth.toBits().toLong())
+        h = mixLong(h, comp.halfHeight.toBits().toLong())
+        h = mixLong(h, comp.rotationDeg.toBits().toLong())
+        h = mixLong(h, comp.feather.toBits().toLong())
+        h = mixLong(h, comp.cornerRadius.toBits().toLong())
         return h
     }
 

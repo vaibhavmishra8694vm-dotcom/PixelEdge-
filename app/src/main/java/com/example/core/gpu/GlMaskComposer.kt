@@ -109,7 +109,9 @@ internal class GlMaskComposer(
 
         val activeComps = stack.components.filter { comp ->
             comp.isEnabled && comp.opacity > 0.001f &&
-                (comp !is MaskComponent.BrushLayer || comp.strokes.isNotEmpty())
+                (comp !is MaskComponent.BrushLayer || comp.strokes.isNotEmpty()) &&
+                (comp !is MaskComponent.Lasso || comp.points.size >= com.example.core.imaging.SelectionMaskEngine.MIN_LASSO_POINTS) &&
+                (comp !is MaskComponent.MagicWand || comp.alphaB64.isNotBlank())
         }
         if (activeComps.isEmpty()) return null
 
@@ -168,6 +170,59 @@ internal class GlMaskComposer(
                         component = comp,
                         width = sw,
                         height = sh,
+                        preferHalfFloat = preferHalfFloat,
+                        uvLeft = uvLeft,
+                        uvTop = uvTop,
+                        uvWidth = uvWidth,
+                        uvHeight = uvHeight
+                    )
+                }
+                is MaskComponent.Lasso -> {
+                    val (lw, lh) = if (isTile) {
+                        w.coerceAtMost(cappedEdge) to h.coerceAtMost(cappedEdge)
+                    } else {
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, cappedEdge)
+                    }
+                    brushTextureCache.acquireLassoMaskTexture(
+                        component = comp,
+                        width = lw,
+                        height = lh,
+                        fullImageAspect = fullImageAspect,
+                        preferHalfFloat = preferHalfFloat,
+                        uvLeft = uvLeft,
+                        uvTop = uvTop,
+                        uvWidth = uvWidth,
+                        uvHeight = uvHeight
+                    )
+                }
+                is MaskComponent.Shape -> {
+                    val (sw, sh) = if (isTile) {
+                        w.coerceAtMost(cappedEdge) to h.coerceAtMost(cappedEdge)
+                    } else {
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, cappedEdge)
+                    }
+                    brushTextureCache.acquireShapeMaskTexture(
+                        component = comp,
+                        width = sw,
+                        height = sh,
+                        fullImageAspect = fullImageAspect,
+                        preferHalfFloat = preferHalfFloat,
+                        uvLeft = uvLeft,
+                        uvTop = uvTop,
+                        uvWidth = uvWidth,
+                        uvHeight = uvHeight
+                    )
+                }
+                is MaskComponent.MagicWand -> {
+                    val (ww, wh) = if (isTile) {
+                        w.coerceIn(64, cappedEdge) to h.coerceIn(64, cappedEdge)
+                    } else {
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, cappedEdge)
+                    }
+                    brushTextureCache.acquireMagicWandMaskTexture(
+                        component = comp,
+                        width = ww,
+                        height = wh,
                         preferHalfFloat = preferHalfFloat,
                         uvLeft = uvLeft,
                         uvTop = uvTop,
@@ -356,6 +411,11 @@ internal class GlMaskComposer(
                 program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_BRUSH)
                 program.setVec4("uCompParams0", 0f, 0f, 0f, 0f)
                 program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, effInvert)
+            }
+            is MaskComponent.Lasso, is MaskComponent.Shape, is MaskComponent.MagicWand -> {
+                program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_BRUSH)
+                program.setVec4("uCompParams0", 0f, 0f, 0f, 0f)
+                program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, invFloat)
             }
         }
 

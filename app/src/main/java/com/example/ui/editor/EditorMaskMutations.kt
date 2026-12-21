@@ -3,12 +3,15 @@ package com.example.ui.editor
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
+import com.example.core.imaging.MagicWandResult
+import com.example.core.imaging.MaskBrushPoint
 import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.NodeMaskStack
+import com.example.core.imaging.SelectionMaskEngine
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SubjectSegmentationResult
 
@@ -69,6 +72,18 @@ internal object EditorMaskMutations {
                 label = "Sky$suffix",
                 combineMode = combineMode,
                 target = SubjectMaskTarget.SKY
+            )
+            MaskToolMode.LASSO -> MaskComponent.Lasso(
+                label = "Lasso$suffix",
+                combineMode = combineMode
+            )
+            MaskToolMode.SHAPE -> MaskComponent.Shape(
+                label = "Shape$suffix",
+                combineMode = combineMode
+            )
+            MaskToolMode.MAGIC_WAND -> MaskComponent.MagicWand(
+                label = "Wand$suffix",
+                combineMode = combineMode
             )
             MaskToolMode.REFINE -> MaskComponent.RadialGradient(
                 label = "Radial$suffix",
@@ -367,9 +382,121 @@ internal object EditorMaskMutations {
                     is MaskComponent.LuminanceRange -> comp.copy(label = cleanLabel)
                     is MaskComponent.ColorRange -> comp.copy(label = cleanLabel)
                     is MaskComponent.SubjectSegmentation -> comp.copy(label = cleanLabel)
+                    is MaskComponent.Lasso -> comp.copy(label = cleanLabel)
+                    is MaskComponent.Shape -> comp.copy(label = cleanLabel)
+                    is MaskComponent.MagicWand -> comp.copy(label = cleanLabel)
                 }
             }
         }
+    }
+
+    fun setLassoPoints(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        preferredComponentId: String?,
+        points: List<MaskBrushPoint>,
+        isPolygonMode: Boolean
+    ): Pair<EditGraph, String?> {
+        val node = graph.findNode(nodeId) ?: return graph to null
+        var stack = currentStackForNode(node)
+        val existing = (stack.findComponent(preferredComponentId) as? MaskComponent.Lasso)
+            ?: stack.components.filterIsInstance<MaskComponent.Lasso>().lastOrNull()
+        val cleanPts = SelectionMaskEngine.simplifyLassoPoints(points)
+        val targetId: String
+        if (existing != null) {
+            targetId = existing.id
+            stack = stack.updateComponent(targetId) { comp ->
+                val l = comp as MaskComponent.Lasso
+                l.copy(isEnabled = true, points = cleanPts, isPolygonMode = isPolygonMode).sanitized()
+            }
+        } else {
+            val count = stack.components.count { it is MaskComponent.Lasso }
+            val suffix = if (count == 0) "" else " ${count + 1}"
+            val created = MaskComponent.Lasso(
+                label = "Lasso$suffix",
+                points = cleanPts,
+                isPolygonMode = isPolygonMode
+            ).sanitized()
+            targetId = created.id
+            stack = stack.addComponent(created)
+        }
+        return graph.setNodeMaskStack(nodeId, stack) to targetId
+    }
+
+    fun setLassoPolygonMode(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        componentId: String?,
+        isPolygonMode: Boolean
+    ): EditGraph = mutateStack(graph, nodeId) { stack ->
+        val id = componentId ?: stack.components.filterIsInstance<MaskComponent.Lasso>().lastOrNull()?.id
+            ?: return@mutateStack stack
+        stack.updateComponent(id) { comp ->
+            if (comp is MaskComponent.Lasso) comp.copy(isPolygonMode = isPolygonMode) else comp
+        }
+    }
+
+    fun updateShapeComponent(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        componentId: String,
+        transform: (MaskComponent.Shape) -> MaskComponent.Shape
+    ): EditGraph = mutateStack(graph, nodeId) { stack ->
+        stack.updateComponent(componentId) { comp ->
+            if (comp is MaskComponent.Shape) transform(comp) else comp
+        }
+    }
+
+    fun upsertMagicWandMask(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        preferredComponentId: String?,
+        seedX: Float,
+        seedY: Float,
+        tolerance: Float,
+        contiguous: Boolean,
+        feather: Float,
+        result: MagicWandResult
+    ): Pair<EditGraph, String?> {
+        val node = graph.findNode(nodeId) ?: return graph to null
+        var stack = currentStackForNode(node)
+        val existing = (stack.findComponent(preferredComponentId) as? MaskComponent.MagicWand)
+            ?: stack.components.filterIsInstance<MaskComponent.MagicWand>().lastOrNull()
+        val targetId: String
+        if (existing != null) {
+            targetId = existing.id
+            stack = stack.updateComponent(targetId) { comp ->
+                val w = comp as MaskComponent.MagicWand
+                w.copy(
+                    isEnabled = true,
+                    seedX = seedX,
+                    seedY = seedY,
+                    tolerance = tolerance,
+                    contiguous = contiguous,
+                    feather = feather,
+                    maskWidth = result.width,
+                    maskHeight = result.height,
+                    alphaB64 = result.alphaB64
+                ).sanitized()
+            }
+        } else {
+            val count = stack.components.count { it is MaskComponent.MagicWand }
+            val suffix = if (count == 0) "" else " ${count + 1}"
+            val created = MaskComponent.MagicWand(
+                label = "Wand$suffix",
+                seedX = seedX,
+                seedY = seedY,
+                tolerance = tolerance,
+                contiguous = contiguous,
+                feather = feather,
+                maskWidth = result.width,
+                maskHeight = result.height,
+                alphaB64 = result.alphaB64
+            ).sanitized()
+            targetId = created.id
+            stack = stack.addComponent(created)
+        }
+        return graph.setNodeMaskStack(nodeId, stack) to targetId
     }
 
     fun setComponentCombineMode(
@@ -404,6 +531,9 @@ internal object EditorMaskMutations {
                 is MaskComponent.ColorRange -> comp.copy(
                     smoothness = (comp.smoothness + delta).coerceIn(MaskComponent.MIN_FEATHER, 1f)
                 )
+                is MaskComponent.Lasso -> comp.copy(feather = (comp.feather + delta).coerceIn(0f, 1f))
+                is MaskComponent.Shape -> comp.copy(feather = (comp.feather + delta).coerceIn(0f, 1f))
+                is MaskComponent.MagicWand -> comp.copy(feather = (comp.feather + delta).coerceIn(0f, 1f))
                 is MaskComponent.BrushLayer, is MaskComponent.SubjectSegmentation -> comp
             }
         }
@@ -495,6 +625,9 @@ internal object EditorMaskMutations {
             SubjectMaskTarget.BACKGROUND -> MaskToolMode.BACKGROUND
             SubjectMaskTarget.SKY -> MaskToolMode.SKY
         }
+        is MaskComponent.Lasso -> MaskToolMode.LASSO
+        is MaskComponent.Shape -> MaskToolMode.SHAPE
+        is MaskComponent.MagicWand -> MaskToolMode.MAGIC_WAND
         else -> MaskToolMode.RADIAL
     }
 
@@ -508,6 +641,9 @@ internal object EditorMaskMutations {
             comp is MaskComponent.SubjectSegmentation && comp.target.usesForegroundSubjectMatte()
         MaskToolMode.SKY ->
             comp is MaskComponent.SubjectSegmentation && comp.target == SubjectMaskTarget.SKY
+        MaskToolMode.LASSO -> comp is MaskComponent.Lasso
+        MaskToolMode.SHAPE -> comp is MaskComponent.Shape
+        MaskToolMode.MAGIC_WAND -> comp is MaskComponent.MagicWand
         MaskToolMode.REFINE -> false
     }
 

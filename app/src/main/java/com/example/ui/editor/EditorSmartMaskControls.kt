@@ -18,12 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoFixNormal
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.FilterTiltShift
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Person
@@ -223,6 +226,9 @@ internal fun EditorMaskToolStrip(
         setOf(
             MaskToolMode.BRUSH,
             MaskToolMode.ERASER,
+            MaskToolMode.LASSO,
+            MaskToolMode.SHAPE,
+            MaskToolMode.MAGIC_WAND,
             MaskToolMode.LUMA_RANGE,
             MaskToolMode.COLOR_RANGE,
             MaskToolMode.REFINE
@@ -346,6 +352,36 @@ internal fun EditorMaskToolStrip(
                         modifier = Modifier
                             .widthIn(min = 60.dp)
                             .testTag("mask_tool_eraser")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.Gesture,
+                        label = stringResource(R.string.editor_mask_tool_lasso),
+                        selected = activeTool == MaskToolMode.LASSO,
+                        activeColor = accent,
+                        onClick = { onSelectTool(MaskToolMode.LASSO) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_lasso")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.CropSquare,
+                        label = stringResource(R.string.editor_mask_tool_shape),
+                        selected = activeTool == MaskToolMode.SHAPE,
+                        activeColor = accent,
+                        onClick = { onSelectTool(MaskToolMode.SHAPE) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_shape")
+                    )
+                    MaskToolTabButton(
+                        icon = Icons.Rounded.AutoAwesome,
+                        label = stringResource(R.string.editor_mask_tool_wand),
+                        selected = activeTool == MaskToolMode.MAGIC_WAND,
+                        activeColor = studioColors.maskCyan,
+                        onClick = { onSelectTool(MaskToolMode.MAGIC_WAND) },
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .testTag("mask_tool_wand")
                     )
                     MaskToolTabButton(
                         icon = Icons.Rounded.Contrast,

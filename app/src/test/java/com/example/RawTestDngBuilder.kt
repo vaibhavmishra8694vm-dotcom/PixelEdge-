@@ -45,7 +45,10 @@ object RawTestDngBuilder {
         val pixelGenerator: (x: Int, y: Int) -> Int = { x, y ->
             (512 + ((x * 233 + y * 97) % 12000)).coerceIn(0, whiteLevel)
         },
-        val customRawBlockBytes: ByteArray? = null
+        val customRawBlockBytes: ByteArray? = null,
+        val opcodeList1: ByteArray? = null,
+        val opcodeList2: ByteArray? = null,
+        val opcodeList3: ByteArray? = null
     )
 
     private class Entry(
@@ -203,8 +206,26 @@ object RawTestDngBuilder {
         spec.defaultCropSize?.let { cs ->
             entries += Entry(DngIfdParser.TAG_DEFAULT_CROP_SIZE, 4, 2, intsBytes(cs, buf, order))
         }
+        spec.opcodeList1?.let { raw ->
+            entries += Entry(DngIfdParser.TAG_OPCODE_LIST_1, 7, raw.size, rawBytesEntry(raw, buf, order))
+        }
+        spec.opcodeList2?.let { raw ->
+            entries += Entry(DngIfdParser.TAG_OPCODE_LIST_2, 7, raw.size, rawBytesEntry(raw, buf, order))
+        }
+        spec.opcodeList3?.let { raw ->
+            entries += Entry(DngIfdParser.TAG_OPCODE_LIST_3, 7, raw.size, rawBytesEntry(raw, buf, order))
+        }
         entries.sortBy { it.tag }
         return entries
+    }
+
+    private fun rawBytesEntry(bytes: ByteArray, buf: DynamicBuffer, order: ByteOrder): ByteArray {
+        if (bytes.size <= 4) {
+            return ByteArray(4).also { System.arraycopy(bytes, 0, it, 0, bytes.size) }
+        }
+        val offset = buf.size()
+        buf.writeBytes(bytes)
+        return intBytes(offset, order)
     }
 
     private fun packUncompressed(spec: Spec): ByteArray {

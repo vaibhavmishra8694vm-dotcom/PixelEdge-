@@ -28,7 +28,8 @@ internal class EditorLayerSelectionController(
     private val exitLooksMode: () -> Unit,
     private val exitMaskMode: () -> Unit,
     private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit,
-    private val onGestureUsed: () -> Unit = {}
+    private val onGestureUsed: () -> Unit = {},
+    private val onResetOptics: () -> Unit = {}
 ) {
 
     fun selectNode(nodeId: EditNodeId) {
@@ -49,7 +50,8 @@ internal class EditorLayerSelectionController(
         stateStore.saveSelectedNode(nodeId, nextParamIndex)
         stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
         val node = currentState.historyState.currentGraph.findNode(nodeId)
-        val exitMask = node?.kind == EditNodeKind.CROP_TRANSFORM
+        val exitMask = node?.kind == EditNodeKind.CROP_TRANSFORM ||
+            node?.kind == EditNodeKind.CHROMATIC_ABERRATION
         val nextMaskCompId = if (exitMask) null else node?.effectiveMaskStack()?.components?.lastOrNull()?.id
         if (exitMask) stateStore.saveIsMaskEditingMode(false)
         stateStore.saveSelectedMaskComponentId(nextMaskCompId)
@@ -341,6 +343,12 @@ internal class EditorLayerSelectionController(
     }
 
     fun resetNode(nodeId: EditNodeId) {
+        val node = historyManager.state().currentGraph.findNode(nodeId)
+        if (node?.kind == EditNodeKind.CHROMATIC_ABERRATION) {
+            onResetOptics()
+            uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
+            return
+        }
         historyManager.resetNode(nodeId)
         syncHistoryToUiState(true)
         uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }

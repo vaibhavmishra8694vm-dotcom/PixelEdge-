@@ -40,12 +40,15 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterTiltShift
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.InvertColors
 import androidx.compose.material.icons.rounded.Landscape
@@ -98,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.graph.EditNode
 import com.example.core.imaging.MaskComponent
+import com.example.core.imaging.MaskShapeKind
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SubjectSegmentationEngine
@@ -675,28 +679,59 @@ private fun MaskCreateButtonGrid(
         }
 
         AnimatedVisibility(visible = showMore) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (showSkyInMore) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showSkyInMore) {
+                        CreateMaskGridButton(
+                            icon = Icons.Rounded.Cloud,
+                            label = stringResource(R.string.editor_layers_mask_sky),
+                            onClick = { onCreateSubjectMask(SubjectMaskTarget.SKY) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("simple_layers_create_sky")
+                        )
+                    }
                     CreateMaskGridButton(
-                        icon = Icons.Rounded.Cloud,
-                        label = stringResource(R.string.editor_layers_mask_sky),
-                        onClick = { onCreateSubjectMask(SubjectMaskTarget.SKY) },
+                        icon = Icons.Rounded.Brush,
+                        label = stringResource(R.string.editor_layers_mask_brush),
+                        onClick = { onCreateToolMask(MaskToolMode.BRUSH) },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("simple_layers_create_sky")
+                            .testTag("simple_layers_create_brush")
                     )
                 }
-                CreateMaskGridButton(
-                    icon = Icons.Rounded.Brush,
-                    label = stringResource(R.string.editor_layers_mask_brush),
-                    onClick = { onCreateToolMask(MaskToolMode.BRUSH) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("simple_layers_create_brush")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CreateMaskGridButton(
+                        icon = Icons.Rounded.Gesture,
+                        label = stringResource(R.string.editor_layers_mask_lasso),
+                        onClick = { onCreateToolMask(MaskToolMode.LASSO) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("simple_layers_create_lasso")
+                    )
+                    CreateMaskGridButton(
+                        icon = Icons.Rounded.CropSquare,
+                        label = stringResource(R.string.editor_layers_mask_shape),
+                        onClick = { onCreateToolMask(MaskToolMode.SHAPE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("simple_layers_create_shape")
+                    )
+                    CreateMaskGridButton(
+                        icon = Icons.Rounded.AutoAwesome,
+                        label = stringResource(R.string.editor_layers_mask_wand),
+                        onClick = { onCreateToolMask(MaskToolMode.MAGIC_WAND) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("simple_layers_create_wand")
+                    )
+                }
             }
         }
     }
@@ -805,13 +840,29 @@ private fun rememberMaskDisplayLabels(components: List<MaskComponent>): List<Str
     val brushPattern = stringResource(R.string.editor_simple_layers_mask_label_brush, 0)
     val lumaPattern = stringResource(R.string.editor_simple_layers_mask_label_luma, 0)
     val colorPattern = stringResource(R.string.editor_simple_layers_mask_label_color, 0)
+    val lassoPattern = stringResource(R.string.editor_simple_layers_mask_label_lasso, 0)
+    val shapePattern = stringResource(R.string.editor_simple_layers_mask_label_shape, 0)
+    val wandPattern = stringResource(R.string.editor_simple_layers_mask_label_wand, 0)
 
-    return remember(components, radialPattern, linearPattern, brushPattern, lumaPattern, colorPattern) {
+    return remember(
+        components,
+        radialPattern,
+        linearPattern,
+        brushPattern,
+        lumaPattern,
+        colorPattern,
+        lassoPattern,
+        shapePattern,
+        wandPattern
+    ) {
         var radialCount = 0
         var linearCount = 0
         var brushCount = 0
         var lumaCount = 0
         var colorCount = 0
+        var lassoCount = 0
+        var shapeCount = 0
+        var wandCount = 0
         components.map { comp ->
             when (comp) {
                 is MaskComponent.RadialGradient -> {
@@ -844,6 +895,24 @@ private fun rememberMaskDisplayLabels(components: List<MaskComponent>): List<Str
                         colorPattern.replace("0", colorCount.toString())
                     } else comp.label
                 }
+                is MaskComponent.Lasso -> {
+                    lassoCount += 1
+                    if (comp.label == "Lasso" || comp.label == "Lasso Mask") {
+                        lassoPattern.replace("0", lassoCount.toString())
+                    } else comp.label
+                }
+                is MaskComponent.Shape -> {
+                    shapeCount += 1
+                    if (comp.label == "Shape" || comp.label == "Rectangle" || comp.label == "Ellipse") {
+                        shapePattern.replace("0", shapeCount.toString())
+                    } else comp.label
+                }
+                is MaskComponent.MagicWand -> {
+                    wandCount += 1
+                    if (comp.label == "Wand" || comp.label == "Magic Wand") {
+                        wandPattern.replace("0", wandCount.toString())
+                    } else comp.label
+                }
                 is MaskComponent.SubjectSegmentation -> comp.label
             }
         }
@@ -867,24 +936,38 @@ fun MaskComponentPreviewThumbnail(
     val segBitmap = remember(
         (component as? MaskComponent.SubjectSegmentation)?.alphaB64,
         (component as? MaskComponent.SubjectSegmentation)?.target,
+        (component as? MaskComponent.MagicWand)?.alphaB64,
         component.inverted
     ) {
-        val seg = component as? MaskComponent.SubjectSegmentation ?: return@remember null
-        if (seg.alphaB64.isBlank()) return@remember null
-        val decoded = SubjectSegmentationEngine.decodeAlphaB64(
-            seg.alphaB64,
-            seg.maskWidth,
-            seg.maskHeight
-        ) ?: return@remember null
+        val alphaB64: String
+        val maskW: Int
+        val maskH: Int
+        val invertMask: Boolean
+        when (component) {
+            is MaskComponent.SubjectSegmentation -> {
+                alphaB64 = component.alphaB64
+                maskW = component.maskWidth
+                maskH = component.maskHeight
+                invertMask = (component.target == SubjectMaskTarget.BACKGROUND) xor component.inverted
+            }
+            is MaskComponent.MagicWand -> {
+                alphaB64 = component.alphaB64
+                maskW = component.maskWidth
+                maskH = component.maskHeight
+                invertMask = component.inverted
+            }
+            else -> return@remember null
+        }
+        if (alphaB64.isBlank()) return@remember null
+        val decoded = SubjectSegmentationEngine.decodeAlphaB64(alphaB64, maskW, maskH) ?: return@remember null
         val targetW = 40
         val targetH = 40
         val pixels = IntArray(targetW * targetH)
-        val invertMask = (seg.target == SubjectMaskTarget.BACKGROUND) xor seg.inverted
         for (y in 0 until targetH) {
-            val sy = ((y + 0.5f) / targetH * seg.maskHeight).toInt().coerceIn(0, seg.maskHeight - 1)
+            val sy = ((y + 0.5f) / targetH * maskH).toInt().coerceIn(0, maskH - 1)
             for (x in 0 until targetW) {
-                val sx = ((x + 0.5f) / targetW * seg.maskWidth).toInt().coerceIn(0, seg.maskWidth - 1)
-                val raw = decoded[sy * seg.maskWidth + sx].coerceIn(0f, 1f)
+                val sx = ((x + 0.5f) / targetW * maskW).toInt().coerceIn(0, maskW - 1)
+                val raw = decoded[sy * maskW + sx].coerceIn(0f, 1f)
                 val alpha = if (invertMask) 1f - raw else raw
                 val luma = (24f + alpha * 226f).toInt().coerceIn(0, 255)
                 pixels[y * targetW + x] = AndroidColor.rgb(luma, luma, luma)
@@ -994,6 +1077,45 @@ fun MaskComponentPreviewThumbnail(
                             radius = size.minDimension * 0.36f
                         )
                     }
+                    is MaskComponent.Lasso -> {
+                        if (component.points.size >= 3) {
+                            val path = Path().apply {
+                                moveTo(component.points.first().x * size.width, component.points.first().y * size.height)
+                                for (i in 1 until component.points.size) {
+                                    lineTo(component.points[i].x * size.width, component.points[i].y * size.height)
+                                }
+                                close()
+                            }
+                            drawPath(path = path, color = fgColor)
+                        } else {
+                            drawCircle(
+                                color = fgColor.copy(alpha = 0.45f),
+                                radius = size.minDimension * 0.24f
+                            )
+                        }
+                    }
+                    is MaskComponent.Shape -> {
+                        val cx = component.centerX * size.width
+                        val cy = component.centerY * size.height
+                        val hw = (component.halfWidth * size.width).coerceAtLeast(size.width * 0.1f)
+                        val hh = (component.halfHeight * size.height).coerceAtLeast(size.height * 0.1f)
+                        rotate(degrees = component.rotationDeg, pivot = Offset(cx, cy)) {
+                            if (component.shapeKind == MaskShapeKind.ELLIPSE) {
+                                drawOval(
+                                    color = fgColor,
+                                    topLeft = Offset(cx - hw, cy - hh),
+                                    size = Size(hw * 2f, hh * 2f)
+                                )
+                            } else {
+                                drawRect(
+                                    color = fgColor,
+                                    topLeft = Offset(cx - hw, cy - hh),
+                                    size = Size(hw * 2f, hh * 2f)
+                                )
+                            }
+                        }
+                    }
+                    is MaskComponent.MagicWand,
                     is MaskComponent.SubjectSegmentation -> {
                         drawCircle(
                             color = fgColor.copy(alpha = 0.55f),

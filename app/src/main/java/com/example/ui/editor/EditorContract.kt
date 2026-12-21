@@ -213,6 +213,7 @@ data class EditorUiState(
     val lastSavedDraftAtMillis: Long = 0L,
     val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState(),
     val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState(),
+    val isAnalyzingChromaticAberration: Boolean = false,
     val rawDecodeProgress: RawDecodeProgress? = null,
     val gestureHintUseCount: Int = 0
 ) {

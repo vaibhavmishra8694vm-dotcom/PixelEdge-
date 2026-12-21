@@ -24,10 +24,17 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.InvertColors
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -46,8 +53,14 @@ import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskRefinementParams
+import com.example.core.imaging.MaskShapeKind
 import com.example.core.imaging.MaskToolMode
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
@@ -86,6 +99,13 @@ fun EditorMaskFloatingBar(
     onUpdateColorRange: ((MaskComponent.ColorRange) -> MaskComponent.ColorRange) -> Unit = {},
     onSelectSubjectTarget: (SubjectMaskTarget) -> Unit = {},
     onRegenerateSubjectMask: () -> Unit = {},
+    lassoDraftCount: Int = 0,
+    onSetLassoPolygonMode: (Boolean) -> Unit = {},
+    onLassoClosePolygon: () -> Unit = {},
+    onLassoUndoPoint: () -> Unit = {},
+    onLassoClearDraft: () -> Unit = {},
+    onUpdateShape: ((MaskComponent.Shape) -> MaskComponent.Shape) -> Unit = {},
+    onUpdateMagicWandParams: (tolerance: Float?, contiguous: Boolean?, feather: Float?) -> Unit = { _, _, _ -> },
     activeRefinementParamIndex: Int = 0,
     onSelectRefinementParam: (Int) -> Unit = {},
     onUpdateRefinement: ((MaskRefinementParams) -> MaskRefinementParams) -> Unit = {},
@@ -129,14 +149,55 @@ fun EditorMaskFloatingBar(
                 .widthIn(max = 580.dp)
                 .fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (activeTool == MaskToolMode.MAGIC_WAND) {
+                    val wandComp = activeComponent as? MaskComponent.MagicWand
+                    var sliderTolerance by remember(wandComp?.id, wandComp?.tolerance) {
+                        mutableFloatStateOf(wandComp?.tolerance ?: MaskComponent.DEFAULT_WAND_TOLERANCE)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_mask_wand_tolerance),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Slider(
+                            value = sliderTolerance,
+                            onValueChange = { next ->
+                                sliderTolerance = next
+                                onUpdateMagicWandParams(next, null, null)
+                            },
+                            valueRange = MaskComponent.MIN_WAND_TOLERANCE..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = studioColors.maskCyan,
+                                activeTrackColor = studioColors.maskCyan,
+                                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mask_wand_tolerance_slider")
+                        )
+                        Text(
+                            text = "${(sliderTolerance * 100f).roundToInt()}%",
+                            style = MonoBadgeStyle,
+                            color = studioColors.maskCyan
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                 if (activeTool != MaskToolMode.REFINE) {
                     MaskCombineMode.entries.forEach { mode ->
                         val selected = activeCombine == mode
@@ -264,12 +325,151 @@ fun EditorMaskFloatingBar(
                             tagPrefix = "mask_comp_opacity"
                         )
                     }
+                    activeTool == MaskToolMode.LASSO -> {
+                        val lassoComp = activeComponent as? MaskComponent.Lasso
+                        val isPoly = lassoComp?.isPolygonMode == true
+                        MaskMicroPill(
+                            label = stringResource(R.string.editor_mask_lasso_freehand),
+                            selected = !isPoly,
+                            accentColor = accent,
+                            onClick = { onSetLassoPolygonMode(false) },
+                            modifier = Modifier.testTag("mask_lasso_mode_freehand")
+                        )
+                        MaskMicroPill(
+                            label = stringResource(R.string.editor_mask_lasso_polygon),
+                            selected = isPoly,
+                            accentColor = accent,
+                            onClick = { onSetLassoPolygonMode(true) },
+                            modifier = Modifier.testTag("mask_lasso_mode_polygon")
+                        )
+                        if (isPoly && lassoDraftCount > 0) {
+                            MaskIconPill(
+                                icon = Icons.AutoMirrored.Rounded.Undo,
+                                label = stringResource(R.string.editor_mask_lasso_undo_point),
+                                highlighted = false,
+                                highlightColor = accent,
+                                onClick = onLassoUndoPoint,
+                                modifier = Modifier.testTag("mask_lasso_undo_point")
+                            )
+                            if (lassoDraftCount >= 3) {
+                                MaskIconPill(
+                                    icon = Icons.Rounded.Check,
+                                    label = stringResource(R.string.editor_mask_lasso_close),
+                                    highlighted = true,
+                                    highlightColor = accent,
+                                    onClick = onLassoClosePolygon,
+                                    modifier = Modifier.testTag("mask_lasso_close_polygon")
+                                )
+                            }
+                            MaskIconPill(
+                                icon = Icons.Rounded.Close,
+                                label = stringResource(R.string.editor_mask_lasso_clear_draft),
+                                highlighted = false,
+                                highlightColor = MaterialTheme.colorScheme.error,
+                                onClick = onLassoClearDraft,
+                                modifier = Modifier.testTag("mask_lasso_clear_draft")
+                            )
+                        }
+                        val curFeather = lassoComp?.feather ?: 0.08f
+                        val curOpacity = activeComponent?.opacity ?: (maskStack?.clampedOpacity ?: 1f)
+                        MaskValueStepper(
+                            label = stringResource(R.string.editor_mask_feather),
+                            valueText = "${(curFeather * 100f).roundToInt()}%",
+                            onDecrement = { onAdjustFeather(-0.05f) },
+                            onIncrement = { onAdjustFeather(+0.05f) },
+                            tagPrefix = "mask_comp_feather"
+                        )
+                        MaskValueStepper(
+                            label = stringResource(R.string.editor_mask_opacity),
+                            valueText = "${(curOpacity * 100f).roundToInt()}%",
+                            onDecrement = { onAdjustOpacity(-0.10f) },
+                            onIncrement = { onAdjustOpacity(+0.10f) },
+                            tagPrefix = "mask_comp_opacity"
+                        )
+                    }
+                    activeTool == MaskToolMode.SHAPE -> {
+                        val shapeComp = activeComponent as? MaskComponent.Shape
+                        val kind = shapeComp?.shapeKind ?: MaskShapeKind.RECTANGLE
+                        MaskIconPill(
+                            icon = Icons.Rounded.CropSquare,
+                            label = stringResource(R.string.editor_mask_shape_rect),
+                            highlighted = kind == MaskShapeKind.RECTANGLE,
+                            highlightColor = accent,
+                            onClick = { onUpdateShape { it.copy(shapeKind = MaskShapeKind.RECTANGLE) } },
+                            modifier = Modifier.testTag("mask_shape_kind_rect")
+                        )
+                        MaskIconPill(
+                            icon = Icons.Rounded.RadioButtonUnchecked,
+                            label = stringResource(R.string.editor_mask_shape_ellipse),
+                            highlighted = kind == MaskShapeKind.ELLIPSE,
+                            highlightColor = accent,
+                            onClick = { onUpdateShape { it.copy(shapeKind = MaskShapeKind.ELLIPSE) } },
+                            modifier = Modifier.testTag("mask_shape_kind_ellipse")
+                        )
+                        val curFeather = shapeComp?.feather ?: 0.08f
+                        val curOpacity = activeComponent?.opacity ?: (maskStack?.clampedOpacity ?: 1f)
+                        MaskValueStepper(
+                            label = stringResource(R.string.editor_mask_feather),
+                            valueText = "${(curFeather * 100f).roundToInt()}%",
+                            onDecrement = { onAdjustFeather(-0.05f) },
+                            onIncrement = { onAdjustFeather(+0.05f) },
+                            tagPrefix = "mask_comp_feather"
+                        )
+                        MaskValueStepper(
+                            label = stringResource(R.string.editor_mask_opacity),
+                            valueText = "${(curOpacity * 100f).roundToInt()}%",
+                            onDecrement = { onAdjustOpacity(-0.10f) },
+                            onIncrement = { onAdjustOpacity(+0.10f) },
+                            tagPrefix = "mask_comp_opacity"
+                        )
+                    }
+                    activeTool == MaskToolMode.MAGIC_WAND -> {
+                        val wandComp = activeComponent as? MaskComponent.MagicWand
+                        val isContiguous = wandComp?.contiguous ?: true
+                        val toggleLabel = "${stringResource(R.string.editor_mask_wand_contiguous)}: ${
+                            stringResource(if (isContiguous) R.string.editor_mask_wand_on else R.string.editor_mask_wand_off)
+                        }"
+                        MaskMicroPill(
+                            label = toggleLabel,
+                            selected = isContiguous,
+                            accentColor = studioColors.maskCyan,
+                            onClick = { onUpdateMagicWandParams(null, !isContiguous, null) },
+                            modifier = Modifier.testTag("mask_wand_contiguous_toggle")
+                        )
+                        val curFeather = wandComp?.feather ?: 0f
+                        val curOpacity = activeComponent?.opacity ?: (maskStack?.clampedOpacity ?: 1f)
+                        MaskValueStepper(
+                            label = stringResource(R.string.editor_mask_feather),
+                            valueText = "${(curFeather * 100f).roundToInt()}%",
+                            onDecrement = { onAdjustFeather(-0.05f) },
+                            onIncrement = { onAdjustFeather(+0.05f) },
+                            tagPrefix = "mask_comp_feather"
+                        )
+                        MaskValueStepper(
+                            label = stringResource(R.string.editor_mask_opacity),
+                            valueText = "${(curOpacity * 100f).roundToInt()}%",
+                            onDecrement = { onAdjustOpacity(-0.10f) },
+                            onIncrement = { onAdjustOpacity(+0.10f) },
+                            tagPrefix = "mask_comp_opacity"
+                        )
+                        MaskIconPill(
+                            icon = Icons.Rounded.AutoFixHigh,
+                            label = stringResource(R.string.editor_layers_mask_refine),
+                            highlighted = false,
+                            highlightColor = accent,
+                            onClick = { onSelectTool(MaskToolMode.REFINE) },
+                            modifier = Modifier.testTag("mask_wand_jump_refine")
+                        )
+                    }
                     else -> {
                         val curFeather = when (activeComponent) {
                             is MaskComponent.RadialGradient -> activeComponent.feather
                             is MaskComponent.LinearGradient -> activeComponent.feather
                             is MaskComponent.LuminanceRange -> activeComponent.feather
                             is MaskComponent.ColorRange -> activeComponent.smoothness
+                            is MaskComponent.Lasso -> activeComponent.feather
+                            is MaskComponent.Shape -> activeComponent.feather
+                            is MaskComponent.MagicWand -> activeComponent.feather
                             else -> 0.55f
                         }
                         val curOpacity = activeComponent?.opacity ?: (maskStack?.clampedOpacity ?: 1f)
@@ -298,6 +498,7 @@ fun EditorMaskFloatingBar(
                     onClick = onClearMask,
                     modifier = Modifier.testTag("mask_clear_button")
                 )
+                }
             }
         }
 
@@ -423,6 +624,9 @@ private fun readableMaskComponentLabel(comp: MaskComponent, index: Int): String 
         is MaskComponent.BrushLayer -> "Brush $num"
         is MaskComponent.LuminanceRange -> "Luminance $num"
         is MaskComponent.ColorRange -> "Color $num"
+        is MaskComponent.Lasso -> "Lasso $num"
+        is MaskComponent.Shape -> "${comp.shapeKind.displayName} $num"
+        is MaskComponent.MagicWand -> "Wand $num"
         is MaskComponent.SubjectSegmentation -> comp.target.displayName
     }
 }

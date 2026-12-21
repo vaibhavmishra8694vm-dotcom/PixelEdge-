@@ -91,8 +91,10 @@ fun EditorToolActionBar(
         ) {
             HorizontalDivider(color = colorScheme.outlineVariant)
 
+            val isGlobalOpticsTool = selectedNode.kind == EditNodeKind.CHROMATIC_ABERRATION
             val showSlider = activeSpec != null &&
-                selectedNode.kind != EditNodeKind.HEAL_RETOUCH
+                selectedNode.kind != EditNodeKind.HEAL_RETOUCH &&
+                !isGlobalOpticsTool
             if (showSlider && activeSpec != null) {
                 val currentValue = EditorGestureEngine.readParamValue(
                     node = selectedNode,
@@ -183,24 +185,26 @@ fun EditorToolActionBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ToolActionCenterButton(
-                        label = stringResource(R.string.editor_tool_action_mask),
-                        onClick = onOpenMaskOptions,
-                        modifier = Modifier.testTag("editor_tool_action_mask")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center
+                    if (!isGlobalOpticsTool) {
+                        ToolActionCenterButton(
+                            label = stringResource(R.string.editor_tool_action_mask),
+                            onClick = onOpenMaskOptions,
+                            modifier = Modifier.testTag("editor_tool_action_mask")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 

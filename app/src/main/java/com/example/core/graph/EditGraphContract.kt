@@ -22,7 +22,7 @@ enum class EditNodeKind(val displayName: String) {
     VIGNETTE_OPTICS("Vignette"),
     BLOOM_GLOW("Bloom & Glow"),
     HALATION("Halation"),
-    CHROMATIC_ABERRATION("Chromatic Aberration"),
+    CHROMATIC_ABERRATION("Optics"),
     CROP_TRANSFORM("Crop & Transform"),
     HEAL_RETOUCH("Heal & Clone"),
     SELECTIVE_POINTS("Selective U-Point"),
@@ -227,7 +227,7 @@ data class EditGraph(
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 3
 
         // Standard parameter keys
         const val PARAM_EXPOSURE_EV = "exposureEv"
@@ -296,6 +296,15 @@ data class EditGraph(
         const val PARAM_CA_RED_CYAN = "caRedCyan"
         const val PARAM_CA_BLUE_YELLOW = "caBlueYellow"
         const val PARAM_CA_DEFRINGE = "caDefringe"
+        const val PARAM_CA_AUTO_ENABLED = "caAutoEnabled"
+        const val PARAM_OPTICS_PROFILE_ENABLED = "lensProfileEnabled"
+        const val PARAM_OPTICS_AUTO_RED_CYAN = "opticsAutoRedCyan"
+        const val PARAM_OPTICS_AUTO_BLUE_YELLOW = "opticsAutoBlueYellow"
+        const val PARAM_OPTICS_AUTO_DEFRINGE = "opticsAutoDefringe"
+        const val PARAM_OPTICS_PROFILE_DISTORTION = "opticsProfileDistortion"
+        const val PARAM_OPTICS_PROFILE_VIGNETTE = "opticsProfileVignette"
+        const val PARAM_OPTICS_PROFILE_CA_R = "opticsProfileCaR"
+        const val PARAM_OPTICS_PROFILE_CA_B = "opticsProfileCaB"
         const val PARAM_CROP_LEFT = "cropLeft"
         const val PARAM_CROP_TOP = "cropTop"
         const val PARAM_CROP_RIGHT = "cropRight"
@@ -497,7 +506,9 @@ data class EditGraph(
                 parameters = mapOf(
                     PARAM_CA_RED_CYAN to NodeParamValue.FloatValue(0f),
                     PARAM_CA_BLUE_YELLOW to NodeParamValue.FloatValue(0f),
-                    PARAM_CA_DEFRINGE to NodeParamValue.FloatValue(0f)
+                    PARAM_CA_DEFRINGE to NodeParamValue.FloatValue(0f),
+                    PARAM_CA_AUTO_ENABLED to NodeParamValue.BoolValue(false),
+                    PARAM_OPTICS_PROFILE_ENABLED to NodeParamValue.BoolValue(false)
                 )
             )
             EditNodeKind.SHARPEN_DETAIL -> EditNode(

@@ -192,10 +192,10 @@ object StudioToolCatalog {
         ),
         StudioToolDescriptor(
             kind = EditNodeKind.CHROMATIC_ABERRATION,
-            title = "Lens Fringe",
-            subtitle = "CA & Defringe",
-            keywords = "chromatic aberration ca lens fringe purple green red cyan blue yellow optics",
-            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX)
+            title = "Optics",
+            subtitle = "CA, Lens & Fringe",
+            keywords = "optics chromatic aberration ca lens fringe purple green red cyan blue yellow distortion vignetting profile dng",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.REFINE, ToolHubCategory.FIX)
         ),
         StudioToolDescriptor(
             kind = EditNodeKind.BLOOM_GLOW,
@@ -230,6 +230,7 @@ object StudioToolCatalog {
         EditNodeKind.SELECTIVE_POINTS,
         EditNodeKind.HEAL_RETOUCH,
         EditNodeKind.CROP_TRANSFORM,
+        EditNodeKind.CHROMATIC_ABERRATION,
         EditNodeKind.AI_RESTORE
     )
 
@@ -256,7 +257,7 @@ object StudioToolCatalog {
         EditNodeKind.AI_RESTORE -> if (hasAiModel) "AI Restore" else "Restore"
         EditNodeKind.NOISE_REDUCTION -> "Denoise"
         EditNodeKind.DEHAZE -> "Dehaze"
-        EditNodeKind.CHROMATIC_ABERRATION -> "Lens Fringe"
+        EditNodeKind.CHROMATIC_ABERRATION -> "Optics"
         EditNodeKind.BLOOM_GLOW -> "Bloom & Glow"
         EditNodeKind.HALATION -> "Halation"
         EditNodeKind.VIGNETTE_OPTICS -> "Vignette"

@@ -18,6 +18,16 @@ enum class MaskCombineMode(val displayName: String, val shortLabel: String, val 
     }
 }
 
+enum class MaskShapeKind(val displayName: String) {
+    RECTANGLE("Rectangle"),
+    ELLIPSE("Ellipse");
+
+    companion object {
+        fun fromName(raw: String?): MaskShapeKind =
+            entries.firstOrNull { it.name == raw } ?: RECTANGLE
+    }
+}
+
 /**
  * Interactive on-canvas selective masking tool mode.
  */
@@ -31,6 +41,9 @@ enum class MaskToolMode(val displayName: String) {
     SUBJECT("Subject"),
     BACKGROUND("Background"),
     SKY("Sky"),
+    LASSO("Lasso"),
+    SHAPE("Shape"),
+    MAGIC_WAND("Wand"),
     REFINE("Refine");
 
     companion object {
@@ -473,9 +486,137 @@ sealed interface MaskComponent {
         ).sanitized()
     }
 
+    data class Lasso(
+        override val id: String = "mask_lasso_${UUID.randomUUID().toString().take(6)}",
+        override val label: String = "Lasso",
+        override val isEnabled: Boolean = true,
+        override val combineMode: MaskCombineMode = MaskCombineMode.ADD,
+        override val inverted: Boolean = false,
+        override val opacity: Float = 1f,
+        val points: List<MaskBrushPoint> = emptyList(),
+        val feather: Float = 0.08f,
+        val isPolygonMode: Boolean = false
+    ) : MaskComponent {
+        override fun sanitized(): Lasso = copy(
+            id = id.ifBlank { "mask_lasso" },
+            label = label.ifBlank { "Lasso" },
+            opacity = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f,
+            points = points.map { it.sanitized() }.take(SelectionMaskEngine.MAX_LASSO_POINTS),
+            feather = if (feather.isFinite()) feather.coerceIn(0f, 1f) else 0.08f
+        )
+
+        override fun withEnabled(enabled: Boolean): Lasso = copy(isEnabled = enabled)
+        override fun withInverted(inv: Boolean): Lasso = copy(inverted = inv)
+        override fun withCombineMode(mode: MaskCombineMode): Lasso = copy(combineMode = mode)
+        override fun withOpacity(op: Float): Lasso = copy(opacity = op.coerceIn(0f, 1f))
+        override fun duplicate(newId: String): Lasso = copy(
+            id = newId,
+            label = "$label Copy"
+        ).sanitized()
+    }
+
+    data class Shape(
+        override val id: String = "mask_shape_${UUID.randomUUID().toString().take(6)}",
+        override val label: String = "Shape",
+        override val isEnabled: Boolean = true,
+        override val combineMode: MaskCombineMode = MaskCombineMode.ADD,
+        override val inverted: Boolean = false,
+        override val opacity: Float = 1f,
+        val shapeKind: MaskShapeKind = MaskShapeKind.RECTANGLE,
+        val centerX: Float = 0.5f,
+        val centerY: Float = 0.5f,
+        val halfWidth: Float = 0.28f,
+        val halfHeight: Float = 0.22f,
+        val rotationDeg: Float = 0f,
+        val feather: Float = 0.08f,
+        val cornerRadius: Float = 0f
+    ) : MaskComponent {
+        override fun sanitized(): Shape = copy(
+            id = id.ifBlank { "mask_shape" },
+            label = label.ifBlank { shapeKind.displayName },
+            opacity = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f,
+            centerX = if (centerX.isFinite()) centerX.coerceIn(0f, 1f) else 0.5f,
+            centerY = if (centerY.isFinite()) centerY.coerceIn(0f, 1f) else 0.5f,
+            halfWidth = if (halfWidth.isFinite()) halfWidth.coerceIn(MIN_SHAPE_HALF_SIZE, MAX_SHAPE_HALF_SIZE) else 0.28f,
+            halfHeight = if (halfHeight.isFinite()) halfHeight.coerceIn(MIN_SHAPE_HALF_SIZE, MAX_SHAPE_HALF_SIZE) else 0.22f,
+            rotationDeg = if (rotationDeg.isFinite()) normalizeAngleDeg(rotationDeg) else 0f,
+            feather = if (feather.isFinite()) feather.coerceIn(0f, 1f) else 0.08f,
+            cornerRadius = if (cornerRadius.isFinite()) cornerRadius.coerceIn(0f, 1f) else 0f
+        )
+
+        override fun withEnabled(enabled: Boolean): Shape = copy(isEnabled = enabled)
+        override fun withInverted(inv: Boolean): Shape = copy(inverted = inv)
+        override fun withCombineMode(mode: MaskCombineMode): Shape = copy(combineMode = mode)
+        override fun withOpacity(op: Float): Shape = copy(opacity = op.coerceIn(0f, 1f))
+        override fun duplicate(newId: String): Shape = copy(
+            id = newId,
+            label = "$label Copy",
+            centerX = (centerX + 0.04f).coerceIn(0.05f, 0.95f),
+            centerY = (centerY + 0.04f).coerceIn(0.05f, 0.95f)
+        ).sanitized()
+    }
+
+    data class MagicWand(
+        override val id: String = "mask_wand_${UUID.randomUUID().toString().take(6)}",
+        override val label: String = "Wand",
+        override val isEnabled: Boolean = true,
+        override val combineMode: MaskCombineMode = MaskCombineMode.ADD,
+        override val inverted: Boolean = false,
+        override val opacity: Float = 1f,
+        val seedX: Float = 0.5f,
+        val seedY: Float = 0.5f,
+        val tolerance: Float = DEFAULT_WAND_TOLERANCE,
+        val contiguous: Boolean = true,
+        val feather: Float = 0f,
+        val maskWidth: Int = 64,
+        val maskHeight: Int = 64,
+        val alphaB64: String = ""
+    ) : MaskComponent {
+        @Transient
+        private var cachedDecodedGrid: FloatArray? = null
+
+        val needsGeneration: Boolean
+            get() = alphaB64.isBlank()
+
+        fun decodedAlphaOrNull(): FloatArray? {
+            cachedDecodedGrid?.let { return it }
+            val clean = sanitized()
+            val decoded = SubjectSegmentationEngine.decodeAlphaB64(
+                clean.alphaB64,
+                clean.maskWidth,
+                clean.maskHeight
+            )
+            cachedDecodedGrid = decoded
+            return decoded
+        }
+
+        override fun sanitized(): MagicWand = copy(
+            id = id.ifBlank { "mask_wand" },
+            label = label.ifBlank { "Wand" },
+            opacity = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f,
+            seedX = if (seedX.isFinite()) seedX.coerceIn(0f, 1f) else 0.5f,
+            seedY = if (seedY.isFinite()) seedY.coerceIn(0f, 1f) else 0.5f,
+            tolerance = if (tolerance.isFinite()) tolerance.coerceIn(MIN_WAND_TOLERANCE, 1f) else DEFAULT_WAND_TOLERANCE,
+            feather = if (feather.isFinite()) feather.coerceIn(0f, 1f) else 0f,
+            maskWidth = maskWidth.coerceIn(4, 512),
+            maskHeight = maskHeight.coerceIn(4, 512)
+        )
+
+        override fun withEnabled(enabled: Boolean): MagicWand = copy(isEnabled = enabled)
+        override fun withInverted(inv: Boolean): MagicWand = copy(inverted = inv)
+        override fun withCombineMode(mode: MaskCombineMode): MagicWand = copy(combineMode = mode)
+        override fun withOpacity(op: Float): MagicWand = copy(opacity = op.coerceIn(0f, 1f))
+        override fun duplicate(newId: String): MagicWand = copy(
+            id = newId,
+            label = "$label Copy"
+        ).sanitized()
+    }
+
     companion object {
         const val MIN_RADIAL_RADIUS = 0.03f
         const val MAX_RADIAL_RADIUS = 1.50f
+        const val MIN_SHAPE_HALF_SIZE = 0.03f
+        const val MAX_SHAPE_HALF_SIZE = 1.25f
         const val MIN_LINEAR_SPAN = 0.02f
         const val MIN_FEATHER = 0.02f
         const val MIN_COLOR_TOLERANCE = 0.02f
@@ -483,6 +624,8 @@ sealed interface MaskComponent {
         const val DEFAULT_COLOR_TOLERANCE = 0.18f
         const val DEFAULT_COLOR_SMOOTHNESS = 0.45f
         const val DEFAULT_LUMA_WEIGHT = 0.30f
+        const val MIN_WAND_TOLERANCE = 0.01f
+        const val DEFAULT_WAND_TOLERANCE = 0.18f
 
         fun normalizeAngleDeg(deg: Float): Float {
             var a = deg % 360f
@@ -511,7 +654,9 @@ data class NodeMaskStack(
     val hasActiveMask: Boolean
         get() = components.any { comp ->
             comp.isEnabled && comp.opacity > 0.001f &&
-                (comp !is MaskComponent.BrushLayer || comp.strokes.isNotEmpty())
+                (comp !is MaskComponent.BrushLayer || comp.strokes.isNotEmpty()) &&
+                (comp !is MaskComponent.Lasso || comp.points.size >= SelectionMaskEngine.MIN_LASSO_POINTS) &&
+                (comp !is MaskComponent.MagicWand || comp.alphaB64.isNotBlank())
         }
 
     fun sanitized(): NodeMaskStack = NodeMaskStack(

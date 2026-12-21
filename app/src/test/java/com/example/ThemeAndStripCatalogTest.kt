@@ -77,6 +77,7 @@ class ThemeAndStripCatalogTest {
             EditNodeKind.SELECTIVE_POINTS,
             EditNodeKind.HEAL_RETOUCH,
             EditNodeKind.CROP_TRANSFORM,
+            EditNodeKind.CHROMATIC_ABERRATION,
             EditNodeKind.AI_RESTORE
         )
         assertEquals(expectedLeadingKinds, strip.take(expectedLeadingKinds.size).map { it.kind })
@@ -91,6 +92,7 @@ class ThemeAndStripCatalogTest {
             "Selective",
             "Heal",
             "Crop",
+            "Optics",
             "Restore"
         )
         assertEquals(

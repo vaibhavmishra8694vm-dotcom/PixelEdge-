@@ -65,6 +65,10 @@ internal fun EditorDockedPanelHost(
     onLaunchSafExport: (Pair<String, String>) -> Unit,
     onLaunchBatchPicker: (PickVisualMediaRequest) -> Unit,
     onToolSelectedFromHub: (com.example.core.graph.EditNodeKind) -> Unit = viewModel::selectToolFromHub,
+    lassoDraftCount: Int = 0,
+    onLassoClosePolygon: () -> Unit = {},
+    onLassoUndoPoint: () -> Unit = {},
+    onLassoClearDraft: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
@@ -127,6 +131,13 @@ internal fun EditorDockedPanelHost(
                         onUpdateColorRange = viewModel::updateActiveColorRange,
                         onSelectSubjectTarget = viewModel::setActiveSubjectMaskTarget,
                         onRegenerateSubjectMask = viewModel::regenerateActiveSmartMask,
+                        lassoDraftCount = lassoDraftCount,
+                        onSetLassoPolygonMode = viewModel::setLassoPolygonMode,
+                        onLassoClosePolygon = onLassoClosePolygon,
+                        onLassoUndoPoint = onLassoUndoPoint,
+                        onLassoClearDraft = onLassoClearDraft,
+                        onUpdateShape = viewModel::updateActiveShapeMask,
+                        onUpdateMagicWandParams = viewModel::updateMagicWandParams,
                         activeRefinementParamIndex = uiState.activeMaskRefinementParamIndex,
                         onSelectRefinementParam = viewModel::selectMaskRefinementParam,
                         onUpdateRefinement = viewModel::updateActiveMaskRefinement,

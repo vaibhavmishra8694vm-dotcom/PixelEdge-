@@ -163,7 +163,8 @@ data class DngMetadata(
     val orientation: Int,
     val dngVersion: String,
     val storage: DngStorageLayout,
-    val littleEndian: Boolean = true
+    val littleEndian: Boolean = true,
+    val lensProfile: DngLensProfile? = null
 ) {
     val isLinearDng: Boolean
         get() = photometricInterpretation == PHOTOMETRIC_LINEAR_RAW

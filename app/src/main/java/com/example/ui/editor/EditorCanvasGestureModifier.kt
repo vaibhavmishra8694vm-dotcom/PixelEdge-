@@ -17,6 +17,10 @@ import com.example.core.graph.EditNodeId
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.StudioLookCatalog
 import com.example.core.imaging.StudioLookEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Unified conflict-free pointer gesture modifier for the full-screen darkroom canvas:
@@ -43,27 +47,64 @@ fun Modifier.studioCanvasGestures(
     onSelectMaskRefinementParam: (Int) -> Unit = {},
     onApplyMaskRefinementValue: (Float) -> Unit = {},
     onStepLookIndex: (Int) -> Unit = {},
-    onApplyLookStrength: (Float) -> Unit = {}
+    onApplyLookStrength: (Float) -> Unit = {},
+    onHoldCompareChanged: (Boolean) -> Unit = {}
 ): Modifier = pointerInput(gestureKey) {
     var lastTapTimeMs = 0L
     var lastTapPos = Offset.Zero
 
-    awaitEachGesture {
-        val firstDown = awaitFirstDown(requireUnconsumed = false)
-        if (firstDown.isConsumed) return@awaitEachGesture
-        val downPos = firstDown.position
-        var prevPos = downPos
-        var totalDx = 0f
-        var totalDy = 0f
-        var axisLock = GestureAxisLock.NONE
-        var isMultiTouch = false
-        var didPan = false
-        var verticalAccumDy = 0f
-        var liveParamIndex = 0
-        var dragStartValue = 0f
-        var dragStartDx = 0f
-        var lastAppliedValue = 0f
-        var lockedSpec: AdjustableParamSpec? = null
+    coroutineScope {
+        val gestureScope = this
+        awaitEachGesture {
+            val firstDown = awaitFirstDown(requireUnconsumed = false)
+            if (firstDown.isConsumed) return@awaitEachGesture
+            val downPos = firstDown.position
+            var prevPos = downPos
+            var totalDx = 0f
+            var totalDy = 0f
+            var axisLock = GestureAxisLock.NONE
+            var isMultiTouch = false
+            var didPan = false
+            var verticalAccumDy = 0f
+            var liveParamIndex = 0
+            var dragStartValue = 0f
+            var dragStartDx = 0f
+            var lastAppliedValue = 0f
+            var lockedSpec: AdjustableParamSpec? = null
+
+            val initialSnapshot = latestState.value
+            val initialGraph = initialSnapshot.historyState.currentGraph
+            val initialNodeKind = initialGraph.findNode(initialSnapshot.selectedNodeId ?: EditNodeId(""))?.kind
+                ?: initialGraph.nodes.firstOrNull()?.kind
+            val longPressAllowed = EditorGestureEngine.shouldAllowLongPressCompare(
+                isMaskEditingMode = initialSnapshot.isMaskEditingMode,
+                isComparingSnapshot = initialSnapshot.isComparingSnapshot,
+                isGeneratingSmartMask = initialSnapshot.isGeneratingSmartMask,
+                isAiRestoreRunning = initialSnapshot.aiRestoreState.isRunning,
+                interactionMode = initialSnapshot.interactionMode,
+                selectedNodeKind = initialNodeKind
+            )
+            val longPressTracker = EditorGestureEngine.LongPressCompareTracker(
+                delayMs = EditorGestureEngine.LONG_PRESS_COMPARE_DELAY_MS,
+                slopPx = axisSlopPx
+            )
+            val downTimeMs = SystemClock.uptimeMillis()
+            longPressTracker.onDown(downPos.x, downPos.y, downTimeMs, longPressAllowed)
+            var longPressTriggered = false
+            val longPressJob: Job? = if (longPressAllowed) {
+                gestureScope.launch {
+                    delay(EditorGestureEngine.LONG_PRESS_COMPARE_DELAY_MS)
+                    if (longPressTracker.onCheckTimer(SystemClock.uptimeMillis())) {
+                        longPressTriggered = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onHoldCompareChanged(true)
+                    }
+                }
+            } else {
+                null
+            }
+
+            try {
 
         while (true) {
             val event = awaitPointerEvent()
@@ -74,6 +115,10 @@ fun Modifier.studioCanvasGestures(
             val size = latestCanvasSize.value
 
             if (pressed.size >= 2) {
+                longPressJob?.cancel()
+                if (longPressTracker.onMultiTouch()) {
+                    onHoldCompareChanged(false)
+                }
                 if (!isMultiTouch) {
                     isMultiTouch = true
                     if (axisLock != GestureAxisLock.NONE) {
@@ -113,6 +158,16 @@ fun Modifier.studioCanvasGestures(
 
             totalDx += delta.x
             totalDy += delta.y
+
+            if (longPressTracker.isHoldingOriginal) {
+                // Keep showing Original without accidentally dragging sliders or panning.
+                change.consume()
+                continue
+            }
+            if (totalDx * totalDx + totalDy * totalDy > axisSlopPx * axisSlopPx) {
+                longPressJob?.cancel()
+                longPressTracker.onMove(change.position.x, change.position.y)
+            }
 
             val singleFingerPan = EditorGestureEngine.shouldSingleFingerPan(
                 interactionMode = snapshot.interactionMode,
@@ -308,19 +363,26 @@ fun Modifier.studioCanvasGestures(
             }
         }
 
-        if (axisLock != GestureAxisLock.NONE) {
-            onGestureEnded()
-        } else if (!isMultiTouch && !didPan) {
-            val now = SystemClock.uptimeMillis()
-            val tapDist = (downPos - lastTapPos).getDistance()
-            if (now - lastTapTimeMs in 40L..290L && tapDist <= doubleTapSlopPx) {
-                lastTapTimeMs = 0L
-                val toggled = EditorGestureEngine.toggleDoubleTapZoom(latestState.value.viewport)
-                onViewportChanged(toggled)
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            } else {
-                lastTapTimeMs = now
-                lastTapPos = downPos
+            if (axisLock != GestureAxisLock.NONE) {
+                onGestureEnded()
+            } else if (!isMultiTouch && !didPan && !longPressTriggered) {
+                val now = SystemClock.uptimeMillis()
+                val tapDist = (downPos - lastTapPos).getDistance()
+                if (now - lastTapTimeMs in 40L..290L && tapDist <= doubleTapSlopPx) {
+                    lastTapTimeMs = 0L
+                    val toggled = EditorGestureEngine.toggleDoubleTapZoom(latestState.value.viewport)
+                    onViewportChanged(toggled)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                } else {
+                    lastTapTimeMs = now
+                    lastTapPos = downPos
+                }
+            }
+            } finally {
+                longPressJob?.cancel()
+                if (longPressTracker.onRelease() || longPressTriggered) {
+                    onHoldCompareChanged(false)
+                }
             }
         }
     }

@@ -82,7 +82,102 @@ object EditorGestureEngine {
     const val AXIS_DOMINANCE_RATIO = 1.15f
     const val DEFAULT_VERTICAL_STEP_PX = 76f
     const val HORIZONTAL_SWEEP_FRACTION = 0.82f
+    const val LONG_PRESS_COMPARE_DELAY_MS = 300L
     const val PARAM_KEY_OPACITY = "__node_opacity__"
+
+    /**
+     * Returns true only when a stationary 1-finger hold on the canvas will not conflict with
+     * active editing overlays (masking, brush/eraser, crop, heal/clone, selective points,
+     * snapshot comparison, or running background analysis).
+     */
+    fun shouldAllowLongPressCompare(
+        isMaskEditingMode: Boolean,
+        isComparingSnapshot: Boolean,
+        isGeneratingSmartMask: Boolean,
+        isAiRestoreRunning: Boolean,
+        interactionMode: EditorInteractionMode,
+        selectedNodeKind: EditNodeKind?
+    ): Boolean {
+        if (isMaskEditingMode || isComparingSnapshot || isGeneratingSmartMask || isAiRestoreRunning) {
+            return false
+        }
+        if (interactionMode == EditorInteractionMode.TUNE) {
+            when (selectedNodeKind) {
+                EditNodeKind.CROP_TRANSFORM,
+                EditNodeKind.HEAL_RETOUCH,
+                EditNodeKind.SELECTIVE_POINTS -> return false
+                else -> Unit
+            }
+        }
+        return true
+    }
+
+    /**
+     * Deterministic state tracker for the 300ms hold-to-compare canvas gesture.
+     */
+    class LongPressCompareTracker(
+        private val delayMs: Long = LONG_PRESS_COMPARE_DELAY_MS,
+        private val slopPx: Float = DEFAULT_AXIS_SLOP_PX
+    ) {
+        var armed: Boolean = false
+            private set
+        var isHoldingOriginal: Boolean = false
+            private set
+        private var startX: Float = 0f
+        private var startY: Float = 0f
+        private var downTimeMs: Long = 0L
+
+        fun onDown(x: Float, y: Float, timeMs: Long, allowed: Boolean) {
+            armed = allowed
+            isHoldingOriginal = false
+            startX = x
+            startY = y
+            downTimeMs = timeMs
+        }
+
+        /** Returns true if a previously active hold should deactivate now. */
+        fun onMove(x: Float, y: Float): Boolean {
+            if (!armed && !isHoldingOriginal) return false
+            val dx = x - startX
+            val dy = y - startY
+            if (dx * dx + dy * dy > slopPx * slopPx) {
+                val wasHolding = isHoldingOriginal
+                if (!wasHolding) {
+                    armed = false
+                }
+                // Keep hold active if already triggered; only cancel pending pre-300ms hold on drag.
+                return false
+            }
+            return false
+        }
+
+        /** Evaluates whether the timer elapsed without drag cancellation; returns true on transition to holding. */
+        fun onCheckTimer(nowMs: Long): Boolean {
+            if (!armed || isHoldingOriginal) return false
+            if (nowMs - downTimeMs >= delayMs) {
+                isHoldingOriginal = true
+                armed = false
+                return true
+            }
+            return false
+        }
+
+        /** Cancels pending or active hold (e.g. two-finger pinch/zoom). Returns true if active hold ended. */
+        fun onMultiTouch(): Boolean {
+            armed = false
+            val wasHolding = isHoldingOriginal
+            isHoldingOriginal = false
+            return wasHolding
+        }
+
+        /** Releases finger. Returns true if active hold ended. */
+        fun onRelease(): Boolean {
+            armed = false
+            val wasHolding = isHoldingOriginal
+            isHoldingOriginal = false
+            return wasHolding
+        }
+    }
 
     val LOOK_STRENGTH_SPEC = AdjustableParamSpec(
         key = "lookStrength",

@@ -49,6 +49,9 @@ object DngIfdParser {
     const val TAG_ACTIVE_AREA = 50829
     const val TAG_FORWARD_MATRIX_1 = 50964
     const val TAG_FORWARD_MATRIX_2 = 50965
+    const val TAG_OPCODE_LIST_1 = 51008
+    const val TAG_OPCODE_LIST_2 = 51009
+    const val TAG_OPCODE_LIST_3 = 51022
 
     // TIFF field type sizes
     private const val TYPE_BYTE = 1
@@ -67,6 +70,7 @@ object DngIfdParser {
     private const val MAX_IFD_DEPTH = 3
     private const val MAX_IFD_ENTRIES = 512
     private const val MAX_ARRAY_ELEMENTS = 16_384
+    private const val MAX_OPCODE_LIST_BYTES = 2_097_152 // 2 MB cap for embedded lens opcodes / GainMaps
     private const val MAX_HEADER_BYTES = 16
 
     /**
@@ -356,6 +360,17 @@ object DngIfdParser {
                 reason = ErrorReason.CORRUPTED_IMAGE
             )
 
+        val opcodeLists = buildList {
+            for (tag in intArrayOf(TAG_OPCODE_LIST_1, TAG_OPCODE_LIST_2, TAG_OPCODE_LIST_3)) {
+                val rawBytes = rawIfd.readOpcodeBytes(reader, tag)
+                    ?: ifd0.readOpcodeBytes(reader, tag)
+                if (rawBytes != null) {
+                    add(tag to rawBytes)
+                }
+            }
+        }
+        val lensProfile = DngOpcodeParser.parseLists(opcodeLists)
+
         return AppResult.Success(
             DngMetadata(
                 width = width,
@@ -386,7 +401,8 @@ object DngIfdParser {
                 orientation = orientation,
                 dngVersion = dngVersion,
                 storage = storage,
-                littleEndian = littleEndian
+                littleEndian = littleEndian,
+                lensProfile = lensProfile
             )
         )
     }
@@ -470,6 +486,19 @@ object DngIfdParser {
                 e.rawValueBytes.copyOfRange(0, byteLen)
             } else {
                 runCatching { reader.readExact(e.valueOffsetOrInline, byteLen, MAX_ARRAY_ELEMENTS * 16) }.getOrNull()
+            }
+        }
+
+        fun readOpcodeBytes(reader: RandomAccessByteReader, tag: Int): ByteArray? {
+            val e = entries[tag] ?: return null
+            if (e.type != TYPE_UNDEFINED && e.type != TYPE_BYTE) return null
+            val byteLen = e.count.toLong()
+            if (byteLen <= 0L || byteLen > MAX_OPCODE_LIST_BYTES.toLong()) return null
+            val len = byteLen.toInt()
+            return if (len <= 4) {
+                e.rawValueBytes.copyOfRange(0, len)
+            } else {
+                runCatching { reader.readExact(e.valueOffsetOrInline, len, MAX_OPCODE_LIST_BYTES) }.getOrNull()
             }
         }
 

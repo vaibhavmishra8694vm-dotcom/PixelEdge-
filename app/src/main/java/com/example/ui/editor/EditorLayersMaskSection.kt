@@ -17,16 +17,20 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.FilterTiltShift
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.InvertColors
 import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -60,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.example.core.imaging.MaskShapeKind
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.ui.theme.LocalStudioColors
@@ -220,32 +225,72 @@ internal fun NodeMasksSection(
         }
 
         AnimatedVisibility(visible = showMoreMasks) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BigMaskActionCard(
-                    icon = Icons.Rounded.Cloud,
-                    label = stringResource(R.string.editor_layers_mask_sky),
-                    selected = maskStack?.components?.any {
-                        it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SKY && it.isEnabled
-                    } == true,
-                    onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SKY) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("layers_quick_mask_sky")
-                )
-                BigMaskActionCard(
-                    icon = Icons.Rounded.Brush,
-                    label = stringResource(R.string.editor_layers_mask_brush),
-                    selected = maskStack?.components?.any {
-                        it is MaskComponent.BrushLayer && it.isEnabled
-                    } == true,
-                    onClick = { onQuickAddToolMask(MaskToolMode.BRUSH) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("layers_quick_mask_brush")
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BigMaskActionCard(
+                        icon = Icons.Rounded.Cloud,
+                        label = stringResource(R.string.editor_layers_mask_sky),
+                        selected = maskStack?.components?.any {
+                            it is MaskComponent.SubjectSegmentation && it.target == SubjectMaskTarget.SKY && it.isEnabled
+                        } == true,
+                        onClick = { onQuickAddSubjectMask(SubjectMaskTarget.SKY) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("layers_quick_mask_sky")
+                    )
+                    BigMaskActionCard(
+                        icon = Icons.Rounded.Brush,
+                        label = stringResource(R.string.editor_layers_mask_brush),
+                        selected = maskStack?.components?.any {
+                            it is MaskComponent.BrushLayer && it.isEnabled
+                        } == true,
+                        onClick = { onQuickAddToolMask(MaskToolMode.BRUSH) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("layers_quick_mask_brush")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BigMaskActionCard(
+                        icon = Icons.Rounded.Gesture,
+                        label = stringResource(R.string.editor_layers_mask_lasso),
+                        selected = maskStack?.components?.any {
+                            it is MaskComponent.Lasso && it.isEnabled
+                        } == true,
+                        onClick = { onQuickAddToolMask(MaskToolMode.LASSO) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("layers_quick_mask_lasso")
+                    )
+                    BigMaskActionCard(
+                        icon = Icons.Rounded.CropSquare,
+                        label = stringResource(R.string.editor_layers_mask_shape),
+                        selected = maskStack?.components?.any {
+                            it is MaskComponent.Shape && it.isEnabled
+                        } == true,
+                        onClick = { onQuickAddToolMask(MaskToolMode.SHAPE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("layers_quick_mask_shape")
+                    )
+                    BigMaskActionCard(
+                        icon = Icons.Rounded.AutoAwesome,
+                        label = stringResource(R.string.editor_layers_mask_wand),
+                        selected = maskStack?.components?.any {
+                            it is MaskComponent.MagicWand && it.isEnabled
+                        } == true,
+                        onClick = { onQuickAddToolMask(MaskToolMode.MAGIC_WAND) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("layers_quick_mask_wand")
+                    )
+                }
             }
         }
 
@@ -388,6 +433,13 @@ private fun MaskComponentLayerRow(
         is MaskComponent.BrushLayer -> Icons.Rounded.Brush
         is MaskComponent.LuminanceRange -> Icons.Rounded.Contrast
         is MaskComponent.ColorRange -> Icons.Rounded.Colorize
+        is MaskComponent.Lasso -> Icons.Rounded.Gesture
+        is MaskComponent.Shape -> if (component.shapeKind == MaskShapeKind.ELLIPSE) {
+            Icons.Rounded.RadioButtonUnchecked
+        } else {
+            Icons.Rounded.CropSquare
+        }
+        is MaskComponent.MagicWand -> Icons.Rounded.AutoAwesome
         is MaskComponent.SubjectSegmentation -> when (component.target) {
             SubjectMaskTarget.SUBJECT -> Icons.Rounded.Person
             SubjectMaskTarget.BACKGROUND -> Icons.Rounded.Landscape
@@ -400,6 +452,15 @@ private fun MaskComponentLayerRow(
         is MaskComponent.BrushLayer -> "${component.strokes.size} strokes • Op ${(component.opacity * 100f).roundToInt()}%"
         is MaskComponent.LuminanceRange -> "${(component.minLuminance * 100f).roundToInt()}–${(component.maxLuminance * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
         is MaskComponent.ColorRange -> "Tol ${(component.colorTolerance * 100f).roundToInt()}% • Sm ${(component.smoothness * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
+        is MaskComponent.Lasso -> {
+            val mode = if (component.isPolygonMode) "Polygon" else "Freehand"
+            "$mode • ${component.points.size} pts • Op ${(component.opacity * 100f).roundToInt()}%"
+        }
+        is MaskComponent.Shape -> "${component.shapeKind.displayName} • Feather ${(component.feather * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
+        is MaskComponent.MagicWand -> {
+            val mode = if (component.contiguous) "Contig" else "Global"
+            "$mode • Tol ${(component.tolerance * 100f).roundToInt()}% • Op ${(component.opacity * 100f).roundToInt()}%"
+        }
         is MaskComponent.SubjectSegmentation -> {
             val qual = if (component.isFallback) "Fallback" else "${(component.confidence * 100f).roundToInt()}% fit"
             "${component.target.displayName} • $qual • Op ${(component.opacity * 100f).roundToInt()}%"

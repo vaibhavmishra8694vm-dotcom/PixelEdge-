@@ -16,6 +16,7 @@ import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.MaskRefinementEngine
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.SelectionMaskEngine
 import com.example.core.imaging.SkyZoneSegmentationEngine
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.SubjectMaskTarget
@@ -50,24 +51,33 @@ internal class EditorMaskController(
 ) {
     private var cachedSubjectSegmentation: SubjectSegmentationResult? = null
     private var cachedSkySegmentation: SubjectSegmentationResult? = null
+    private var cachedWandRgb: FloatRgbImage? = null
+    private var cachedWandBitmapGen: Long = -1L
 
     private val smartMaskGen = MonotonicGeneration()
     private val hydrateMaskGen = MonotonicGeneration()
+    private val wandMaskGen = MonotonicGeneration()
     private var smartMaskJob: Job? = null
     private var hydrateMaskJob: Job? = null
+    private var wandMaskJob: Job? = null
 
     fun clearSegmentationCaches() {
         cachedSubjectSegmentation = null
         cachedSkySegmentation = null
+        cachedWandRgb = null
+        cachedWandBitmapGen = -1L
     }
 
     fun cancelJobs() {
         smartMaskGen.advance()
         hydrateMaskGen.advance()
+        wandMaskGen.advance()
         smartMaskJob?.cancel()
         hydrateMaskJob?.cancel()
+        wandMaskJob?.cancel()
         smartMaskJob = null
         hydrateMaskJob = null
+        wandMaskJob = null
     }
 
     fun updateNodeMask(
@@ -770,6 +780,181 @@ internal class EditorMaskController(
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Undo Mask Stroke")
             syncHistoryToUiState(true)
+        }
+    }
+
+    fun setLassoPoints(points: List<MaskBrushPoint>, isPolygonMode: Boolean) {
+        val state = uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val (nextGraph, compId) = EditorMaskMutations.setLassoPoints(
+            graph = currentGraph,
+            nodeId = nodeId,
+            preferredComponentId = state.selectedMaskComponentId,
+            points = points,
+            isPolygonMode = isPolygonMode
+        )
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Lasso Mask")
+            stateStore.saveSelectedMaskComponentId(compId)
+            uiState.update {
+                it.copy(
+                    selectedMaskComponentId = compId,
+                    gestureOverlay = it.gestureOverlay.copy(hasInteractedWithGesture = true)
+                )
+            }
+            syncHistoryToUiState(true)
+        }
+    }
+
+    fun setLassoPolygonMode(isPolygonMode: Boolean) {
+        val state = uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val nextGraph = EditorMaskMutations.setLassoPolygonMode(
+            graph = currentGraph,
+            nodeId = nodeId,
+            componentId = state.selectedMaskComponentId,
+            isPolygonMode = isPolygonMode
+        )
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Lasso Mode", coalesceSameAction = true)
+            syncHistoryToUiState(true)
+        }
+    }
+
+    fun updateActiveShapeMask(transform: (MaskComponent.Shape) -> MaskComponent.Shape) {
+        val state = uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val compId = state.selectedMaskComponentId ?: return
+        val nextGraph = EditorMaskMutations.updateShapeComponent(currentGraph, nodeId, compId, transform)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Adjust Shape Mask", coalesceSameAction = true)
+            syncHistoryToUiState(true)
+        }
+    }
+
+    fun pickMagicWandSeed(u: Float, v: Float) {
+        val state = uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val node = currentGraph.findNode(nodeId) ?: return
+        val existing = (node.effectiveMaskStack()?.findComponent(state.selectedMaskComponentId) as? MaskComponent.MagicWand)
+            ?: node.effectiveMaskStack()?.components?.filterIsInstance<MaskComponent.MagicWand>()?.lastOrNull()
+        val tol = existing?.tolerance ?: MaskComponent.DEFAULT_WAND_TOLERANCE
+        val contiguous = existing?.contiguous ?: true
+        val feather = existing?.feather ?: 0f
+        runMagicWandSelection(
+            nodeId = nodeId,
+            preferredComponentId = existing?.id ?: state.selectedMaskComponentId,
+            seedX = u.coerceIn(0f, 1f),
+            seedY = v.coerceIn(0f, 1f),
+            tolerance = tol,
+            contiguous = contiguous,
+            feather = feather,
+            coalesce = false
+        )
+    }
+
+    fun updateMagicWandParams(
+        tolerance: Float? = null,
+        contiguous: Boolean? = null,
+        feather: Float? = null
+    ) {
+        val state = uiState.value
+        val currentGraph = historyManager.state().currentGraph
+        val nodeId = state.selectedNodeId ?: return
+        val node = currentGraph.findNode(nodeId) ?: return
+        val existing = (node.effectiveMaskStack()?.findComponent(state.selectedMaskComponentId) as? MaskComponent.MagicWand)
+            ?: node.effectiveMaskStack()?.components?.filterIsInstance<MaskComponent.MagicWand>()?.lastOrNull()
+            ?: return
+        runMagicWandSelection(
+            nodeId = nodeId,
+            preferredComponentId = existing.id,
+            seedX = existing.seedX,
+            seedY = existing.seedY,
+            tolerance = (tolerance ?: existing.tolerance).coerceIn(MaskComponent.MIN_WAND_TOLERANCE, 1f),
+            contiguous = contiguous ?: existing.contiguous,
+            feather = (feather ?: existing.feather).coerceIn(0f, 1f),
+            coalesce = true
+        )
+    }
+
+    private fun runMagicWandSelection(
+        nodeId: EditNodeId,
+        preferredComponentId: String?,
+        seedX: Float,
+        seedY: Float,
+        tolerance: Float,
+        contiguous: Boolean,
+        feather: Float,
+        coalesce: Boolean
+    ) {
+        val token = wandMaskGen.advance()
+        wandMaskJob?.cancel()
+        wandMaskJob = scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val rgbImg = acquireWandRgbImage() ?: return@withContext null
+                currentCoroutineContext().ensureActive()
+                SelectionMaskEngine.computeMagicWandMask(
+                    rgb = rgbImg.rgb,
+                    width = rgbImg.width,
+                    height = rgbImg.height,
+                    seedU = seedX,
+                    seedV = seedY,
+                    tolerance = tolerance,
+                    contiguous = contiguous,
+                    feather = feather
+                )
+            } ?: return@launch
+            if (!wandMaskGen.isCurrent(token)) return@launch
+            val latest = historyManager.state().currentGraph
+            val (nextGraph, compId) = EditorMaskMutations.upsertMagicWandMask(
+                graph = latest,
+                nodeId = nodeId,
+                preferredComponentId = preferredComponentId,
+                seedX = seedX,
+                seedY = seedY,
+                tolerance = tolerance,
+                contiguous = contiguous,
+                feather = feather,
+                result = result
+            )
+            if (nextGraph != latest) {
+                historyManager.commit(
+                    nextGraph,
+                    actionLabel = "Magic Wand",
+                    coalesceSameAction = coalesce
+                )
+                stateStore.saveSelectedMaskComponentId(compId)
+                uiState.update {
+                    it.copy(
+                        selectedMaskComponentId = compId,
+                        gestureOverlay = it.gestureOverlay.copy(hasInteractedWithGesture = true)
+                    )
+                }
+                syncHistoryToUiState(true)
+            }
+        }
+    }
+
+    private fun acquireWandRgbImage(): FloatRgbImage? {
+        val leaseGen = proxyBitmapLeases.currentGeneration()
+        val cached = cachedWandRgb
+        if (cached != null && cachedWandBitmapGen == leaseGen) {
+            return cached
+        }
+        val lease = proxyBitmapLeases.acquireLease() ?: return null
+        return try {
+            val bmp = lease.value
+            if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return null
+            val rgb = downsampleBitmapToFloatRgb(bmp, SelectionMaskEngine.MAX_WAND_LONG_EDGE)
+            cachedWandRgb = rgb
+            cachedWandBitmapGen = leaseGen
+            rgb
+        } finally {
+            proxyBitmapLeases.releaseLease(lease)
         }
     }
 

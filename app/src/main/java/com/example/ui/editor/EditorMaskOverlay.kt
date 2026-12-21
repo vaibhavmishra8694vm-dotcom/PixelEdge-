@@ -36,9 +36,12 @@ import com.example.core.imaging.MaskBrushPoint
 import com.example.core.imaging.MaskBrushSettings
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.MaskShapeKind
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.SelectionMaskEngine
 import com.example.ui.theme.LocalStudioColors
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -55,7 +58,14 @@ private enum class MaskHandleAction {
     LINEAR_END,
     LINEAR_MIDPOINT,
     BRUSH_PAINT,
-    COLOR_PICK
+    COLOR_PICK,
+    LASSO_FREEHAND,
+    LASSO_POLYGON_TAP,
+    SHAPE_CENTER,
+    SHAPE_HALF_W,
+    SHAPE_HALF_H,
+    SHAPE_ROTATE,
+    WAND_TAP
 }
 
 /**
@@ -81,6 +91,11 @@ fun EditorMaskOverlay(
     onUpdateLinear: ((MaskComponent.LinearGradient) -> MaskComponent.LinearGradient) -> Unit,
     onAddBrushStroke: (List<MaskBrushPoint>) -> Unit,
     onPickColorRange: (u: Float, v: Float) -> Unit = { _, _ -> },
+    lassoDraftPoints: List<MaskBrushPoint> = emptyList(),
+    onLassoDraftChanged: (List<MaskBrushPoint>) -> Unit = {},
+    onCommitLassoPoints: (points: List<MaskBrushPoint>, isPolygonMode: Boolean) -> Unit = { _, _ -> },
+    onUpdateShape: ((MaskComponent.Shape) -> MaskComponent.Shape) -> Unit = {},
+    onPickMagicWand: (u: Float, v: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -94,6 +109,7 @@ fun EditorMaskOverlay(
     val photoOnScrim = studioColors.photoOnScrim
 
     var liveBrushPoints by remember { mutableStateOf<List<MaskBrushPoint>>(emptyList()) }
+    var liveLassoPoints by remember { mutableStateOf<List<MaskBrushPoint>>(emptyList()) }
     var activeHandle by remember { mutableStateOf(MaskHandleAction.NONE) }
 
     val latestTool = rememberUpdatedState(activeTool)
@@ -106,6 +122,11 @@ fun EditorMaskOverlay(
     val latestOnUpdateLinear = rememberUpdatedState(onUpdateLinear)
     val latestOnAddBrushStroke = rememberUpdatedState(onAddBrushStroke)
     val latestOnPickColorRange = rememberUpdatedState(onPickColorRange)
+    val latestLassoDraft = rememberUpdatedState(lassoDraftPoints)
+    val latestOnLassoDraftChanged = rememberUpdatedState(onLassoDraftChanged)
+    val latestOnCommitLassoPoints = rememberUpdatedState(onCommitLassoPoints)
+    val latestOnUpdateShape = rememberUpdatedState(onUpdateShape)
+    val latestOnPickMagicWand = rememberUpdatedState(onPickMagicWand)
     var isPickingColor by remember { mutableStateOf(false) }
 
     val handleHitPx = with(density) { 28.dp.toPx() }
@@ -140,6 +161,7 @@ fun EditorMaskOverlay(
                     var linearAnchorStart: Offset? = null
                     var linearAnchorEnd: Offset? = null
                     var linearDownUv: Pair<Float, Float>? = null
+                    var polygonMovedTooFar = false
                     val strokeBuffer = mutableListOf<MaskBrushPoint>()
 
                     when {
@@ -239,6 +261,69 @@ fun EditorMaskOverlay(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         }
+
+                        tool == MaskToolMode.LASSO -> {
+                            val isPoly = (comp as? MaskComponent.Lasso)?.isPolygonMode == true
+                            val downUv = HealingEngine.screenToImageUv(
+                                downPos.x, downPos.y, cw, ch, asp, vp.scale, vp.panX, vp.panY, clampToImage = true
+                            )
+                            if (downUv != null) {
+                                if (isPoly) {
+                                    action = MaskHandleAction.LASSO_POLYGON_TAP
+                                } else {
+                                    val pt = MaskBrushPoint(downUv.first, downUv.second)
+                                    strokeBuffer.add(pt)
+                                    liveLassoPoints = listOf(pt)
+                                    action = MaskHandleAction.LASSO_FREEHAND
+                                }
+                                activeHandle = action
+                                firstDown.consume()
+                            }
+                        }
+
+                        tool == MaskToolMode.SHAPE && comp is MaskComponent.Shape -> {
+                            val s = comp.sanitized()
+                            val (cx, cy) = HealingEngine.imageUvToScreen(
+                                s.centerX, s.centerY, cw, ch, asp, vp.scale, vp.panX, vp.panY
+                            )
+                            val center = Offset(cx, cy)
+                            val rad = s.rotationDeg * (PI.toFloat() / 180f)
+                            val cosR = cos(rad)
+                            val sinR = sin(rad)
+                            val hwPx = s.halfWidth * unitPx
+                            val hhPx = s.halfHeight * unitPx
+                            val wHandlePos = Offset(cx + hwPx * cosR, cy + hwPx * sinR)
+                            val wHandleNeg = Offset(cx - hwPx * cosR, cy - hwPx * sinR)
+                            val hHandlePos = Offset(cx - hhPx * sinR, cy + hhPx * cosR)
+                            val hHandleNeg = Offset(cx + hhPx * sinR, cy - hhPx * cosR)
+                            val rotHandle = Offset(
+                                cx + (hhPx + rotateStemPx) * sinR,
+                                cy - (hhPx + rotateStemPx) * cosR
+                            )
+                            action = when {
+                                (downPos - rotHandle).getDistance() <= handleHitPx -> MaskHandleAction.SHAPE_ROTATE
+                                (downPos - wHandlePos).getDistance() <= handleHitPx ||
+                                    (downPos - wHandleNeg).getDistance() <= handleHitPx -> MaskHandleAction.SHAPE_HALF_W
+                                (downPos - hHandlePos).getDistance() <= handleHitPx ||
+                                    (downPos - hHandleNeg).getDistance() <= handleHitPx -> MaskHandleAction.SHAPE_HALF_H
+                                (downPos - center).getDistance() <= handleHitPx * 1.4f -> MaskHandleAction.SHAPE_CENTER
+                                else -> MaskHandleAction.SHAPE_CENTER
+                            }
+                            activeHandle = action
+                            firstDown.consume()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+
+                        tool == MaskToolMode.MAGIC_WAND -> {
+                            val downUv = HealingEngine.screenToImageUv(
+                                downPos.x, downPos.y, cw, ch, asp, vp.scale, vp.panX, vp.panY, clampToImage = true
+                            )
+                            if (downUv != null) {
+                                action = MaskHandleAction.WAND_TAP
+                                activeHandle = action
+                                firstDown.consume()
+                            }
+                        }
                     }
 
                     while (true) {
@@ -259,6 +344,7 @@ fun EditorMaskOverlay(
                                 activeHandle = MaskHandleAction.NONE
                                 strokeBuffer.clear()
                                 liveBrushPoints = emptyList()
+                                liveLassoPoints = emptyList()
                             }
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
@@ -424,16 +510,159 @@ fun EditorMaskOverlay(
                                 change.consume()
                             }
 
+                            MaskHandleAction.LASSO_FREEHAND -> {
+                                val uv = HealingEngine.screenToImageUv(
+                                    pos.x, pos.y, curW, curH, curAsp, curVp.scale, curVp.panX, curVp.panY,
+                                    clampToImage = true
+                                )
+                                if (uv != null) {
+                                    val nextPt = MaskBrushPoint(uv.first, uv.second)
+                                    val last = strokeBuffer.lastOrNull()
+                                    if (last == null || hypot(nextPt.x - last.x, nextPt.y - last.y) >= 0.008f) {
+                                        strokeBuffer.add(nextPt)
+                                        liveLassoPoints = strokeBuffer.toList()
+                                    }
+                                }
+                                change.consume()
+                            }
+
+                            MaskHandleAction.LASSO_POLYGON_TAP -> {
+                                if ((pos - downPos).getDistance() > 28f) {
+                                    polygonMovedTooFar = true
+                                }
+                                change.consume()
+                            }
+
+                            MaskHandleAction.SHAPE_CENTER -> {
+                                val uv = HealingEngine.screenToImageUv(
+                                    pos.x, pos.y, curW, curH, curAsp, curVp.scale, curVp.panX, curVp.panY,
+                                    clampToImage = true
+                                )
+                                if (uv != null) {
+                                    latestOnUpdateShape.value { s ->
+                                        s.copy(centerX = uv.first, centerY = uv.second)
+                                    }
+                                }
+                                change.consume()
+                            }
+
+                            MaskHandleAction.SHAPE_HALF_W -> {
+                                val curComp = latestComponent.value as? MaskComponent.Shape
+                                if (curComp != null) {
+                                    val (cx, cy) = HealingEngine.imageUvToScreen(
+                                        curComp.centerX, curComp.centerY, curW, curH, curAsp,
+                                        curVp.scale, curVp.panX, curVp.panY
+                                    )
+                                    val rad = curComp.rotationDeg * (PI.toFloat() / 180f)
+                                    val dx = (pos.x - cx) / curUnitPx
+                                    val dy = (pos.y - cy) / curUnitPx
+                                    val lx = abs(dx * cos(rad) + dy * sin(rad))
+                                    latestOnUpdateShape.value { s ->
+                                        s.copy(halfWidth = lx.coerceIn(MaskComponent.MIN_SHAPE_HALF_SIZE, MaskComponent.MAX_SHAPE_HALF_SIZE))
+                                    }
+                                }
+                                change.consume()
+                            }
+
+                            MaskHandleAction.SHAPE_HALF_H -> {
+                                val curComp = latestComponent.value as? MaskComponent.Shape
+                                if (curComp != null) {
+                                    val (cx, cy) = HealingEngine.imageUvToScreen(
+                                        curComp.centerX, curComp.centerY, curW, curH, curAsp,
+                                        curVp.scale, curVp.panX, curVp.panY
+                                    )
+                                    val rad = curComp.rotationDeg * (PI.toFloat() / 180f)
+                                    val dx = (pos.x - cx) / curUnitPx
+                                    val dy = (pos.y - cy) / curUnitPx
+                                    val ly = abs(-dx * sin(rad) + dy * cos(rad))
+                                    latestOnUpdateShape.value { s ->
+                                        s.copy(halfHeight = ly.coerceIn(MaskComponent.MIN_SHAPE_HALF_SIZE, MaskComponent.MAX_SHAPE_HALF_SIZE))
+                                    }
+                                }
+                                change.consume()
+                            }
+
+                            MaskHandleAction.SHAPE_ROTATE -> {
+                                val curComp = latestComponent.value as? MaskComponent.Shape
+                                if (curComp != null) {
+                                    val (cx, cy) = HealingEngine.imageUvToScreen(
+                                        curComp.centerX, curComp.centerY, curW, curH, curAsp,
+                                        curVp.scale, curVp.panX, curVp.panY
+                                    )
+                                    val angleRad = atan2(pos.y - cy, pos.x - cx) + (PI.toFloat() / 2f)
+                                    val deg = MaskComponent.normalizeAngleDeg(angleRad * (180f / PI.toFloat()))
+                                    latestOnUpdateShape.value { s -> s.copy(rotationDeg = deg) }
+                                }
+                                change.consume()
+                            }
+
+                            MaskHandleAction.WAND_TAP -> {
+                                change.consume()
+                            }
+
                             MaskHandleAction.NONE -> Unit
                         }
                     }
 
-                    if (!isMultiTouch && action == MaskHandleAction.BRUSH_PAINT && strokeBuffer.isNotEmpty()) {
-                        latestOnAddBrushStroke.value(strokeBuffer.toList())
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!isMultiTouch) {
+                        when (action) {
+                            MaskHandleAction.BRUSH_PAINT -> {
+                                if (strokeBuffer.isNotEmpty()) {
+                                    latestOnAddBrushStroke.value(strokeBuffer.toList())
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            MaskHandleAction.LASSO_FREEHAND -> {
+                                val simplified = SelectionMaskEngine.simplifyLassoPoints(strokeBuffer)
+                                if (simplified.size >= SelectionMaskEngine.MIN_LASSO_POINTS) {
+                                    latestOnCommitLassoPoints.value(simplified, false)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            MaskHandleAction.LASSO_POLYGON_TAP -> {
+                                if (!polygonMovedTooFar) {
+                                    val downUv = HealingEngine.screenToImageUv(
+                                        downPos.x, downPos.y, cw, ch, asp, vp.scale, vp.panX, vp.panY,
+                                        clampToImage = true
+                                    )
+                                    if (downUv != null) {
+                                        val draft = latestLassoDraft.value
+                                        val first = draft.firstOrNull()
+                                        val hitFirst = if (first != null && draft.size >= SelectionMaskEngine.MIN_LASSO_POINTS) {
+                                            val (fx, fy) = HealingEngine.imageUvToScreen(
+                                                first.x, first.y, cw, ch, asp, vp.scale, vp.panX, vp.panY
+                                            )
+                                            (downPos - Offset(fx, fy)).getDistance() <= handleHitPx
+                                        } else {
+                                            false
+                                        }
+                                        if (hitFirst) {
+                                            latestOnCommitLassoPoints.value(draft, true)
+                                            latestOnLassoDraftChanged.value(emptyList())
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (draft.size < SelectionMaskEngine.MAX_LASSO_POINTS) {
+                                            latestOnLassoDraftChanged.value(draft + MaskBrushPoint(downUv.first, downUv.second))
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                }
+                            }
+                            MaskHandleAction.WAND_TAP -> {
+                                val downUv = HealingEngine.screenToImageUv(
+                                    downPos.x, downPos.y, cw, ch, asp, vp.scale, vp.panX, vp.panY,
+                                    clampToImage = true
+                                )
+                                if (downUv != null) {
+                                    latestOnPickMagicWand.value(downUv.first, downUv.second)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                            else -> Unit
+                        }
                     }
                     strokeBuffer.clear()
                     liveBrushPoints = emptyList()
+                    liveLassoPoints = emptyList()
                     activeHandle = MaskHandleAction.NONE
                     isPickingColor = false
                 }
@@ -737,6 +966,204 @@ fun EditorMaskOverlay(
                             style = Stroke(width = activeStroke)
                         )
                     }
+                }
+
+                activeTool == MaskToolMode.LASSO -> {
+                    val lassoComp = activeComponent as? MaskComponent.Lasso
+                    val primaryLine = if (lassoComp?.inverted == true) rubyColor else accent
+                    val isDraggingFreehand = liveLassoPoints.isNotEmpty()
+                    val isPolyDraft = lassoDraftPoints.isNotEmpty()
+                    val displayPts = when {
+                        isDraggingFreehand -> liveLassoPoints
+                        isPolyDraft -> lassoDraftPoints
+                        lassoComp != null && lassoComp.points.isNotEmpty() -> lassoComp.points
+                        else -> emptyList()
+                    }
+                    val shouldClose = !isDraggingFreehand && !isPolyDraft && displayPts.size >= 3
+
+                    if (displayPts.isNotEmpty()) {
+                        val screenPts = displayPts.map { pt ->
+                            val (px, py) = HealingEngine.imageUvToScreen(
+                                pt.x, pt.y, canvasW, canvasH, displayedImageAspect,
+                                viewport.scale, viewport.panX, viewport.panY
+                            )
+                            Offset(px, py)
+                        }
+                        if (screenPts.size >= 2) {
+                            val path = Path().apply {
+                                moveTo(screenPts.first().x, screenPts.first().y)
+                                for (i in 1 until screenPts.size) {
+                                    lineTo(screenPts[i].x, screenPts[i].y)
+                                }
+                                if (shouldClose || (isDraggingFreehand && screenPts.size >= 3)) {
+                                    close()
+                                }
+                            }
+                            if (shouldClose || (isDraggingFreehand && screenPts.size >= 3)) {
+                                drawPath(
+                                    path = path,
+                                    color = primaryLine.copy(alpha = 0.14f)
+                                )
+                            }
+                            drawPath(
+                                path = path,
+                                color = photoScrim.copy(alpha = 0.65f),
+                                style = Stroke(width = activeStroke + 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                            drawPath(
+                                path = path,
+                                color = primaryLine,
+                                style = Stroke(
+                                    width = activeStroke,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                    pathEffect = if (isDraggingFreehand || isPolyDraft) dashEffect else null
+                                )
+                            )
+                        }
+                        if (isPolyDraft) {
+                            screenPts.forEachIndexed { idx, pt ->
+                                val isCloseTarget = idx == 0 && screenPts.size >= SelectionMaskEngine.MIN_LASSO_POINTS
+                                val r = if (isCloseTarget) centerRadius else knobRadius * 0.85f
+                                drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = r, center = pt)
+                                drawCircle(
+                                    color = if (isCloseTarget) warningColor else primaryLine,
+                                    radius = r,
+                                    center = pt,
+                                    style = Stroke(width = activeStroke)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                activeTool == MaskToolMode.SHAPE && activeComponent is MaskComponent.Shape -> {
+                    val s = activeComponent.sanitized()
+                    val (cx, cy) = HealingEngine.imageUvToScreen(
+                        s.centerX, s.centerY, canvasW, canvasH, displayedImageAspect,
+                        viewport.scale, viewport.panX, viewport.panY
+                    )
+                    val center = Offset(cx, cy)
+                    val hwPx = s.halfWidth * unitPx
+                    val hhPx = s.halfHeight * unitPx
+                    val innerScale = (1f - s.feather * 0.85f).coerceIn(0.08f, 0.98f)
+                    val primaryLine = if (s.inverted) rubyColor else accent
+
+                    rotate(degrees = s.rotationDeg, pivot = center) {
+                        if (s.shapeKind == MaskShapeKind.ELLIPSE) {
+                            drawOval(
+                                color = photoScrim.copy(alpha = 0.65f),
+                                topLeft = Offset(cx - hwPx, cy - hhPx),
+                                size = Size(hwPx * 2f, hhPx * 2f),
+                                style = Stroke(width = activeStroke + 1.5f)
+                            )
+                            drawOval(
+                                color = primaryLine,
+                                topLeft = Offset(cx - hwPx, cy - hhPx),
+                                size = Size(hwPx * 2f, hhPx * 2f),
+                                style = Stroke(width = activeStroke)
+                            )
+                            if (s.feather > 0.02f) {
+                                val ihw = hwPx * innerScale
+                                val ihh = hhPx * innerScale
+                                drawOval(
+                                    color = photoOnScrim.copy(alpha = 0.72f),
+                                    topLeft = Offset(cx - ihw, cy - ihh),
+                                    size = Size(ihw * 2f, ihh * 2f),
+                                    style = Stroke(width = thinStroke, pathEffect = dashEffect)
+                                )
+                            }
+                        } else {
+                            drawRect(
+                                color = photoScrim.copy(alpha = 0.65f),
+                                topLeft = Offset(cx - hwPx, cy - hhPx),
+                                size = Size(hwPx * 2f, hhPx * 2f),
+                                style = Stroke(width = activeStroke + 1.5f)
+                            )
+                            drawRect(
+                                color = primaryLine,
+                                topLeft = Offset(cx - hwPx, cy - hhPx),
+                                size = Size(hwPx * 2f, hhPx * 2f),
+                                style = Stroke(width = activeStroke)
+                            )
+                            if (s.feather > 0.02f) {
+                                val ihw = hwPx * innerScale
+                                val ihh = hhPx * innerScale
+                                drawRect(
+                                    color = photoOnScrim.copy(alpha = 0.72f),
+                                    topLeft = Offset(cx - ihw, cy - ihh),
+                                    size = Size(ihw * 2f, ihh * 2f),
+                                    style = Stroke(width = thinStroke, pathEffect = dashEffect)
+                                )
+                            }
+                        }
+
+                        val topH = Offset(cx, cy - hhPx)
+                        val rotKnob = Offset(cx, cy - hhPx - rotateStemPx)
+                        drawLine(
+                            color = photoOnScrim.copy(alpha = 0.85f),
+                            start = topH,
+                            end = rotKnob,
+                            strokeWidth = thinStroke
+                        )
+                        drawCircle(color = photoScrim.copy(alpha = 0.88f), radius = knobRadius, center = rotKnob)
+                        drawCircle(color = warningColor, radius = knobRadius, center = rotKnob, style = Stroke(width = activeStroke))
+
+                        listOf(Offset(cx + hwPx, cy), Offset(cx - hwPx, cy)).forEach { pt ->
+                            drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = knobRadius, center = pt)
+                            drawCircle(
+                                color = if (activeHandle == MaskHandleAction.SHAPE_HALF_W) photoOnScrim else primaryLine,
+                                radius = knobRadius,
+                                center = pt,
+                                style = Stroke(width = activeStroke)
+                            )
+                        }
+                        listOf(Offset(cx, cy + hhPx), Offset(cx, cy - hhPx)).forEach { pt ->
+                            drawCircle(color = photoScrim.copy(alpha = 0.9f), radius = knobRadius, center = pt)
+                            drawCircle(
+                                color = if (activeHandle == MaskHandleAction.SHAPE_HALF_H) photoOnScrim else primaryLine,
+                                radius = knobRadius,
+                                center = pt,
+                                style = Stroke(width = activeStroke)
+                            )
+                        }
+                    }
+
+                    drawCircle(color = photoScrim.copy(alpha = 0.88f), radius = centerRadius, center = center)
+                    drawCircle(color = primaryLine, radius = centerRadius, center = center, style = Stroke(width = activeStroke))
+                    drawCircle(color = photoOnScrim, radius = with(density) { 2.5.dp.toPx() }, center = center)
+                }
+
+                activeTool == MaskToolMode.MAGIC_WAND && activeComponent is MaskComponent.MagicWand &&
+                    !activeComponent.needsGeneration -> {
+                    val w = activeComponent.sanitized()
+                    val (sx, sy) = HealingEngine.imageUvToScreen(
+                        w.seedX, w.seedY, canvasW, canvasH, displayedImageAspect,
+                        viewport.scale, viewport.panX, viewport.panY
+                    )
+                    val seedPos = Offset(sx, sy)
+                    val ringColor = if (w.inverted) rubyColor else studioColors.maskCyan
+                    val reticleRadius = with(density) { 12.dp.toPx() }
+                    val crossArm = with(density) { 6.dp.toPx() }
+                    drawCircle(color = photoScrim.copy(alpha = 0.88f), radius = reticleRadius + 2f, center = seedPos)
+                    drawCircle(
+                        color = ringColor,
+                        radius = reticleRadius,
+                        center = seedPos,
+                        style = Stroke(width = activeStroke)
+                    )
+                    drawLine(
+                        color = photoOnScrim,
+                        start = Offset(seedPos.x - crossArm, seedPos.y),
+                        end = Offset(seedPos.x + crossArm, seedPos.y),
+                        strokeWidth = thinStroke
+                    )
+                    drawLine(
+                        color = photoOnScrim,
+                        start = Offset(seedPos.x, seedPos.y - crossArm),
+                        end = Offset(seedPos.x, seedPos.y + crossArm),
+                        strokeWidth = thinStroke
+                    )
                 }
             }
         }

@@ -5,7 +5,9 @@ import com.example.core.imaging.MaskBrushStroke
 import com.example.core.imaging.MaskCombineMode
 import com.example.core.imaging.MaskComponent
 import com.example.core.imaging.MaskRefinementParams
+import com.example.core.imaging.MaskShapeKind
 import com.example.core.imaging.NodeMaskStack
+import com.example.core.imaging.SelectionMaskEngine
 import com.example.core.imaging.SubjectMaskTarget
 import com.example.core.imaging.SubjectSegmentationEngine
 
@@ -150,6 +152,41 @@ internal object PxeMaskCodec {
                 if (comp.usedMlModel) {
                     base["usedMlModel"] = true
                 }
+                if (comp.alphaB64.isNotBlank()) {
+                    base["alphaB64"] = comp.alphaB64
+                }
+            }
+            is MaskComponent.Lasso -> {
+                base["type"] = "lasso"
+                base["feather"] = comp.feather.toDouble()
+                base["isPolygonMode"] = comp.isPolygonMode
+                val flatPts = ArrayList<Double>(comp.points.size * 2)
+                for (pt in comp.points) {
+                    flatPts.add(pt.x.toDouble())
+                    flatPts.add(pt.y.toDouble())
+                }
+                base["pts"] = flatPts
+            }
+            is MaskComponent.Shape -> {
+                base["type"] = "shape"
+                base["shapeKind"] = comp.shapeKind.name
+                base["cx"] = comp.centerX.toDouble()
+                base["cy"] = comp.centerY.toDouble()
+                base["hw"] = comp.halfWidth.toDouble()
+                base["hh"] = comp.halfHeight.toDouble()
+                base["rotDeg"] = comp.rotationDeg.toDouble()
+                base["feather"] = comp.feather.toDouble()
+                base["cornerRadius"] = comp.cornerRadius.toDouble()
+            }
+            is MaskComponent.MagicWand -> {
+                base["type"] = "magicWand"
+                base["seedX"] = comp.seedX.toDouble()
+                base["seedY"] = comp.seedY.toDouble()
+                base["tolerance"] = comp.tolerance.toDouble()
+                base["contiguous"] = comp.contiguous
+                base["feather"] = comp.feather.toDouble()
+                base["maskWidth"] = comp.maskWidth
+                base["maskHeight"] = comp.maskHeight
                 if (comp.alphaB64.isNotBlank()) {
                     base["alphaB64"] = comp.alphaB64
                 }
@@ -351,6 +388,92 @@ internal object PxeMaskCodec {
                     isFallback = isFallback,
                     engineLabel = engineLabel,
                     usedMlModel = usedMlModel
+                ).sanitized()
+            }
+            "lasso" -> {
+                val feather = readFiniteFloat(map, "feather", 0.08f) ?: return null
+                val isPolygonMode = map["isPolygonMode"] as? Boolean ?: false
+                val rawPts = map["pts"] as? List<*> ?: emptyList<Any?>()
+                if (rawPts.size % 2 != 0) return null
+                val pts = ArrayList<MaskBrushPoint>(rawPts.size / 2)
+                var i = 0
+                while (i + 1 < rawPts.size && pts.size < SelectionMaskEngine.MAX_LASSO_POINTS) {
+                    val px = (rawPts[i] as? Number)?.toFloat() ?: return null
+                    val py = (rawPts[i + 1] as? Number)?.toFloat() ?: return null
+                    if (!px.isFinite() || !py.isFinite()) return null
+                    pts.add(MaskBrushPoint(px, py))
+                    i += 2
+                }
+                MaskComponent.Lasso(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    points = pts,
+                    feather = feather,
+                    isPolygonMode = isPolygonMode
+                ).sanitized()
+            }
+            "shape" -> {
+                val kindStr = map["shapeKind"] as? String ?: MaskShapeKind.RECTANGLE.name
+                val kind = runCatching { MaskShapeKind.valueOf(kindStr) }.getOrNull() ?: return null
+                val cx = readFiniteFloat(map, "cx", 0.5f) ?: return null
+                val cy = readFiniteFloat(map, "cy", 0.5f) ?: return null
+                val hw = readFiniteFloat(map, "hw", 0.28f) ?: return null
+                val hh = readFiniteFloat(map, "hh", 0.22f) ?: return null
+                val rotDeg = readFiniteFloat(map, "rotDeg", 0f) ?: return null
+                val feather = readFiniteFloat(map, "feather", 0.08f) ?: return null
+                val cornerRadius = readFiniteFloat(map, "cornerRadius", 0f) ?: return null
+                MaskComponent.Shape(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    shapeKind = kind,
+                    centerX = cx,
+                    centerY = cy,
+                    halfWidth = hw,
+                    halfHeight = hh,
+                    rotationDeg = rotDeg,
+                    feather = feather,
+                    cornerRadius = cornerRadius
+                ).sanitized()
+            }
+            "magicWand" -> {
+                val seedX = readFiniteFloat(map, "seedX", 0.5f) ?: return null
+                val seedY = readFiniteFloat(map, "seedY", 0.5f) ?: return null
+                val tol = readFiniteFloat(map, "tolerance", MaskComponent.DEFAULT_WAND_TOLERANCE) ?: return null
+                val contiguous = map["contiguous"] as? Boolean ?: true
+                val feather = readFiniteFloat(map, "feather", 0f) ?: return null
+                val maskW = (map["maskWidth"] as? Number)?.toInt() ?: 64
+                val maskH = (map["maskHeight"] as? Number)?.toInt() ?: 64
+                val rawB64 = (map["alphaB64"] as? String).orEmpty()
+                val validB64 = if (rawB64.isNotBlank() &&
+                    SubjectSegmentationEngine.decodeAlphaB64(rawB64, maskW, maskH) != null
+                ) {
+                    rawB64
+                } else {
+                    ""
+                }
+                MaskComponent.MagicWand(
+                    id = id,
+                    label = label,
+                    isEnabled = isEnabled,
+                    combineMode = combineMode,
+                    inverted = inverted,
+                    opacity = opacity,
+                    seedX = seedX,
+                    seedY = seedY,
+                    tolerance = tol,
+                    contiguous = contiguous,
+                    feather = feather,
+                    maskWidth = maskW,
+                    maskHeight = maskH,
+                    alphaB64 = validB64
                 ).sanitized()
             }
             else -> null

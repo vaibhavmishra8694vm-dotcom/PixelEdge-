@@ -244,6 +244,15 @@ class EditorViewModel(
         syncHistoryToUiState = ::syncHistoryToUiState
     )
 
+    private val opticsController = EditorOpticsController(
+        scope = viewModelScope,
+        uiState = _uiState,
+        effects = _effects,
+        historyManager = historyManager,
+        proxyBitmapLeases = proxyBitmapLeases,
+        syncHistoryToUiState = ::syncHistoryToUiState
+    )
+
     private val layerController = EditorLayerSelectionController(
         scope = viewModelScope,
         uiState = _uiState,
@@ -258,7 +267,8 @@ class EditorViewModel(
             viewModelScope.launch {
                 settingsRepository.incrementGestureHintUseCount()
             }
-        }
+        },
+        onResetOptics = opticsController::resetOptics
     )
 
     private val previewLoader = EditorPreviewLoader(
@@ -412,6 +422,17 @@ class EditorViewModel(
     fun pickColorRangeSample(u: Float, v: Float) = maskController.pickColorRangeSample(u, v)
     fun addMaskBrushStroke(rawPoints: List<MaskBrushPoint>) = maskController.addMaskBrushStroke(rawPoints)
     fun undoLastMaskBrushStroke() = maskController.undoLastMaskBrushStroke()
+    fun setLassoPoints(points: List<MaskBrushPoint>, isPolygonMode: Boolean) =
+        maskController.setLassoPoints(points, isPolygonMode)
+    fun setLassoPolygonMode(isPolygonMode: Boolean) = maskController.setLassoPolygonMode(isPolygonMode)
+    fun updateActiveShapeMask(transform: (MaskComponent.Shape) -> MaskComponent.Shape) =
+        maskController.updateActiveShapeMask(transform)
+    fun pickMagicWandSeed(u: Float, v: Float) = maskController.pickMagicWandSeed(u, v)
+    fun updateMagicWandParams(
+        tolerance: Float? = null,
+        contiguous: Boolean? = null,
+        feather: Float? = null
+    ) = maskController.updateMagicWandParams(tolerance, contiguous, feather)
     fun toggleMaskOverlay() = maskController.toggleMaskOverlay()
     fun toggleActiveMaskInvert() = maskController.toggleActiveMaskInvert()
     fun setActiveMaskCombineMode(mode: MaskCombineMode) = maskController.setActiveMaskCombineMode(mode)
@@ -514,6 +535,15 @@ class EditorViewModel(
     fun cancelAiRestorePass() = aiRestoreController.cancelRunningPass(unloadAfter = false)
     fun toggleAiRestoreBypass() = aiRestoreController.toggleBypass()
 
+    // --- Delegated Optics Operations (Auto CA, Embedded DNG Profile, Distortion, Vignette) ---
+
+    fun toggleAutoChromaticAberration(enabled: Boolean) = opticsController.toggleAutoChromaticAberration(enabled)
+    fun setOpticsCaParam(key: String, value: Float) = opticsController.setOpticsCaParam(key, value)
+    fun toggleEmbeddedLensProfile(enabled: Boolean) = opticsController.toggleEmbeddedLensProfile(enabled)
+    fun setLensDistortion(value: Float) = opticsController.setLensDistortion(value)
+    fun setOpticsVignette(value: Float) = opticsController.setOpticsVignette(value)
+    fun resetOptics() = opticsController.resetOptics()
+
     private fun syncHistoryToUiState(scheduleAutoSave: Boolean) {
         EditorHistorySync.sync(
             historyManager = historyManager,
@@ -533,6 +563,7 @@ class EditorViewModel(
         toolController.cancelJobs()
         maskController.cancelJobs()
         exportController.cancelAllJobs()
+        opticsController.cancelAnalysis()
         aiRestoreController.releaseOnDestroy()
         toolController.clearAllCaches()
         maskController.clearSegmentationCaches()

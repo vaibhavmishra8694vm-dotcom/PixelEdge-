@@ -76,6 +76,7 @@ import com.example.core.imaging.ExportPhase
 import com.example.core.imaging.GeometryTransformEngine
 import com.example.core.imaging.GeometryTransformParams
 import com.example.core.imaging.HealingNodeParams
+import com.example.core.imaging.MaskBrushPoint
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.SelectivePointsNodeParams
 import com.example.ui.theme.LocalStudioColors
@@ -105,6 +106,12 @@ fun EditorScreen(
     var showSimpleLayersSheet by rememberSaveable { mutableStateOf(false) }
     var showMaskOptionsSheet by rememberSaveable { mutableStateOf(false) }
     var pendingShareAfterExport by rememberSaveable { mutableStateOf(false) }
+    var lassoDraftPoints by remember { mutableStateOf<List<MaskBrushPoint>>(emptyList()) }
+    LaunchedEffect(uiState.isMaskEditingMode, uiState.activeMaskTool, uiState.selectedMaskComponentId) {
+        if (lassoDraftPoints.isNotEmpty()) {
+            lassoDraftPoints = emptyList()
+        }
+    }
     val shareChooserTitle = stringResource(R.string.editor_share_chooser_title)
     val sharePreparingMessage = stringResource(R.string.editor_share_preparing)
     val saveCopyStartedMessage = stringResource(R.string.editor_export_copy_started)
@@ -519,7 +526,8 @@ fun EditorScreen(
                             onSelectMaskRefinementParam = viewModel::selectMaskRefinementParam,
                             onApplyMaskRefinementValue = viewModel::applyActiveMaskRefinementValue,
                             onStepLookIndex = viewModel::stepLookFromCanvasGesture,
-                            onApplyLookStrength = viewModel::adjustActiveLookStrength
+                            onApplyLookStrength = viewModel::adjustActiveLookStrength,
+                            onHoldCompareChanged = viewModel::setHoldBeforeAfter
                         )
                         .testTag("editor_preview_canvas"),
                     contentAlignment = Alignment.Center
@@ -635,6 +643,14 @@ fun EditorScreen(
                             onUpdateLinear = viewModel::updateActiveLinearMask,
                             onAddBrushStroke = viewModel::addMaskBrushStroke,
                             onPickColorRange = viewModel::pickColorRangeSample,
+                            lassoDraftPoints = lassoDraftPoints,
+                            onLassoDraftChanged = { lassoDraftPoints = it },
+                            onCommitLassoPoints = { pts, isPoly ->
+                                viewModel.setLassoPoints(pts, isPoly)
+                                lassoDraftPoints = emptyList()
+                            },
+                            onUpdateShape = viewModel::updateActiveShapeMask,
+                            onPickMagicWand = viewModel::pickMagicWandSeed,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -755,6 +771,19 @@ fun EditorScreen(
                         activeStrip = EditorBottomStripTab.NONE
                         showToolControlsBar = true
                     },
+                    lassoDraftCount = lassoDraftPoints.size,
+                    onLassoClosePolygon = {
+                        if (lassoDraftPoints.size >= 3) {
+                            viewModel.setLassoPoints(lassoDraftPoints, true)
+                            lassoDraftPoints = emptyList()
+                        }
+                    },
+                    onLassoUndoPoint = {
+                        if (lassoDraftPoints.isNotEmpty()) {
+                            lassoDraftPoints = lassoDraftPoints.dropLast(1)
+                        }
+                    },
+                    onLassoClearDraft = { lassoDraftPoints = emptyList() },
                     modifier = Modifier.heightIn(max = maxPanelHeight)
                 )
 

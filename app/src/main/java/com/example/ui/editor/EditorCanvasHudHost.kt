@@ -368,6 +368,9 @@ internal fun EditorGestureHintBar(
                             }
                         }
                         MaskToolMode.SKY -> stringResource(R.string.editor_mask_hint_sky)
+                        MaskToolMode.LASSO -> stringResource(R.string.editor_mask_hint_lasso)
+                        MaskToolMode.SHAPE -> stringResource(R.string.editor_mask_hint_shape)
+                        MaskToolMode.MAGIC_WAND -> stringResource(R.string.editor_mask_hint_wand)
                         MaskToolMode.REFINE -> stringResource(R.string.editor_mask_hint_refine)
                     }
                     uiState.isLooksMode -> stringResource(R.string.editor_looks_hint)
@@ -595,6 +598,34 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     onRunRestore = viewModel::runAiRestorePass,
                     onCancelRestore = viewModel::cancelAiRestorePass,
                     onToggleBypass = viewModel::toggleAiRestoreBypass
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.CHROMATIC_ABERRATION) {
+            val cropNode = currentGraph.nodes.firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM }
+            val vignetteNode = currentGraph.nodes.firstOrNull { it.kind == EditNodeKind.VIGNETTE_OPTICS }
+            val lensDistortion = cropNode?.floatParam(EditGraph.PARAM_LENS_DISTORTION, 0f) ?: 0f
+            val vignetteAmount = vignetteNode?.floatParam(EditGraph.PARAM_VIGNETTE_AMOUNT, 0f) ?: 0f
+            val lensProfile = readyState.descriptor.dngMetadata?.lensProfile
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorOpticsQuickBar(
+                    opticsNode = selectedNode,
+                    lensDistortion = lensDistortion,
+                    vignetteAmount = vignetteAmount,
+                    lensProfile = lensProfile,
+                    isAnalyzingCa = uiState.isAnalyzingChromaticAberration,
+                    onToggleAutoCa = viewModel::toggleAutoChromaticAberration,
+                    onCaParamChange = viewModel::setOpticsCaParam,
+                    onToggleLensProfile = viewModel::toggleEmbeddedLensProfile,
+                    onDistortionChange = viewModel::setLensDistortion,
+                    onVignetteChange = viewModel::setOpticsVignette,
+                    onReset = viewModel::resetOptics
                 )
             }
         }
