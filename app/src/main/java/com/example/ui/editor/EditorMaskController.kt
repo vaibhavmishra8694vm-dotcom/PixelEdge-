@@ -290,11 +290,13 @@ internal class EditorMaskController(
         val maskToken = smartMaskGen.advance()
         smartMaskJob?.cancel()
         if (!proxyBitmapLeases.hasActiveResource()) {
-            val fallback = if (target == SubjectMaskTarget.SKY) {
-                SkyZoneSegmentationEngine.buildSkyFallbackResult()
-            } else {
-                SubjectSegmentationEngine.buildFallbackResult()
+            if (target == SubjectMaskTarget.SKY) {
+                scope.launch {
+                    effects.emit(EditorEffect.ShowMessage(NO_SKY_FOUND_MESSAGE))
+                }
+                return
             }
+            val fallback = SubjectSegmentationEngine.buildFallbackResult()
             commitSmartSegmentationResult(
                 nodeId = targetNode.id,
                 target = target,
@@ -303,15 +305,18 @@ internal class EditorMaskController(
                 forceNewLayer = forceNewLayer
             )
             scope.launch {
-                val msg = if (target == SubjectMaskTarget.SKY) {
-                    "Using upper-horizon fallback mask"
-                } else {
-                    "Using soft center fallback mask"
-                }
-                effects.emit(EditorEffect.ShowMessage(msg))
+                effects.emit(EditorEffect.ShowMessage("Using soft center fallback mask"))
             }
             return
         }
+
+        val prevUi = uiState.value
+        val prevNodeId = prevUi.selectedNodeId
+        val prevMaskEditingMode = prevUi.isMaskEditingMode
+        val prevActiveMaskTool = prevUi.activeMaskTool
+        val prevActiveSmartTarget = prevUi.activeSmartMaskTarget
+        val prevShowMaskOverlay = prevUi.showMaskOverlay
+        val prevActiveSheet = prevUi.activeSheet
 
         uiState.update {
             it.copy(
@@ -353,6 +358,22 @@ internal class EditorMaskController(
                 uiState.update { it.copy(isGeneratingSmartMask = false) }
                 return@launch
             }
+            if (target == SubjectMaskTarget.SKY && result.isFallback) {
+                cachedSkySegmentation = null
+                uiState.update {
+                    it.copy(
+                        selectedNodeId = prevNodeId,
+                        isMaskEditingMode = prevMaskEditingMode,
+                        activeMaskTool = prevActiveMaskTool,
+                        activeSmartMaskTarget = prevActiveSmartTarget,
+                        showMaskOverlay = prevShowMaskOverlay,
+                        activeSheet = prevActiveSheet,
+                        isGeneratingSmartMask = false
+                    )
+                }
+                effects.emit(EditorEffect.ShowMessage(NO_SKY_FOUND_MESSAGE))
+                return@launch
+            }
             if (!forceRecompute) {
                 if (target.usesForegroundSubjectMatte()) {
                     cachedSubjectSegmentation = result
@@ -369,12 +390,7 @@ internal class EditorMaskController(
                 forceNewLayer = forceNewLayer
             )
             if (result.isFallback) {
-                val msg = if (target == SubjectMaskTarget.SKY) {
-                    "No clear sky detected: applied upper-horizon fallback mask"
-                } else {
-                    "Low contrast scene: applied soft center fallback mask"
-                }
-                effects.emit(EditorEffect.ShowMessage(msg))
+                effects.emit(EditorEffect.ShowMessage("Low contrast scene: applied soft center fallback mask"))
             }
         }
     }
@@ -490,18 +506,24 @@ internal class EditorMaskController(
             val (leaseGen, subjRes, skyRes) = computed
             if (leaseGen != proxyBitmapLeases.currentGeneration()) return@launch
             if (subjRes != null) cachedSubjectSegmentation = subjRes
-            if (skyRes != null) cachedSkySegmentation = skyRes
+            cachedSkySegmentation = skyRes?.takeIf { !it.isFallback }
+            var droppedFallbackSky = false
 
             val latest = historyManager.state().currentGraph
             var updated = latest
             for (node in latest.nodes) {
                 val stack = node.effectiveMaskStack() ?: continue
                 if (stack.components.none { it is MaskComponent.SubjectSegmentation && it.needsGeneration }) continue
-                val nextStack = stack.copy(
-                    components = stack.components.map { comp ->
-                        if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
-                            val res = if (comp.target.usesForegroundSubjectMatte()) subjRes else skyRes
-                            if (res != null) {
+                val nextComponents = stack.components.mapNotNull { comp ->
+                    if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
+                        val isSky = !comp.target.usesForegroundSubjectMatte()
+                        val res = if (isSky) skyRes else subjRes
+                        when {
+                            res != null && isSky && res.isFallback -> {
+                                droppedFallbackSky = true
+                                null
+                            }
+                            res != null -> {
                                 comp.copy(
                                     maskWidth = res.width,
                                     maskHeight = res.height,
@@ -511,17 +533,22 @@ internal class EditorMaskController(
                                     engineLabel = res.engineLabel,
                                     usedMlModel = res.usedMlModel
                                 ).sanitized()
-                            } else comp
-                        } else {
-                            comp
+                            }
+                            else -> comp
                         }
+                    } else {
+                        comp
                     }
-                )
+                }
+                val nextStack = stack.copy(components = nextComponents)
                 updated = updated.setNodeMaskStack(node.id, nextStack)
             }
             if (updated != latest) {
                 historyManager.commit(updated, actionLabel = "Re-evaluate Smart Mask")
                 syncHistoryToUiState(true)
+            }
+            if (droppedFallbackSky) {
+                effects.emit(EditorEffect.ShowMessage(NO_SKY_FOUND_MESSAGE))
             }
         }
     }
@@ -843,6 +870,15 @@ internal class EditorMaskController(
         }
     }
 
+    fun renameMaskComponent(nodeId: EditNodeId, componentId: String, newLabel: String) {
+        val currentGraph = historyManager.state().currentGraph
+        val nextGraph = EditorMaskMutations.renameComponent(currentGraph, nodeId, componentId, newLabel)
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "Rename Mask")
+            syncHistoryToUiState(true)
+        }
+    }
+
     fun setMaskComponentCombineMode(nodeId: EditNodeId, componentId: String, mode: MaskCombineMode) {
         val currentGraph = historyManager.state().currentGraph
         val nextGraph = EditorMaskMutations.setComponentCombineMode(currentGraph, nodeId, componentId, mode)
@@ -984,5 +1020,9 @@ internal class EditorMaskController(
                 runCatching { target.recycle() }
             }
         }
+    }
+
+    companion object {
+        const val NO_SKY_FOUND_MESSAGE = "No sky found in this photo"
     }
 }

@@ -64,6 +64,7 @@ internal fun EditorDockedPanelHost(
     onLaunchImportPxe: () -> Unit,
     onLaunchSafExport: (Pair<String, String>) -> Unit,
     onLaunchBatchPicker: (PickVisualMediaRequest) -> Unit,
+    onToolSelectedFromHub: (com.example.core.graph.EditNodeKind) -> Unit = viewModel::selectToolFromHub,
     modifier: Modifier = Modifier
 ) {
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
@@ -141,7 +142,7 @@ internal fun EditorDockedPanelHost(
                         selectedNode = selectedNode,
                         isLooksActive = uiState.isLooksMode,
                         hasAiModel = hasAiModel,
-                        onSelectTool = viewModel::selectToolFromHub,
+                        onSelectTool = onToolSelectedFromHub,
                         onOpenLooks = viewModel::enterLooksMode,
                         onDismiss = viewModel::dismissSheet
                     )

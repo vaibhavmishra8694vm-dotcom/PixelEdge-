@@ -192,7 +192,7 @@ private fun ToolsHorizontalStrip(
                 val isActive = selectedNode?.kind == tool.kind
                 val isEdited = existingNode != null && EditorGestureEngine.isNodeEdited(existingNode)
                 val hasMask = existingNode?.hasAnyMask == true
-                val label = StudioToolCatalog.stripLabelForKind(tool.kind)
+                val label = StudioToolCatalog.stripLabelForKind(tool.kind, hasAiModel = hasAiModel)
 
                 Box(
                     modifier = Modifier

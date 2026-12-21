@@ -70,6 +70,9 @@ class GlFramebufferPool(
         }
     }
 
+    fun containsTarget(target: GlFramebufferTarget): Boolean =
+        pool.values.any { it.fboId == target.fboId && it.textureId == target.textureId }
+
     fun acquireOrCreate(
         key: String,
         width: Int,
@@ -180,6 +183,7 @@ class GlFramebufferPool(
             return null
         }
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)

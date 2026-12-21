@@ -427,6 +427,8 @@ class EditorViewModel(
         maskController.toggleMaskComponentEnabled(nodeId, componentId)
     fun toggleMaskComponentInverted(nodeId: EditNodeId, componentId: String) =
         maskController.toggleMaskComponentInverted(nodeId, componentId)
+    fun renameMaskComponent(nodeId: EditNodeId, componentId: String, newLabel: String) =
+        maskController.renameMaskComponent(nodeId, componentId, newLabel)
     fun setMaskComponentCombineMode(nodeId: EditNodeId, componentId: String, mode: MaskCombineMode) =
         maskController.setMaskComponentCombineMode(nodeId, componentId, mode)
     fun duplicateMaskComponent(nodeId: EditNodeId, componentId: String) =

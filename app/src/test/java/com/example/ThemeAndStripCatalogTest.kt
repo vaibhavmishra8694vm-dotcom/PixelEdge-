@@ -91,12 +91,16 @@ class ThemeAndStripCatalogTest {
             "Selective",
             "Heal",
             "Crop",
-            "AI Restore"
+            "Restore"
         )
         assertEquals(
             expectedLeadingLabels,
-            expectedLeadingKinds.map { StudioToolCatalog.stripLabelForKind(it) }
+            expectedLeadingKinds.map { StudioToolCatalog.stripLabelForKind(it, hasAiModel = false) }
         )
+        assertEquals("AI Restore", StudioToolCatalog.stripLabelForKind(EditNodeKind.AI_RESTORE, hasAiModel = true))
+        val aiTool = StudioToolCatalog.tools.first { it.kind == EditNodeKind.AI_RESTORE }
+        assertEquals("Restore", StudioToolCatalog.titleForTool(aiTool, hasAiModel = false))
+        assertEquals("AI Restore", StudioToolCatalog.titleForTool(aiTool, hasAiModel = true))
 
         strip.forEach { tool ->
             assertTrue(StudioToolCatalog.stripLabelForKind(tool.kind).isNotBlank())

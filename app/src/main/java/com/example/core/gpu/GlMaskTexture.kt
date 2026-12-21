@@ -68,10 +68,14 @@ internal class GlMaskTextureCache(
     }
 
     fun getFallbackWhiteTextureId(): Int {
-        if (fallbackWhiteTexId == 0) {
+        if (fallbackWhiteTexId == 0 || !GLES30.glIsTexture(fallbackWhiteTexId)) {
+            fallbackWhiteTexId = 0
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             fallbackWhiteTexId = ids[0]
+            if (fallbackWhiteTexId == 0) return 0
+            // Upload on a dedicated scratch texture unit so active sampler units 0..2 are untouched.
+            GLES30.glActiveTexture(SCRATCH_UPLOAD_UNIT)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fallbackWhiteTexId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -108,7 +112,12 @@ internal class GlMaskTextureCache(
         val w = width.coerceIn(32, 1024)
         val h = height.coerceIn(32, 1024)
         val key = computeKey(strokes, w, h, fullImageAspect, uvLeft, uvTop, uvWidth, uvHeight)
-        lru[key]?.let { return it.textureId }
+        lru[key]?.let { entry ->
+            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) {
+                return entry.textureId
+            }
+            lru.remove(key)
+        }
 
         val alphaFloats = MaskEngine.rasterizeBrushLayer(
             strokes = strokes,
@@ -124,6 +133,8 @@ internal class GlMaskTextureCache(
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val texId = ids[0]
+        if (texId == 0) return getFallbackWhiteTextureId()
+        GLES30.glActiveTexture(SCRATCH_UPLOAD_UNIT)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -156,7 +167,12 @@ internal class GlMaskTextureCache(
         val w = width.coerceIn(32, 512)
         val h = height.coerceIn(32, 512)
         val key = computeSubjectKey(clean, w, h, uvLeft, uvTop, uvWidth, uvHeight)
-        lru[key]?.let { return it.textureId }
+        lru[key]?.let { entry ->
+            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) {
+                return entry.textureId
+            }
+            lru.remove(key)
+        }
 
         val sourceGrid = clean.decodedAlphaOrFallback()
         val alphaFloats = SubjectSegmentationEngine.sampleTileAlphaGrid(
@@ -174,6 +190,8 @@ internal class GlMaskTextureCache(
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val texId = ids[0]
+        if (texId == 0) return getFallbackWhiteTextureId()
+        GLES30.glActiveTexture(SCRATCH_UPLOAD_UNIT)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -212,7 +230,9 @@ internal class GlMaskTextureCache(
             put(floats)
             flip()
         }
-        GLES30.glGetError()
+        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+            // drain stale GL errors before probing GL_R16F upload
+        }
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
             0,
@@ -327,5 +347,9 @@ internal class GlMaskTextureCache(
         h = h * 31L + uvWidth.toBits().toLong()
         h = h * 31L + uvHeight.toBits().toLong()
         return h
+    }
+
+    private companion object {
+        const val SCRATCH_UPLOAD_UNIT = GLES30.GL_TEXTURE3
     }
 }

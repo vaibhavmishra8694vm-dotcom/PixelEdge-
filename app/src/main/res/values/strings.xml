@@ -245,7 +245,7 @@
     <string name="editor_layers_mask_toggle">Toggle mask visibility</string>
     <string name="editor_layers_node_opacity">Layer Opacity</string>
     <string name="editor_layers_delete_node">Delete</string>
-    <string name="editor_layers_title">Edit Layers &amp; Stack</string>
+    <string name="editor_layers_title">Edit stack</string>
     <string name="editor_layers_active_count">%1$d active</string>
     <string name="editor_layers_masked_tag">MASKED</string>
     <string name="editor_wheel_zone_label">WHEEL</string>
@@ -452,7 +452,7 @@
     <string name="editor_top_help">Help</string>
     <string name="editor_top_more">More options</string>
     <string name="editor_more_layers">Layers</string>
-    <string name="editor_more_layers_count">Layers (%1$d active)</string>
+    <string name="editor_more_layers_count">Edit stack (%1$d active)</string>
     <string name="editor_more_mask">Mask</string>
     <string name="editor_more_auto_tone">Auto-Tone</string>
     <string name="editor_more_snapshots">Snapshots</string>
@@ -499,4 +499,36 @@
     <string name="editor_share_preparing">Rendering photo to share…</string>
     <string name="editor_export_copy_started">Saving copy…</string>
     <string name="editor_strip_tool_controls">Adjust on photo</string>
+    <string name="editor_mask_no_sky_found">No sky found in this photo</string>
+
+    <!-- Snapseed-style tool action bar & simple Layers sheet -->
+    <string name="editor_tool_action_cancel">Cancel</string>
+    <string name="editor_tool_action_apply">Apply</string>
+    <string name="editor_tool_action_mask">Mask</string>
+    <string name="editor_tool_action_layers">Layers</string>
+    <string name="editor_tool_reset_param">Reset %1$s</string>
+    <string name="editor_simple_layers_title">Layers</string>
+    <string name="editor_simple_layers_empty">No masks created</string>
+    <string name="editor_simple_layers_base_photo">Photo</string>
+    <string name="editor_simple_layers_create">Create</string>
+    <string name="editor_simple_layers_mask_options">Add mask</string>
+    <string name="editor_simple_layers_show_mask">Show mask</string>
+    <string name="editor_simple_layers_hide_mask">Hide mask</string>
+    <string name="editor_simple_layers_row_menu">Mask options</string>
+    <string name="editor_simple_layers_invert">Invert</string>
+    <string name="editor_simple_layers_rename">Rename</string>
+    <string name="editor_simple_layers_delete">Delete</string>
+    <string name="editor_simple_layers_rename_title">Rename mask</string>
+    <string name="editor_simple_layers_rename_label">Mask name</string>
+    <string name="editor_simple_layers_rename_save">Save</string>
+    <string name="editor_simple_layers_inverted_tag">Inverted</string>
+    <string name="editor_simple_layers_hidden_tag">Hidden</string>
+    <string name="editor_simple_layers_base_photo_desc">Original photo thumbnail</string>
+    <string name="editor_simple_layers_mask_preview_desc">Mask preview</string>
+    <string name="editor_simple_layers_close_desc">Close layers sheet</string>
+    <string name="editor_simple_layers_mask_label_radial">Radial %1$d</string>
+    <string name="editor_simple_layers_mask_label_linear">Linear %1$d</string>
+    <string name="editor_simple_layers_mask_label_brush">Brush %1$d</string>
+    <string name="editor_simple_layers_mask_label_luma">Luminance %1$d</string>
+    <string name="editor_simple_layers_mask_label_color">Color %1$d</string>
 </resources>

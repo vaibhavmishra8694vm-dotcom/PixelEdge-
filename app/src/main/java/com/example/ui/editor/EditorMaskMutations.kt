@@ -350,6 +350,28 @@ internal object EditorMaskMutations {
         stack.updateComponent(componentId) { it.withInverted(!it.inverted) }
     }
 
+    fun renameComponent(
+        graph: EditGraph,
+        nodeId: EditNodeId,
+        componentId: String,
+        newLabel: String
+    ): EditGraph {
+        val cleanLabel = newLabel.trim().take(40)
+        if (cleanLabel.isEmpty()) return graph
+        return mutateStack(graph, nodeId) { stack ->
+            stack.updateComponent(componentId) { comp ->
+                when (comp) {
+                    is MaskComponent.RadialGradient -> comp.copy(label = cleanLabel)
+                    is MaskComponent.LinearGradient -> comp.copy(label = cleanLabel)
+                    is MaskComponent.BrushLayer -> comp.copy(label = cleanLabel)
+                    is MaskComponent.LuminanceRange -> comp.copy(label = cleanLabel)
+                    is MaskComponent.ColorRange -> comp.copy(label = cleanLabel)
+                    is MaskComponent.SubjectSegmentation -> comp.copy(label = cleanLabel)
+                }
+            }
+        }
+    }
+
     fun setComponentCombineMode(
         graph: EditGraph,
         nodeId: EditNodeId,

@@ -47,6 +47,12 @@ internal class GlMaskComposer(
 
     fun fallbackWhiteTextureId(): Int = brushTextureCache.getFallbackWhiteTextureId()
 
+    fun isTargetValid(target: GlFramebufferTarget): Boolean =
+        target.textureId != 0 &&
+            target.fboId != 0 &&
+            maskFboPool.containsTarget(target) &&
+            GLES30.glIsTexture(target.textureId)
+
     /**
      * Composes [stack] into a cached [GlFramebufferTarget] at `(targetWidth, targetHeight)`.
      * Returns `null` if [stack] has no active components or FBO allocation fails.
@@ -156,7 +162,7 @@ internal class GlMaskComposer(
                     val (sw, sh) = if (isTile) {
                         w.coerceIn(64, cappedEdge) to h.coerceIn(64, cappedEdge)
                     } else {
-                        MaskEngine.computeBrushTextureSize(fullImageAspect, minOf(256, cappedEdge))
+                        MaskEngine.computeBrushTextureSize(fullImageAspect, cappedEdge)
                     }
                     brushTextureCache.acquireSubjectMaskTexture(
                         component = comp,

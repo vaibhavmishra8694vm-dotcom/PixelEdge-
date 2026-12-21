@@ -240,7 +240,10 @@ object StudioToolCatalog {
         ordered + remainder
     }
 
-    fun stripLabelForKind(kind: EditNodeKind): String = when (kind) {
+    fun titleForTool(tool: StudioToolDescriptor, hasAiModel: Boolean = false): String =
+        if (tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel) "Restore" else tool.title
+
+    fun stripLabelForKind(kind: EditNodeKind, hasAiModel: Boolean = false): String = when (kind) {
         EditNodeKind.EXPOSURE_TONE -> "Tune Image"
         EditNodeKind.SHARPEN_DETAIL -> "Details"
         EditNodeKind.CURVE -> "Curves"
@@ -250,7 +253,7 @@ object StudioToolCatalog {
         EditNodeKind.SELECTIVE_POINTS -> "Selective"
         EditNodeKind.HEAL_RETOUCH -> "Heal"
         EditNodeKind.CROP_TRANSFORM -> "Crop"
-        EditNodeKind.AI_RESTORE -> "AI Restore"
+        EditNodeKind.AI_RESTORE -> if (hasAiModel) "AI Restore" else "Restore"
         EditNodeKind.NOISE_REDUCTION -> "Denoise"
         EditNodeKind.DEHAZE -> "Dehaze"
         EditNodeKind.CHROMATIC_ABERRATION -> "Lens Fringe"
@@ -574,6 +577,7 @@ private fun ToolHubGridTile(
                         )
                 )
             }
+            val displayTitle = StudioToolCatalog.titleForTool(tool, hasAiModel = !showClassicFilterHint)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -581,12 +585,12 @@ private fun ToolHubGridTile(
             ) {
                 Icon(
                     imageVector = iconForToolKind(tool.kind),
-                    contentDescription = tool.title,
+                    contentDescription = displayTitle,
                     tint = if (isActive) accent else colorScheme.onSurface,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = tool.title,
+                    text = displayTitle,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 11.sp,
                         lineHeight = 13.sp,

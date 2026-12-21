@@ -203,7 +203,7 @@ fun EditorAiRestoreQuickBar(
                 }
             }
 
-            // Compact honest offline status + mode guard/upscale badge + 100 MB budget badge line
+            // Compact honest offline status + mode guard/upscale badge + optional budget badge line
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -214,21 +214,22 @@ fun EditorAiRestoreQuickBar(
                 val hasAiModel = sessionState.isModelLoaded &&
                     sessionState.activeDelegateBadge != "CLASSIC" &&
                     sessionState.activeDelegateBadge != "DSP"
-                val statusText = sessionState.fallbackOrErrorMessage
-                    ?: if (!hasAiModel) {
-                        stringResource(R.string.editor_ai_restore_classic_short)
-                    } else {
-                        stringResource(
-                            R.string.editor_ai_restore_status_ready,
-                            sessionState.activeDelegateBadge
-                        )
-                    }
+                val classicFallbackText = stringResource(R.string.editor_ai_restore_classic_fallback)
+                val statusText = when {
+                    sessionState.isError -> sessionState.fallbackOrErrorMessage ?: classicFallbackText
+                    !hasAiModel -> classicFallbackText
+                    else -> sessionState.fallbackOrErrorMessage ?: stringResource(
+                        R.string.editor_ai_restore_status_ready,
+                        sessionState.activeDelegateBadge
+                    )
+                }
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (sessionState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = if (!hasAiModel && !sessionState.isError) 2 else 1,
+                    softWrap = true,
+                    overflow = if (!hasAiModel && !sessionState.isError) TextOverflow.Clip else TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (params.mode.isFaceRestore) {
@@ -255,19 +256,21 @@ fun EditorAiRestoreQuickBar(
                             .testTag("ai_restore_upscale_badge")
                     )
                 }
-                Text(
-                    text = stringResource(
-                        R.string.editor_ai_restore_budget_badge,
-                        sessionState.activeDelegateBadge,
-                        sessionState.activeModelSlotLabel
-                    ),
-                    style = MonoBadgeStyle,
-                    color = accent,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .testTag("ai_restore_budget_badge")
-                )
+                if (hasAiModel) {
+                    Text(
+                        text = stringResource(
+                            R.string.editor_ai_restore_budget_badge,
+                            sessionState.activeDelegateBadge,
+                            sessionState.activeModelSlotLabel
+                        ),
+                        style = MonoBadgeStyle,
+                        color = accent,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .testTag("ai_restore_budget_badge")
+                    )
+                }
             }
         }
     }

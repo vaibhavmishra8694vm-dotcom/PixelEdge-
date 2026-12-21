@@ -516,10 +516,14 @@ class OffscreenTileRenderer(
                 GLES30.glViewport(0, 0, outTileW, outTileH)
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                 pass2.use()
+                val whiteFallbackId = maskComposer.fallbackWhiteTextureId()
+                if (currentFbo.textureId == 0 || whiteFallbackId == 0) {
+                    return AppResult.Error("Invalid GPU texture handle during tile display pass.", reason = ErrorReason.IO_FAILURE)
+                }
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentFbo.textureId)
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskComposer.fallbackWhiteTextureId())
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteFallbackId)
                 pass2.setInt("uSceneTex", 0)
                 pass2.setInt("uMaskOverlayTex", 1)
                 pass2.setFloat("uMaskOverlayAlpha", 0f)
@@ -577,6 +581,7 @@ class OffscreenTileRenderer(
             GLES30.glGenTextures(1, texIds, 0)
             val srcTexId = texIds[0]
             if (srcTexId == 0) return null
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTexId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -720,18 +725,20 @@ class OffscreenTileRenderer(
                     GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                     nodePass.use()
 
+                    if (currentFbo.textureId == 0) return null
                     GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                     GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentFbo.textureId)
                     nodePass.setInt("uInputTex", 0)
-                    curveLutTex.bindAndSync(node.curveLut, preferHalfFloat16Bit, GLES30.GL_TEXTURE1)
+                    val lutTexId = curveLutTex.bindAndSync(node.curveLut, preferHalfFloat16Bit, GLES30.GL_TEXTURE1)
+                    if (lutTexId == 0) return null
                     nodePass.setInt("uCurveLutTex", 1)
 
                     val hasMaskTex = composedMask != null && composedMask.textureId != 0
+                    val boundMaskTexId = composedMask?.textureId?.takeIf { hasMaskTex }
+                        ?: maskComposer.fallbackWhiteTextureId()
+                    if (boundMaskTexId == 0) return null
                     GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-                    GLES30.glBindTexture(
-                        GLES30.GL_TEXTURE_2D,
-                        composedMask?.textureId?.takeIf { hasMaskTex } ?: maskComposer.fallbackWhiteTextureId()
-                    )
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, boundMaskTexId)
                     nodePass.setInt("uNodeMaskTex", 2)
                     nodePass.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
 

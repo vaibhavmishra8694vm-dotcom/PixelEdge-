@@ -56,6 +56,8 @@ class PixelEdgeGlRenderer(
 
     private var pendingBitmap: Bitmap? = null
     private var pendingLinearRgba16F: LinearRgba16FBuffer? = null
+    private var lastUploadedBitmap: Bitmap? = null
+    private var lastUploadedLinearRgba16F: LinearRgba16FBuffer? = null
     private var bitmapVersion: Long = 0L
     private var uploadedBitmapVersion: Long = -1L
 
@@ -159,6 +161,8 @@ class PixelEdgeGlRenderer(
         synchronized(lock) {
             pendingBitmap = null
             pendingLinearRgba16F = null
+            lastUploadedBitmap = null
+            lastUploadedLinearRgba16F = null
         }
     }
 
@@ -311,33 +315,72 @@ class PixelEdgeGlRenderer(
         var runPass1: Boolean
         var runGraphPass: Boolean
 
+        val sourceTextureMissingOrInvalid = sourceTextureId == 0 || !GLES30.glIsTexture(sourceTextureId)
+        val recoveryBitmap: Bitmap?
+        val recoveryLinear: LinearRgba16FBuffer?
+        val hasNewVersion: Boolean
         synchronized(lock) {
             targetVersion = bitmapVersion
-            val needsUpload = targetVersion != uploadedBitmapVersion
-            bitmapToUpload = if (needsUpload) pendingBitmap else null
-            linearToUpload = if (needsUpload) pendingLinearRgba16F else null
+            hasNewVersion = targetVersion != uploadedBitmapVersion
+            val needsUpload = shouldReuploadSource(
+                targetVersion = targetVersion,
+                uploadedVersion = uploadedBitmapVersion,
+                sourceTextureValid = !sourceTextureMissingOrInvalid
+            )
+            bitmapToUpload = when {
+                hasNewVersion -> pendingBitmap
+                needsUpload -> pendingBitmap ?: lastUploadedBitmap
+                else -> null
+            }
+            linearToUpload = when {
+                hasNewVersion -> pendingLinearRgba16F
+                needsUpload -> pendingLinearRgba16F ?: lastUploadedLinearRgba16F
+                else -> null
+            }
+            recoveryBitmap = if (!hasNewVersion && sourceTextureMissingOrInvalid) lastUploadedBitmap else null
+            recoveryLinear = if (!hasNewVersion && sourceTextureMissingOrInvalid) lastUploadedLinearRgba16F else null
             activeTransform = colorTransform
             currentGraph = activeGraph
             bypassOriginal = showBeforeOriginal
             cropEnabled = applyCropWindow
             overlayNodeId = maskOverlayNodeId
             overlayEnabled = showMaskOverlay
-            runPass1 = scenePassDirty || bitmapToUpload != null || linearToUpload != null || activeBaseSceneTarget == null
+            runPass1 = scenePassDirty || sourceTextureMissingOrInvalid || bitmapToUpload != null || linearToUpload != null || activeBaseSceneTarget == null
             runGraphPass = runPass1 || graphDirty || activeFinalSceneTarget == null
         }
 
-        if (linearToUpload != null || (bitmapToUpload != null && !bitmapToUpload.isRecycled)) {
-            val uploaded = if (linearToUpload != null && uploadLinearSourceTexture(linearToUpload)) {
+        if (sourceTextureMissingOrInvalid && sourceTextureId != 0) {
+            sourceTextureId = 0
+            uploadedBitmapVersion = -1L
+            fboPool.releaseAll()
+            maskComposer.releaseAll()
+            activeBaseSceneTarget = null
+            activeFinalSceneTarget = null
+            activeMaskOverlayTarget = null
+            graphDirtyTracker.invalidateAll()
+        }
+
+        val uploadBitmapCandidate = bitmapToUpload ?: recoveryBitmap
+        val uploadLinearCandidate = linearToUpload ?: recoveryLinear
+        if (uploadLinearCandidate != null || (uploadBitmapCandidate != null && !uploadBitmapCandidate.isRecycled)) {
+            val uploaded = if (uploadLinearCandidate != null && uploadLinearSourceTexture(uploadLinearCandidate)) {
                 true
-            } else if (bitmapToUpload != null && !bitmapToUpload.isRecycled) {
-                uploadSourceTexture(bitmapToUpload)
+            } else if (uploadBitmapCandidate != null && !uploadBitmapCandidate.isRecycled) {
+                uploadSourceTexture(uploadBitmapCandidate)
             } else {
                 false
             }
             if (uploaded) {
                 uploadedBitmapVersion = targetVersion
                 synchronized(lock) {
-                    if (bitmapVersion == targetVersion && pendingBitmap === bitmapToUpload) {
+                    if (hasNewVersion) {
+                        lastUploadedBitmap = uploadBitmapCandidate?.takeIf { !it.isRecycled }
+                        lastUploadedLinearRgba16F = uploadLinearCandidate
+                    } else {
+                        lastUploadedBitmap = uploadBitmapCandidate?.takeIf { !it.isRecycled } ?: lastUploadedBitmap
+                        lastUploadedLinearRgba16F = uploadLinearCandidate ?: lastUploadedLinearRgba16F
+                    }
+                    if (bitmapVersion == targetVersion && pendingBitmap === uploadBitmapCandidate) {
                         pendingBitmap = null
                         pendingLinearRgba16F = null
                     }
@@ -356,7 +399,9 @@ class PixelEdgeGlRenderer(
             }
         }
 
-        if (sourceTextureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) return
+        if (sourceTextureId == 0 || !GLES30.glIsTexture(sourceTextureId) || sourceWidth <= 0 || sourceHeight <= 0) {
+            return
+        }
 
         if (runPass1) {
             val baseFbo = fboPool.acquireOrCreate(
@@ -457,7 +502,7 @@ class PixelEdgeGlRenderer(
                 null
             }
             activeMaskOverlayTarget = if (overlayStack != null) {
-                overlayTargetMatch ?: run {
+                overlayTargetMatch?.takeIf { maskComposer.isTargetValid(it) } ?: run {
                     val sceneId = if (overlayInputTexId != 0) overlayInputTexId else currentTarget.textureId
                     val ovW = if (overlayInputTexId != 0) overlayTargetW else currentTarget.width
                     val ovH = if (overlayInputTexId != 0) overlayTargetH else currentTarget.height
@@ -582,6 +627,8 @@ class PixelEdgeGlRenderer(
         synchronized(lock) {
             pendingBitmap = null
             pendingLinearRgba16F = null
+            lastUploadedBitmap = null
+            lastUploadedLinearRgba16F = null
             uploadedBitmapVersion = -1L
             scenePassDirty = true
             graphDirty = true
@@ -603,6 +650,7 @@ class PixelEdgeGlRenderer(
             if (sourceTextureId == 0) return false
             val halfBuf = buffer.halfFloatRgba
             halfBuf.position(0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -657,6 +705,7 @@ class PixelEdgeGlRenderer(
                 sourceTextureId = ids[0]
             }
             if (sourceTextureId == 0 || uploadBitmap.isRecycled) return false
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -688,6 +737,7 @@ class PixelEdgeGlRenderer(
         target: GlFramebufferTarget,
         transform: ColorPipelineTransform
     ) {
+        if (sourceTextureId == 0) return
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fboId)
         GLES30.glViewport(0, 0, target.width, target.height)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
@@ -713,6 +763,7 @@ class PixelEdgeGlRenderer(
         node: CompiledGpuNode,
         nodeMaskTextureId: Int?
     ) {
+        if (inputTextureId == 0) return
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fboId)
         GLES30.glViewport(0, 0, target.width, target.height)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
@@ -721,18 +772,30 @@ class PixelEdgeGlRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTextureId)
         program.setInt("uInputTex", 0)
-        curveLutTexture.bindAndSync(
+        val lutTexId = curveLutTexture.bindAndSync(
             payload = node.curveLut,
             preferHalfFloat = preferHalfFloat16Bit,
             textureUnit = GLES30.GL_TEXTURE1
         )
+        if (lutTexId == 0) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            return
+        }
         program.setInt("uCurveLutTex", 1)
         val hasMaskTex = nodeMaskTextureId != null && nodeMaskTextureId != 0
+        val boundMaskTexId = nodeMaskTextureId?.takeIf { it != 0 } ?: maskComposer.fallbackWhiteTextureId()
+        if (boundMaskTexId == 0) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            return
+        }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-        GLES30.glBindTexture(
-            GLES30.GL_TEXTURE_2D,
-            nodeMaskTextureId?.takeIf { it != 0 } ?: maskComposer.fallbackWhiteTextureId()
-        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, boundMaskTexId)
         program.setInt("uNodeMaskTex", 2)
         program.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
 
@@ -806,6 +869,11 @@ class PixelEdgeGlRenderer(
         transform: ColorPipelineTransform,
         rollOffAmount: Float
     ) {
+        if (sceneTarget.textureId == 0) return
+        val validOverlayTarget = maskOverlayTarget?.takeIf { maskComposer.isTargetValid(it) }
+        val overlayTexId = validOverlayTarget?.textureId ?: maskComposer.fallbackWhiteTextureId()
+        if (overlayTexId == 0) return
+
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
@@ -814,10 +882,7 @@ class PixelEdgeGlRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneTarget.textureId)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(
-            GLES30.GL_TEXTURE_2D,
-            maskOverlayTarget?.textureId ?: maskComposer.fallbackWhiteTextureId()
-        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, overlayTexId)
         val outputMatrix = if (transform.outputTarget == DisplayColorTarget.DISPLAY_P3_WIDE && surfaceSupportsWideP3) {
             transform.workingToOutputMatrix3x3
         } else {
@@ -828,7 +893,7 @@ class PixelEdgeGlRenderer(
 
         program.setInt("uSceneTex", 0)
         program.setInt("uMaskOverlayTex", 1)
-        program.setFloat("uMaskOverlayAlpha", if (maskOverlayTarget != null) 0.46f else 0f)
+        program.setFloat("uMaskOverlayAlpha", if (validOverlayTarget != null) 0.46f else 0f)
         program.setMat3("uWorkingToOutputMatrix", outputMatrix)
         program.setInt("uToneMapEnabled", if (transform.enableSceneToneMapping && rollOffAmount > 0.001f) 1 else 0)
         program.setFloat("uToneRollOffAmount", rollOffAmount.coerceIn(0f, 1f))
@@ -861,9 +926,15 @@ class PixelEdgeGlRenderer(
         GLES30.glDisableVertexAttribArray(1)
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "PixelEdgeGlRenderer"
         const val SCENE_FBO_KEY = "studio_scene_linear"
+
+        fun shouldReuploadSource(
+            targetVersion: Long,
+            uploadedVersion: Long,
+            sourceTextureValid: Boolean
+        ): Boolean = !sourceTextureValid || targetVersion != uploadedVersion
 
         fun createFloatBuffer(values: FloatArray): FloatBuffer =
             ByteBuffer.allocateDirect(values.size * 4)

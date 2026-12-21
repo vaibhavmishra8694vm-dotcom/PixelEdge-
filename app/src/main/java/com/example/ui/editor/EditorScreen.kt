@@ -102,6 +102,8 @@ fun EditorScreen(
     var showHelpDialog by remember { mutableStateOf(false) }
     var activeStrip by rememberSaveable { mutableStateOf(EditorBottomStripTab.NONE) }
     var showToolControlsBar by rememberSaveable { mutableStateOf(false) }
+    var showSimpleLayersSheet by rememberSaveable { mutableStateOf(false) }
+    var showMaskOptionsSheet by rememberSaveable { mutableStateOf(false) }
     var pendingShareAfterExport by rememberSaveable { mutableStateOf(false) }
     val shareChooserTitle = stringResource(R.string.editor_share_chooser_title)
     val sharePreparingMessage = stringResource(R.string.editor_share_preparing)
@@ -306,6 +308,13 @@ fun EditorScreen(
     val maxHorizontalSweepWidthPx = with(density) { 520.dp.toPx() }
 
     val activeLayerCount = currentGraph.nodes.count { it.isEnabled }
+    val showActiveToolStripBar = readyState != null &&
+        showToolControlsBar &&
+        selectedNode != null &&
+        !uiState.isMaskEditingMode &&
+        !uiState.isLooksMode &&
+        !uiState.activeSheet.isDockedPanel() &&
+        activeStrip == EditorBottomStripTab.NONE
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
         uiState.aiRestoreState.activeDelegateBadge != "CLASSIC" &&
         uiState.aiRestoreState.activeDelegateBadge != "DSP"
@@ -353,7 +362,7 @@ fun EditorScreen(
                 onResetViewport = viewModel::resetViewport
             )
 
-            if (readyState != null) {
+            if (readyState != null && !(showActiveToolStripBar && activeSpec != null)) {
                 EditorActiveParamHudBar(
                     uiState = uiState,
                     currentGraph = currentGraph,
@@ -693,69 +702,40 @@ fun EditorScreen(
                     )
                 }
 
-                // Active tool indicator bar replacing the Tools strip when a tool is selected from it
-                val showActiveToolStripBar = showToolControlsBar &&
-                    selectedNode != null &&
-                    !uiState.isMaskEditingMode &&
-                    !uiState.isLooksMode &&
-                    !uiState.activeSheet.isDockedPanel() &&
-                    activeStrip == EditorBottomStripTab.NONE
-
                 if (showActiveToolStripBar && selectedNode != null) {
-                    Surface(
-                        color = colorScheme.surfaceContainerLow,
-                        contentColor = colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("editor_active_tool_strip_bar")
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HorizontalDivider(color = studioColors.overlayBorder.copy(alpha = 0.7f))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        showToolControlsBar = false
-                                        activeStrip = EditorBottomStripTab.TOOLS
-                                    },
-                                    modifier = Modifier.testTag("editor_tool_back_to_strip")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = stringResource(R.string.editor_tool_close_strip),
-                                        tint = colorScheme.onSurface
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = StudioToolCatalog.stripLabelForKind(selectedNode.kind),
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.editor_strip_tool_controls),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showToolControlsBar = false },
-                                    modifier = Modifier.testTag("editor_tool_strip_close")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.editor_strip_close),
-                                        tint = colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                    val toolMaskStack = selectedNode.effectiveMaskStack()
+                    val toolMaskComponents = toolMaskStack?.components.orEmpty()
+                    val activeToolMaskComponent = toolMaskStack?.findComponent(uiState.selectedMaskComponentId)
+                        ?: toolMaskComponents.lastOrNull()
+                    EditorToolActionBar(
+                        selectedNode = selectedNode,
+                        activeSpec = activeSpec,
+                        selectedCurveChannel = uiState.selectedCurveChannel,
+                        selectedSelectivePointIndex = uiState.selectedSelectivePointIndex,
+                        activeMaskComponent = activeToolMaskComponent,
+                        maskCount = toolMaskComponents.size,
+                        onParamValueChange = viewModel::applyActiveParameterValue,
+                        onResetParam = viewModel::resetActiveParameter,
+                        onCancel = {
+                            showSimpleLayersSheet = false
+                            showMaskOptionsSheet = false
+                            showToolControlsBar = false
+                            activeStrip = EditorBottomStripTab.TOOLS
+                        },
+                        onOpenMaskOptions = {
+                            showSimpleLayersSheet = false
+                            showMaskOptionsSheet = true
+                        },
+                        onOpenSimpleLayers = {
+                            showMaskOptionsSheet = false
+                            showSimpleLayersSheet = true
+                        },
+                        onApply = {
+                            showSimpleLayersSheet = false
+                            showMaskOptionsSheet = false
+                            showToolControlsBar = false
                         }
-                    }
+                    )
                 }
 
                 EditorDockedPanelHost(
@@ -770,6 +750,11 @@ fun EditorScreen(
                     },
                     onLaunchSafExport = { exportImageSafLauncher.launch(it) },
                     onLaunchBatchPicker = { batchPhotoPicker.launch(it) },
+                    onToolSelectedFromHub = { kind ->
+                        viewModel.selectToolFromHub(kind)
+                        activeStrip = EditorBottomStripTab.NONE
+                        showToolControlsBar = true
+                    },
                     modifier = Modifier.heightIn(max = maxPanelHeight)
                 )
 
@@ -834,7 +819,7 @@ fun EditorScreen(
                     )
                 }
 
-                if (!uiState.isMaskEditingMode) {
+                if (!uiState.isMaskEditingMode && !showActiveToolStripBar) {
                     EditorCompactBottomBar(
                         isStylesSelected = activeStrip == EditorBottomStripTab.STYLES ||
                             (uiState.isLooksMode && !uiState.activeSheet.isDockedPanel()),
@@ -902,6 +887,54 @@ fun EditorScreen(
                     )
                 }
             }
+        }
+
+        if (readyState != null && selectedNode != null) {
+            EditorSimpleLayersSheet(
+                visible = showSimpleLayersSheet && !uiState.isMaskEditingMode,
+                node = selectedNode,
+                photoBitmap = readyState.bitmap,
+                onSelectMask = { compId ->
+                    showSimpleLayersSheet = false
+                    viewModel.enterMaskMode(selectedNode.id, compId)
+                },
+                onToggleMaskEnabled = { compId ->
+                    viewModel.toggleMaskComponentEnabled(selectedNode.id, compId)
+                },
+                onInvertMask = { compId ->
+                    viewModel.toggleMaskComponentInverted(selectedNode.id, compId)
+                },
+                onRenameMask = { compId, newLabel ->
+                    viewModel.renameMaskComponent(selectedNode.id, compId, newLabel)
+                },
+                onDeleteMask = { compId ->
+                    viewModel.removeMaskComponent(selectedNode.id, compId)
+                },
+                onCreateSubjectMask = { target ->
+                    showSimpleLayersSheet = false
+                    viewModel.generateOrSelectSmartMask(selectedNode.id, target)
+                },
+                onCreateToolMask = { toolMode ->
+                    showSimpleLayersSheet = false
+                    viewModel.enterMaskMode(selectedNode.id)
+                    viewModel.selectMaskTool(toolMode)
+                },
+                onDismiss = { showSimpleLayersSheet = false }
+            )
+
+            EditorMaskOptionsSheet(
+                visible = showMaskOptionsSheet && !uiState.isMaskEditingMode,
+                onCreateSubjectMask = { target ->
+                    showMaskOptionsSheet = false
+                    viewModel.generateOrSelectSmartMask(selectedNode.id, target)
+                },
+                onCreateToolMask = { toolMode ->
+                    showMaskOptionsSheet = false
+                    viewModel.enterMaskMode(selectedNode.id)
+                    viewModel.selectMaskTool(toolMode)
+                },
+                onDismiss = { showMaskOptionsSheet = false }
+            )
         }
     }
 

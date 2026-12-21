@@ -22,11 +22,20 @@ internal class GlCurveLutTexture {
     private var scratchByteBuffer: ByteBuffer? = null
     private var scratchBytes: ByteArray? = null
 
-    fun bindAndSync(payload: CurveLutPayload?, preferHalfFloat: Boolean, textureUnit: Int) {
-        if (textureId == 0) {
+    fun bindAndSync(payload: CurveLutPayload?, preferHalfFloat: Boolean, textureUnit: Int): Int {
+        // Always select the target texture unit FIRST so creating/uploading the 256x1 identity
+        // gradient never overwrites GL_TEXTURE0 (uInputTex / uSceneTex).
+        GLES30.glActiveTexture(textureUnit)
+
+        if (textureId == 0 || !GLES30.glIsTexture(textureId)) {
+            textureId = 0
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             textureId = ids[0]
+            if (textureId == 0) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                return 0
+            }
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -35,10 +44,9 @@ internal class GlCurveLutTexture {
             uploadBytes(IDENTITY_LUT_BYTES)
             uploadedHalfFloat = false
             lastFingerprint = Long.MIN_VALUE
+        } else {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
         }
-
-        GLES30.glActiveTexture(textureUnit)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
 
         if (payload != null && payload.fingerprint != lastFingerprint) {
             if (preferHalfFloat) {
@@ -54,6 +62,7 @@ internal class GlCurveLutTexture {
             }
             lastFingerprint = payload.fingerprint
         }
+        return textureId
     }
 
     fun release() {
@@ -74,7 +83,9 @@ internal class GlCurveLutTexture {
             put(rgba256)
             flip()
         }
-        GLES30.glGetError()
+        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+            // drain stale errors before probing half-float LUT upload
+        }
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
             0,
