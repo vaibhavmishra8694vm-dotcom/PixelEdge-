@@ -3,9 +3,11 @@ package com.example.core.storage
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.IntentSender
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
+import android.app.RecoverableSecurityException
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -22,6 +24,12 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+
+sealed interface DeleteMediaResult {
+    data class Deleted(val count: Int) : DeleteMediaResult
+    data class NeedsConfirmation(val intentSender: IntentSender) : DeleteMediaResult
+    data class Failed(val message: String) : DeleteMediaResult
+}
 
 class MediaStoreDataSource(
     private val context: Context,
@@ -81,6 +89,7 @@ class MediaStoreDataSource(
             add(MediaStore.Images.Media.WIDTH)
             add(MediaStore.Images.Media.HEIGHT)
             add(MediaStore.Images.Media.DATE_MODIFIED)
+            add(MediaStore.Images.Media.DATE_ADDED)
             add(MediaStore.Images.Media.DATE_TAKEN)
             add(MediaStore.Images.Media.BUCKET_ID)
             add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
@@ -118,6 +127,7 @@ class MediaStoreDataSource(
                 val widthCol = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
                 val dateModCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                val dateAddedCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
                 val dateTakenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
                 val bucketIdCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
                 val bucketNameCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
@@ -141,6 +151,11 @@ class MediaStoreDataSource(
                     val width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0
                     val height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0
                     val dateMod = if (dateModCol >= 0) cursor.getLong(dateModCol) else 0L
+                    val dateAdded = if (dateAddedCol >= 0 && !cursor.isNull(dateAddedCol)) {
+                        cursor.getLong(dateAddedCol).takeIf { it > 0L } ?: dateMod
+                    } else {
+                        dateMod
+                    }
                     val dateTaken = if (dateTakenCol >= 0 && !cursor.isNull(dateTakenCol)) {
                         cursor.getLong(dateTakenCol)
                     } else {
@@ -176,7 +191,8 @@ class MediaStoreDataSource(
                             dateTakenMillis = dateTaken,
                             bucketId = bucketId,
                             bucketDisplayName = bucketName,
-                            relativePath = relPath
+                            relativePath = relPath,
+                            dateAddedSeconds = dateAdded
                         )
                     )
                 }
@@ -195,5 +211,71 @@ class MediaStoreDataSource(
                 reason = ErrorReason.IO_FAILURE
             )
         }
+    }
+
+    suspend fun queryPhotosInFolders(folderPrefixes: List<String>): AppResult<List<PhotoAsset>> =
+        withContext(dispatchers.io) {
+            when (val all = queryAllPhotos()) {
+                is AppResult.Success -> {
+                    val filtered = all.data.filter { photo ->
+                        com.example.ui.exports.ExportedPhotosEngine.isInExportFolders(
+                            relativePathOrFilePath = photo.relativePath,
+                            folderPrefixes = folderPrefixes
+                        )
+                    }.sortedWith(
+                        compareByDescending<PhotoAsset> { it.dateAddedSeconds }
+                            .thenByDescending { it.dateModifiedSeconds }
+                    )
+                    AppResult.Success(filtered)
+                }
+                is AppResult.Error -> all
+                AppResult.Loading -> AppResult.Loading
+            }
+        }
+
+    suspend fun deletePhotos(uris: List<Uri>): DeleteMediaResult = withContext(dispatchers.io) {
+        if (uris.isEmpty()) return@withContext DeleteMediaResult.Deleted(0)
+        val resolver = context.contentResolver
+
+        // Try direct deletion first (succeeds for files owned by PixelEdge on Q+/R+).
+        var deletedCount = 0
+        val remaining = mutableListOf<Uri>()
+        for (uri in uris) {
+            try {
+                val rows = resolver.delete(uri, null, null)
+                if (rows > 0) {
+                    deletedCount++
+                } else {
+                    remaining.add(uri)
+                }
+            } catch (se: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    remaining.add(uri)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && se is RecoverableSecurityException) {
+                    return@withContext DeleteMediaResult.NeedsConfirmation(se.userAction.actionIntent.intentSender)
+                } else {
+                    return@withContext DeleteMediaResult.Failed(se.message ?: "Permission denied")
+                }
+            } catch (t: Throwable) {
+                return@withContext DeleteMediaResult.Failed(t.message ?: "Delete failed")
+            }
+        }
+
+        if (remaining.isEmpty()) {
+            return@withContext DeleteMediaResult.Deleted(deletedCount)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return@withContext try {
+                val pending = MediaStore.createDeleteRequest(resolver, remaining)
+                DeleteMediaResult.NeedsConfirmation(pending.intentSender)
+            } catch (t: Throwable) {
+                if (deletedCount > 0) DeleteMediaResult.Deleted(deletedCount)
+                else DeleteMediaResult.Failed(t.message ?: "Could not request delete confirmation")
+            }
+        }
+
+        if (deletedCount > 0) DeleteMediaResult.Deleted(deletedCount)
+        else DeleteMediaResult.Failed("Could not delete selected file(s)")
     }
 }

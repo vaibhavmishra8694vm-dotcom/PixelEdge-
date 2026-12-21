@@ -120,7 +120,9 @@ fun GalleryLibraryFilterBar(
                 ) {
                     Text(
                         text = stringResource(R.string.gallery_projects_button),
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = counts.projectsCount.toString(),
@@ -170,7 +172,8 @@ private fun LibraryFilterChip(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
                     text = count.toString(),

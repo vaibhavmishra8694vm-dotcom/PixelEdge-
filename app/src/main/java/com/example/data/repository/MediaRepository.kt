@@ -15,7 +15,7 @@ import com.example.domain.model.PhotoAsset
 import kotlinx.coroutines.flow.Flow
 import java.util.concurrent.ConcurrentHashMap
 
-class MediaRepository(
+open class MediaRepository(
     private val mediaStoreDataSource: MediaStoreDataSource,
     private val exifMetadataReader: ExifMetadataReader,
     private val safDocumentHelper: SafDocumentHelper,
@@ -24,10 +24,16 @@ class MediaRepository(
 ) {
     private val cameraModelCache = ConcurrentHashMap<String, String>()
 
-    fun observeLibraryChanges(): Flow<Unit> = mediaStoreDataSource.observeMediaChanges()
+    open fun observeLibraryChanges(): Flow<Unit> = mediaStoreDataSource.observeMediaChanges()
 
-    suspend fun loadAllPhotos(): AppResult<List<PhotoAsset>> =
+    open suspend fun loadAllPhotos(): AppResult<List<PhotoAsset>> =
         mediaStoreDataSource.queryAllPhotos()
+
+    open suspend fun loadPhotosInFolders(folderPrefixes: List<String>): AppResult<List<PhotoAsset>> =
+        mediaStoreDataSource.queryPhotosInFolders(folderPrefixes)
+
+    open suspend fun deletePhotos(uris: List<Uri>): com.example.core.storage.DeleteMediaResult =
+        mediaStoreDataSource.deletePhotos(uris)
 
     suspend fun readExif(photo: PhotoAsset): AppResult<ExifSummary> {
         val result = exifMetadataReader.readExif(photo)

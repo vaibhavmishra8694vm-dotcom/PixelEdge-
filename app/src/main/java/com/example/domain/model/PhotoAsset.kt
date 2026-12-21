@@ -16,7 +16,8 @@ data class PhotoAsset(
     val bucketId: String,
     val bucketDisplayName: String,
     val relativePath: String?,
-    val cameraModel: String? = null
+    val cameraModel: String? = null,
+    val dateAddedSeconds: Long = dateModifiedSeconds
 ) {
     val isRaw: Boolean get() = format.isRaw
     val megapixels: Double

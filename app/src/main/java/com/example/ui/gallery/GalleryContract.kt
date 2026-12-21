@@ -53,6 +53,8 @@ data class GalleryUiState(
     val reclaimableCacheBytes: Long = 0L,
     val isCleaningCache: Boolean = false,
     val displayedPhotos: List<PhotoAsset> = emptyList(),
+    val recentPhotos: List<PhotoAsset> = emptyList(),
+    val recentDrafts: List<PxeProjectSummary> = emptyList(),
     val totalLibraryCount: Int = 0,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,

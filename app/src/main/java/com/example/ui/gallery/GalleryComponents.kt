@@ -193,7 +193,7 @@ fun AlbumFilterRow(
                         Text(
                             text = album.name,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false,
                             style = MaterialTheme.typography.labelLarge
                         )
                         Text(
@@ -793,3 +793,38 @@ fun GallerySortOrder.labelResId(): Int = when (this) {
     GallerySortOrder.NAME_ASC -> R.string.sort_name_asc
     GallerySortOrder.NAME_DESC -> R.string.sort_name_desc
 }
+
+@Composable
+fun GallerySkeletonGrid(
+    columns: Int,
+    modifier: Modifier = Modifier,
+    tileCount: Int = 18
+) {
+    val safeColumns = columns.coerceIn(2, 6)
+    val rows = (tileCount + safeColumns - 1) / safeColumns
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(2.dp)
+            .testTag("gallery_skeleton_grid"),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        repeat(rows) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                repeat(safeColumns) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    )
+                }
+            }
+        }
+    }
+}
+

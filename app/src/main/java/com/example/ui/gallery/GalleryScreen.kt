@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -41,10 +42,13 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -174,9 +178,10 @@ fun GalleryScreen(
     }
 
     val spacing = LocalStudioSpacing.current
+    var overflowExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets.statusBars,
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
@@ -200,21 +205,16 @@ fun GalleryScreen(
                             }
                         },
                         title = {
-                            Column {
-                                Text(
-                                    text = if (uiState.isSelectionMode) {
-                                        stringResource(R.string.gallery_selected_count, uiState.selectedPhotoUris.size)
-                                    } else {
-                                        stringResource(R.string.app_name)
-                                    },
-                                    style = MaterialTheme.typography.headlineSmall
-                                )
-                                Text(
-                                    text = stringResource(R.string.gallery_subtitle_offline),
-                                    style = MonoBadgeStyle,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Text(
+                                text = if (uiState.isSelectionMode) {
+                                    stringResource(R.string.gallery_selected_count, uiState.selectedPhotoUris.size)
+                                } else {
+                                    stringResource(R.string.gallery_tab_title)
+                                },
+                                style = MaterialTheme.typography.headlineSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         },
                         actions = {
                             val hasMediaAccess = uiState.permissionState == MediaPermissionState.GRANTED_FULL ||
@@ -263,19 +263,6 @@ fun GalleryScreen(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { viewModel.toggleViewMode() },
-                                        modifier = Modifier.testTag("gallery_view_mode_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (uiState.viewMode == GalleryViewMode.GRID) {
-                                                Icons.AutoMirrored.Rounded.ViewList
-                                            } else {
-                                                Icons.Rounded.GridView
-                                            },
-                                            contentDescription = stringResource(R.string.gallery_switch_layout)
-                                        )
-                                    }
-                                    IconButton(
                                         onClick = { showSortSheet = true },
                                         modifier = Modifier.testTag("gallery_sort_button")
                                     ) {
@@ -286,34 +273,93 @@ fun GalleryScreen(
                                     }
                                 }
 
-                                IconButton(
-                                    onClick = viewModel::openExportHistorySheet,
-                                    modifier = Modifier.testTag("gallery_export_history_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.History,
-                                        contentDescription = stringResource(R.string.gallery_export_history)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { safDocumentLauncher.launch(arrayOf("image/*")) },
-                                    modifier = Modifier.testTag("gallery_open_file_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.FolderOpen,
-                                        contentDescription = stringResource(R.string.action_open_file)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = onOpenSettings,
-                                    modifier = Modifier.testTag("gallery_settings_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = stringResource(R.string.action_settings)
-                                    )
+                                Box {
+                                    IconButton(
+                                        onClick = { overflowExpanded = true },
+                                        modifier = Modifier.testTag("gallery_overflow_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = stringResource(R.string.gallery_menu_more)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = overflowExpanded,
+                                        onDismissRequest = { overflowExpanded = false }
+                                    ) {
+                                        if (hasMediaAccess) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(
+                                                            if (uiState.viewMode == GalleryViewMode.GRID) {
+                                                                R.string.gallery_menu_view_list
+                                                            } else {
+                                                                R.string.gallery_menu_view_grid
+                                                            }
+                                                        )
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (uiState.viewMode == GalleryViewMode.GRID) {
+                                                            Icons.AutoMirrored.Rounded.ViewList
+                                                        } else {
+                                                            Icons.Rounded.GridView
+                                                        },
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                onClick = {
+                                                    overflowExpanded = false
+                                                    viewModel.toggleViewMode()
+                                                },
+                                                modifier = Modifier.testTag("gallery_view_mode_button")
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.gallery_menu_export_history)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.History,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                viewModel.openExportHistorySheet()
+                                            },
+                                            modifier = Modifier.testTag("gallery_export_history_button")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.gallery_menu_open_files)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.FolderOpen,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                safDocumentLauncher.launch(arrayOf("image/*"))
+                                            },
+                                            modifier = Modifier.testTag("gallery_open_file_button")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.gallery_menu_settings)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Settings,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                onOpenSettings()
+                                            },
+                                            modifier = Modifier.testTag("gallery_settings_button")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -409,10 +455,8 @@ fun GalleryScreen(
             )
 
             when {
-                uiState.isLoading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
+                uiState.isLoading && uiState.displayedPhotos.isEmpty() -> {
+                    GallerySkeletonGrid(columns = uiState.gridColumns)
                 }
                 uiState.storageUnavailable -> {
                     GalleryMessageState(
@@ -458,9 +502,7 @@ fun GalleryScreen(
                 },
                 onClearRecipe = viewModel::clearBatchRecipeOverride,
                 onBatchExport = viewModel::openBatchExportSheet,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
     }
@@ -578,7 +620,6 @@ private fun GalleryPhotoContent(
                 state = gridState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
                     .testTag("gallery_photo_grid"),
                 contentPadding = PaddingValues(
                     start = spacing.gridGap,
@@ -623,7 +664,6 @@ private fun GalleryPhotoContent(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
                 .testTag("gallery_photo_list"),
             contentPadding = PaddingValues(
                 top = spacing.xs,

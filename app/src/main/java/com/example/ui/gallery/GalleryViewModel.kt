@@ -74,6 +74,7 @@ class GalleryViewModel(
     private var filterJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var exifJob: Job? = null
+    private var hasCompletedInitialLoad: Boolean = false
     private val loadLibraryGen = MonotonicGeneration()
     private val filterGen = MonotonicGeneration()
     private val exifGen = MonotonicGeneration()
@@ -227,6 +228,7 @@ class GalleryViewModel(
                 refreshLibrary()
             }
         } else {
+            hasCompletedInitialLoad = true
             loadLibraryGen.advance()
             loadLibraryJob?.cancel()
             stopObservingMediaStore()
@@ -252,15 +254,23 @@ class GalleryViewModel(
         val loadToken = loadLibraryGen.advance()
         loadLibraryJob?.cancel()
         loadLibraryJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = rawLibrary.isEmpty(), errorMessage = null, storageUnavailable = false) }
+            _uiState.update {
+                it.copy(
+                    isLoading = rawLibrary.isEmpty() && !hasCompletedInitialLoad,
+                    errorMessage = null,
+                    storageUnavailable = false
+                )
+            }
             val result = mediaRepository.loadAllPhotos()
             if (!loadLibraryGen.isCurrent(loadToken)) return@launch
             when (result) {
                 is AppResult.Success -> {
+                    hasCompletedInitialLoad = true
                     rawLibrary = result.data
                     recomputeDisplayedPhotos(loading = false)
                 }
                 is AppResult.Error -> {
+                    hasCompletedInitialLoad = true
                     if (result.reason == ErrorReason.PERMISSION_DENIED) {
                         rawLibrary = emptyList()
                         _uiState.update {
@@ -294,6 +304,26 @@ class GalleryViewModel(
         _uiState.update {
             it.copy(
                 selectedAlbumId = albumId,
+                savedScrollIndex = 0,
+                savedScrollOffset = 0
+            )
+        }
+        recomputeDisplayedPhotos()
+    }
+
+    fun openRawAlbum() {
+        savedStateHandle[KEY_SELECTED_ALBUM] = AppConstants.ALBUM_RAW_ID
+        savedStateHandle[KEY_LIBRARY_FILTER] = GalleryLibraryFilter.ALL.key
+        savedStateHandle[KEY_SEARCH_QUERY] = ""
+        savedStateHandle[KEY_SEARCH_ACTIVE] = false
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        _uiState.update {
+            it.copy(
+                selectedAlbumId = AppConstants.ALBUM_RAW_ID,
+                libraryFilter = GalleryLibraryFilter.ALL,
+                searchQuery = "",
+                isSearchActive = false,
                 savedScrollIndex = 0,
                 savedScrollOffset = 0
             )
@@ -558,7 +588,7 @@ class GalleryViewModel(
         }
     }
 
-    private fun recomputeDisplayedPhotos(loading: Boolean = _uiState.value.isLoading) {
+    private fun recomputeDisplayedPhotos(loading: Boolean? = null) {
         val token = filterGen.advance()
         filterJob?.cancel()
         val currentState = _uiState.value
@@ -620,6 +650,19 @@ class GalleryViewModel(
                     searchQuery = currentState.projectSearchQuery,
                     onlyFavorites = currentState.projectOnlyFavorites
                 )
+                val unfilteredDraftSummaries = if (currentState.projectSearchQuery.isBlank() && !currentState.projectOnlyFavorites) {
+                    projectSummaries
+                } else {
+                    GalleryQueryEngine.buildPxeProjectSummaries(
+                        drafts = draftsSnapshot,
+                        linksByUri = linksByUri,
+                        deviceLibraryUris = deviceLibraryUris,
+                        searchQuery = "",
+                        onlyFavorites = false
+                    )
+                }
+                val recentDrafts = com.example.ui.home.HomeDataSelector.selectRecentDrafts(unfilteredDraftSummaries)
+                val recentPhotos = com.example.ui.home.HomeDataSelector.selectRecentPhotos(snapshot)
                 val libraryCounts = GalleryQueryEngine.computeLibraryCounts(
                     photos = snapshot,
                     favoriteUris = favoritesSnapshot,
@@ -630,6 +673,8 @@ class GalleryViewModel(
                     albums = albums,
                     validAlbumId = validAlbumId,
                     filteredPhotos = filtered,
+                    recentPhotos = recentPhotos,
+                    recentDrafts = recentDrafts,
                     linksByUri = linksByUri,
                     projectSummaries = projectSummaries,
                     libraryCounts = libraryCounts,
@@ -638,12 +683,20 @@ class GalleryViewModel(
             }
             if (!filterGen.isCurrent(token)) return@launch
 
-            _uiState.update {
-                it.copy(
-                    isLoading = loading,
+            _uiState.update { current ->
+                val resolvedLoading = when {
+                    snapshot.isNotEmpty() -> false
+                    hasCompletedInitialLoad -> false
+                    loading != null -> loading
+                    else -> current.isLoading
+                }
+                current.copy(
+                    isLoading = resolvedLoading,
                     albums = computed.albums,
                     selectedAlbumId = computed.validAlbumId,
                     displayedPhotos = computed.filteredPhotos,
+                    recentPhotos = computed.recentPhotos,
+                    recentDrafts = computed.recentDrafts,
                     totalLibraryCount = snapshot.size,
                     favoriteUris = computed.favoriteUris,
                     projectLinksByUri = computed.linksByUri,
@@ -658,6 +711,8 @@ class GalleryViewModel(
         val albums: List<com.example.domain.model.AlbumFolder>,
         val validAlbumId: String,
         val filteredPhotos: List<PhotoAsset>,
+        val recentPhotos: List<PhotoAsset>,
+        val recentDrafts: List<com.example.domain.model.PxeProjectSummary>,
         val linksByUri: Map<String, PhotoLibraryLinkInfo>,
         val projectSummaries: List<com.example.domain.model.PxeProjectSummary>,
         val libraryCounts: com.example.data.repository.GalleryLibraryCounts,
