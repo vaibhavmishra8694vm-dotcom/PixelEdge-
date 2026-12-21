@@ -2,6 +2,9 @@ package com.example
 
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import coil.ImageLoader
@@ -59,6 +62,7 @@ class GalleryStartupRaceTest {
 
     private lateinit var testDispatcher: TestDispatcher
     private lateinit var database: PixelEdgeDatabase
+    private lateinit var viewModelStore: ViewModelStore
 
     @Before
     fun setUp() {
@@ -67,11 +71,14 @@ class GalleryStartupRaceTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = Room.inMemoryDatabaseBuilder(context, PixelEdgeDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryCoroutineContext(testDispatcher)
             .build()
+        viewModelStore = ViewModelStore()
     }
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         database.close()
         Dispatchers.resetMain()
     }
@@ -142,7 +149,15 @@ class GalleryStartupRaceTest {
             hardwareProfileInspector = hardwareProfileInspector,
             dispatchers = dispatchers,
             savedStateHandle = SavedStateHandle()
-        )
+        ).also { vm ->
+            ViewModelProvider(
+                viewModelStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
+                }
+            )["gallery_vm", GalleryViewModel::class.java]
+        }
     }
 
     private fun createFakeMediaRepository(
