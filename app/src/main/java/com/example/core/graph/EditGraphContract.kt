@@ -66,7 +66,8 @@ data class EditNode(
     val blendMode: BlendMode = BlendMode.NORMAL,
     val maskRef: MaskReference? = null,
     val maskStack: NodeMaskStack? = null,
-    val parameters: Map<String, NodeParamValue> = emptyMap()
+    val parameters: Map<String, NodeParamValue> = emptyMap(),
+    val layerId: String? = null
 ) {
     val clampedOpacity: Float
         get() = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f
@@ -118,16 +119,207 @@ data class EditGraph(
     val sourceUri: String,
     val nodes: List<EditNode> = emptyList(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val activeLook: ActiveLookMetadata? = null
+    val activeLook: ActiveLookMetadata? = null,
+    val layers: List<EditLayer> = emptyList()
 ) {
     fun findNode(nodeId: EditNodeId): EditNode? = nodes.firstOrNull { it.id == nodeId }
 
     fun indexOfNode(nodeId: EditNodeId): Int = nodes.indexOfFirst { it.id == nodeId }
 
+    fun findLayer(layerId: String?): EditLayer? =
+        if (layerId == null) null else layers.firstOrNull { it.id == layerId }
+
+    fun sortedLayers(): List<EditLayer> = layers.sortedBy { it.order }
+
+    fun canAddLayer(): Boolean = layers.size < EditLayer.MAX_LAYERS
+
+    fun addLayer(layer: EditLayer): EditGraph {
+        if (layers.size >= EditLayer.MAX_LAYERS) return this
+        val clean = layer.sanitized()
+        val existingIds = layers.map { it.id }.toSet()
+        var uniqueId = clean.id
+        var suffix = 2
+        while (uniqueId in existingIds) {
+            uniqueId = "${clean.id}_$suffix"
+            suffix++
+        }
+        val ordered = EditLayer.normalizeOrder(layers + clean.copy(id = uniqueId, order = layers.size))
+        return copy(layers = ordered, updatedAtMillis = System.currentTimeMillis())
+    }
+
+    fun updateLayer(layerId: String, transform: (EditLayer) -> EditLayer): EditGraph {
+        var changed = false
+        val updated = layers.map { layer ->
+            if (layer.id == layerId) {
+                val next = transform(layer).sanitized().copy(id = layer.id)
+                if (next != layer) changed = true
+                next
+            } else {
+                layer
+            }
+        }
+        return if (changed) copy(layers = updated, updatedAtMillis = System.currentTimeMillis()) else this
+    }
+
+    fun renameLayer(layerId: String, newName: String): EditGraph {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return this
+        return updateLayer(layerId) { it.copy(name = trimmed) }
+    }
+
+    fun toggleLayerVisibility(layerId: String): EditGraph =
+        updateLayer(layerId) { it.copy(isVisible = !it.isVisible) }
+
+    fun setLayerOpacity(layerId: String, opacity: Float): EditGraph =
+        updateLayer(layerId) { layer ->
+            val clean = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else layer.clampedOpacity
+            layer.copy(opacity = clean)
+        }
+
+    fun toggleLayerInverted(layerId: String): EditGraph =
+        updateLayer(layerId) { it.copy(inverted = !it.inverted) }
+
+    fun setLayerMaskStack(layerId: String, maskStack: NodeMaskStack?): EditGraph =
+        updateLayer(layerId) { layer ->
+            layer.copy(maskStack = maskStack?.sanitized() ?: NodeMaskStack())
+        }
+
+    fun reorderLayers(fromIndex: Int, toIndex: Int): EditGraph {
+        val sorted = sortedLayers().toMutableList()
+        if (fromIndex !in sorted.indices || toIndex !in sorted.indices || fromIndex == toIndex) {
+            return this
+        }
+        val moved = sorted.removeAt(fromIndex)
+        sorted.add(toIndex, moved)
+        val normalized = sorted.mapIndexed { idx, layer -> layer.copy(order = idx) }
+        return copy(layers = normalized, updatedAtMillis = System.currentTimeMillis())
+    }
+
+    fun removeLayer(layerId: String): EditGraph {
+        val remainingLayers = EditLayer.normalizeOrder(layers.filterNot { it.id == layerId })
+        if (remainingLayers.size == layers.size) return this
+        val remainingNodes = nodes.filterNot { it.layerId == layerId }
+        return copy(
+            layers = remainingLayers,
+            nodes = remainingNodes,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+    }
+
+    fun duplicateLayer(
+        layerId: String,
+        newLayerId: String = "layer_${UUID.randomUUID().toString().take(8)}",
+        newName: String? = null
+    ): EditGraph {
+        val source = findLayer(layerId) ?: return this
+        if (layers.size >= EditLayer.MAX_LAYERS) return this
+        val existingIds = layers.map { it.id }.toSet()
+        var uniqueId = newLayerId
+        var suffix = 2
+        while (uniqueId in existingIds) {
+            uniqueId = "${newLayerId}_$suffix"
+            suffix++
+        }
+        val copyName = (newName?.trim()?.takeIf { it.isNotEmpty() } ?: "${source.name} Copy")
+            .take(EditLayer.MAX_NAME_LENGTH)
+        val nextLayer = source.copy(
+            id = uniqueId,
+            name = copyName,
+            order = source.order + 1
+        )
+        val orderedLayers = sortedLayers().toMutableList().apply {
+            val insertIdx = indexOfFirst { it.id == layerId }.let { if (it >= 0) it + 1 else size }
+            add(insertIdx, nextLayer)
+        }.mapIndexed { idx, l -> l.copy(order = idx) }
+
+        val copiedNodes = nodes
+            .filter { it.layerId == layerId && !EditLayer.isGlobalOnly(it.kind) }
+            .mapIndexed { idx, node ->
+                node.copy(
+                    id = EditNodeId("${node.id.value}_${uniqueId}_$idx"),
+                    layerId = uniqueId
+                )
+            }
+        return copy(
+            layers = orderedLayers,
+            nodes = nodes + copiedNodes,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+    }
+
+    /**
+     * Returns all nodes scoped to [layerId]. When [layerId] is `null`, returns all base
+     * ("Photo") nodes plus any global-only nodes (Crop, Heal, AI Restore).
+     */
+    fun nodesForLayer(layerId: String?): List<EditNode> =
+        if (layerId == null) {
+            nodes.filter { it.layerId == null || EditLayer.isGlobalOnly(it.kind) }
+        } else {
+            nodes.filter { it.layerId == layerId && !EditLayer.isGlobalOnly(it.kind) }
+        }
+
+    /**
+     * Canonical GPU/export execution order: base ("Photo") & global nodes first in list order,
+     * followed by each common layer's nodes in ascending [EditLayer.order].
+     */
+    fun orderedNodesForExecution(): List<EditNode> {
+        if (layers.isEmpty()) return nodes
+        val validLayerIds = layers.map { it.id }.toSet()
+        val baseNodes = nodes.filter {
+            it.layerId == null || it.layerId !in validLayerIds || EditLayer.isGlobalOnly(it.kind)
+        }
+        val ordered = ArrayList<EditNode>(nodes.size)
+        ordered.addAll(baseNodes)
+        for (layer in sortedLayers()) {
+            for (node in nodes) {
+                if (node.layerId == layer.id && !EditLayer.isGlobalOnly(node.kind)) {
+                    ordered.add(node)
+                }
+            }
+        }
+        return ordered
+    }
+
+    fun findNodeOnLayer(kind: EditNodeKind, layerId: String?): EditNode? {
+        val effectiveLayerId = if (EditLayer.isGlobalOnly(kind)) null else layerId
+        return if (effectiveLayerId == null) {
+            nodes.firstOrNull { it.kind == kind && (it.layerId == null || EditLayer.isGlobalOnly(it.kind)) }
+        } else {
+            nodes.firstOrNull { it.kind == kind && it.layerId == effectiveLayerId }
+        }
+    }
+
+    fun ensureNodeOnLayer(
+        kind: EditNodeKind,
+        layerId: String?,
+        nodeIdProvider: () -> EditNodeId = {
+            EditNodeId("node_${kind.name.lowercase()}_${UUID.randomUUID().toString().take(8)}")
+        }
+    ): Pair<EditGraph, EditNodeId> {
+        val effectiveLayerId = if (EditLayer.isGlobalOnly(kind)) null else layerId
+        findNodeOnLayer(kind, effectiveLayerId)?.let { return this to it.id }
+        val newId = nodeIdProvider()
+        val newNode = defaultNodeForKind(kind, newId).copy(layerId = effectiveLayerId)
+        return addNode(newNode) to newId
+    }
+
+    fun hasAdjustmentsOnLayer(layerId: String?): Boolean =
+        nodesForLayer(layerId).any { node -> isNodeAdjusted(node) }
+
+    fun hasActiveAdjustmentForKindOnLayer(kind: EditNodeKind, layerId: String?): Boolean {
+        val node = findNodeOnLayer(kind, layerId) ?: return false
+        return node.isEnabled && node.clampedOpacity > 0.001f && isNodeAdjusted(node)
+    }
+
     fun addNode(node: EditNode, insertAtIndex: Int = nodes.size): EditGraph {
+        val sanitizedNode = if (EditLayer.isGlobalOnly(node.kind) && node.layerId != null) {
+            node.copy(layerId = null)
+        } else {
+            node
+        }
         val idx = insertAtIndex.coerceIn(0, nodes.size)
         val mutable = nodes.toMutableList()
-        mutable.add(idx, node)
+        mutable.add(idx, sanitizedNode)
         return copy(nodes = mutable, updatedAtMillis = System.currentTimeMillis())
     }
 
@@ -192,7 +384,7 @@ data class EditGraph(
 
     fun resetNode(nodeId: EditNodeId): EditGraph =
         updateNode(nodeId) { node ->
-            defaultNodeForKind(kind = node.kind, id = node.id)
+            defaultNodeForKind(kind = node.kind, id = node.id).copy(layerId = node.layerId)
         }
 
     fun withActiveLook(look: ActiveLookMetadata?): EditGraph =
@@ -203,22 +395,31 @@ data class EditGraph(
 
     fun resetAll(): EditGraph =
         copy(
-            nodes = nodes.map { defaultNodeForKind(kind = it.kind, id = it.id) },
+            nodes = nodes
+                .filter { it.layerId == null || EditLayer.isGlobalOnly(it.kind) }
+                .map { defaultNodeForKind(kind = it.kind, id = it.id) },
+            layers = emptyList(),
             activeLook = null,
             updatedAtMillis = System.currentTimeMillis()
         )
 
-    fun hasActiveAdjustments(): Boolean = nodes.any { node ->
-        if (!node.isEnabled || node.clampedOpacity <= 0.001f) return@any false
-        val baseline = defaultNodeForKind(node.kind, node.id)
-        node.parameters != baseline.parameters ||
+    fun hasActiveAdjustments(): Boolean =
+        layers.isNotEmpty() || nodes.any { node ->
+            if (!node.isEnabled || node.clampedOpacity <= 0.001f) return@any false
+            isNodeAdjusted(node)
+        }
+
+    private fun isNodeAdjusted(node: EditNode): Boolean {
+        val baseline = defaultNodeForKind(node.kind, node.id).copy(layerId = node.layerId)
+        return node.parameters != baseline.parameters ||
             node.blendMode != BlendMode.NORMAL ||
             kotlin.math.abs(node.clampedOpacity - 1f) > 0.001f ||
             node.hasActiveMask
     }
 
     fun sceneToneRollOffAmount(fallbackEnabled: Boolean = true): Float {
-        val expNode = nodes.firstOrNull { it.kind == EditNodeKind.EXPOSURE_TONE }
+        val expNode = nodes.firstOrNull { it.kind == EditNodeKind.EXPOSURE_TONE && it.layerId == null }
+            ?: nodes.firstOrNull { it.kind == EditNodeKind.EXPOSURE_TONE }
             ?: return if (fallbackEnabled) 1f else 0f
         if (!expNode.isEnabled || expNode.clampedOpacity <= 0.001f) return 0f
         return expNode.floatParam(PARAM_SCENE_TONE_ROLLOFF, if (fallbackEnabled) 1f else 0f).coerceIn(0f, 1f)
@@ -227,7 +428,7 @@ data class EditGraph(
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 3
+        const val CURRENT_SCHEMA_VERSION = 4
 
         // Standard parameter keys
         const val PARAM_EXPOSURE_EV = "exposureEv"

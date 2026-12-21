@@ -76,23 +76,29 @@ object StudioLookEngine {
     fun applyLook(
         graph: EditGraph,
         look: StudioLookPreset,
-        strength: Float = DEFAULT_LOOK_STRENGTH
+        strength: Float = DEFAULT_LOOK_STRENGTH,
+        targetLayerId: String? = null
     ): EditGraph {
         val cleanStrength = clampLookStrength(strength)
-        val existingByKind = graph.nodes.associateBy { it.kind }
+        val isNodeOnTarget: (EditNode) -> Boolean = { node ->
+            if (targetLayerId == null) node.layerId == null else node.layerId == targetLayerId
+        }
+        val existingByKind = graph.nodes
+            .filter(isNodeOnTarget)
+            .associateBy { it.kind }
         val handledKinds = HashSet<EditNodeKind>()
         val updatedNodes = ArrayList<EditNode>(graph.nodes.size + look.nodeRecipes.size)
 
         for (node in graph.nodes) {
-            if (node.kind !in LOOK_KIND_SET) {
+            if (!isNodeOnTarget(node) || node.kind !in LOOK_KIND_SET) {
                 updatedNodes.add(node)
                 continue
             }
             handledKinds.add(node.kind)
             val recipe = look.nodeRecipes[node.kind]
             if (recipe == null) {
-                // Reset previous look parameters back to neutral baseline while keeping node ID and masks intact
-                val neutral = EditGraph.defaultNodeForKind(node.kind, node.id)
+                // Reset previous look parameters back to neutral baseline while keeping node ID, layerId, and masks intact
+                val neutral = EditGraph.defaultNodeForKind(node.kind, node.id).copy(layerId = node.layerId)
                 updatedNodes.add(
                     node.copy(
                         isEnabled = true,
@@ -106,14 +112,14 @@ object StudioLookEngine {
             }
         }
 
-        // Insert any look-specific node kind (e.g. Film Grain, Halation, Bloom, Detail, Dehaze)
-        // missing from the current graph, respecting canonical post-geometry/retouch placement.
+        // Insert any look-specific node kind missing from the target layer, respecting canonical placement.
         if (cleanStrength > 0.0005f) {
             for (kind in LOOK_SUPPORTED_KINDS) {
                 if (kind in handledKinds || existingByKind.containsKey(kind)) continue
                 val recipe = look.nodeRecipes[kind] ?: continue
-                val newId = EditNodeId("node_${kind.name.lowercase(Locale.US)}")
-                val baseNode = EditGraph.defaultNodeForKind(kind, newId)
+                val idSuffix = if (targetLayerId == null) "" else "_${targetLayerId.take(12)}"
+                val newId = EditNodeId("node_${kind.name.lowercase(Locale.US)}$idSuffix")
+                val baseNode = EditGraph.defaultNodeForKind(kind, newId).copy(layerId = targetLayerId)
                 val scaled = buildScaledNode(existingNode = baseNode, recipe = recipe, strength = cleanStrength)
                 val insertAt = findCanonicalInsertIndex(updatedNodes, kind)
                 updatedNodes.add(insertAt, scaled)
@@ -135,12 +141,16 @@ object StudioLookEngine {
      * Resets all look-supported nodes back to neutral defaults and clears `activeLook` metadata,
      * while preserving Crop/Transform, Heal/Clone, Selective U-Points, Denoise, and all node masks.
      */
-    fun clearLook(graph: EditGraph): EditGraph {
+    fun clearLook(
+        graph: EditGraph,
+        targetLayerId: String? = null
+    ): EditGraph {
         val updatedNodes = graph.nodes.map { node ->
-            if (node.kind !in LOOK_KIND_SET) {
+            val onTarget = if (targetLayerId == null) node.layerId == null else node.layerId == targetLayerId
+            if (!onTarget || node.kind !in LOOK_KIND_SET) {
                 node
             } else {
-                val neutral = EditGraph.defaultNodeForKind(node.kind, node.id)
+                val neutral = EditGraph.defaultNodeForKind(node.kind, node.id).copy(layerId = node.layerId)
                 node.copy(
                     isEnabled = true,
                     opacity = 1f,

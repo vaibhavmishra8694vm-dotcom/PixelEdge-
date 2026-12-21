@@ -1,5 +1,6 @@
 package com.example.ui.editor
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.graph.EditGraph
+import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.ActiveLookMetadata
@@ -76,6 +79,19 @@ fun EditorBottomStrip(
     activeLook: ActiveLookMetadata?,
     customPresets: List<StudioLookPreset>,
     hasAiModel: Boolean,
+    activeLayerId: String? = null,
+    photoBitmap: Bitmap? = null,
+    onSelectLayer: (String?) -> Unit = {},
+    onNewLayerClick: () -> Unit = {},
+    onRenameLayer: (String) -> Unit = {},
+    onToggleLayerInvert: (String) -> Unit = {},
+    onToggleLayerVisibility: (String) -> Unit = {},
+    onOpenLayerOpacity: (String) -> Unit = {},
+    onEditLayerMask: (String) -> Unit = {},
+    onDuplicateLayer: (String) -> Unit = {},
+    onRequestDeleteLayer: (String) -> Unit = {},
+    onReorderLayers: (Int, Int) -> Unit = { _, _ -> },
+    onGlobalOnlyBlocked: () -> Unit = {},
     onSelectTool: (EditNodeKind) -> Unit,
     onExpandToolGrid: () -> Unit,
     onApplyLook: (StudioLookPreset) -> Unit,
@@ -112,8 +128,27 @@ fun EditorBottomStrip(
                             graph = graph,
                             selectedNode = selectedNode,
                             hasAiModel = hasAiModel,
+                            activeLayerId = activeLayerId,
                             onSelectTool = onSelectTool,
+                            onGlobalOnlyBlocked = onGlobalOnlyBlocked,
                             onExpandToolGrid = onExpandToolGrid
+                        )
+                    }
+                    EditorBottomStripTab.LAYERS -> {
+                        LayersHorizontalStrip(
+                            layers = graph.layers,
+                            activeLayerId = activeLayerId,
+                            photoBitmap = photoBitmap,
+                            onSelectLayer = onSelectLayer,
+                            onNewLayerClick = onNewLayerClick,
+                            onRenameLayer = onRenameLayer,
+                            onToggleInvert = onToggleLayerInvert,
+                            onToggleVisibility = onToggleLayerVisibility,
+                            onOpenOpacity = onOpenLayerOpacity,
+                            onEditMask = onEditLayerMask,
+                            onDuplicateLayer = onDuplicateLayer,
+                            onRequestDelete = onRequestDeleteLayer,
+                            onReorderLayers = onReorderLayers
                         )
                     }
                     EditorBottomStripTab.STYLES -> {
@@ -146,7 +181,9 @@ private fun ToolsHorizontalStrip(
     graph: EditGraph,
     selectedNode: EditNode?,
     hasAiModel: Boolean,
+    activeLayerId: String?,
     onSelectTool: (EditNodeKind) -> Unit,
+    onGlobalOnlyBlocked: () -> Unit,
     onExpandToolGrid: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -188,8 +225,9 @@ private fun ToolsHorizontalStrip(
             modifier = Modifier.fillMaxWidth()
         ) {
             items(stripTools, key = { it.kind.name }) { tool ->
-                val existingNode = graph.nodes.firstOrNull { it.kind == tool.kind }
-                val isActive = selectedNode?.kind == tool.kind
+                val isGlobalBlocked = activeLayerId != null && EditLayer.isGlobalOnly(tool.kind)
+                val existingNode = if (isGlobalBlocked) null else graph.findNodeOnLayer(tool.kind, activeLayerId)
+                val isActive = !isGlobalBlocked && selectedNode?.kind == tool.kind && selectedNode.layerId == activeLayerId
                 val isEdited = existingNode != null && EditorGestureEngine.isNodeEdited(existingNode)
                 val hasMask = existingNode?.hasAnyMask == true
                 val label = StudioToolCatalog.stripLabelForKind(tool.kind, hasAiModel = hasAiModel)
@@ -197,10 +235,13 @@ private fun ToolsHorizontalStrip(
                 Box(
                     modifier = Modifier
                         .widthIn(min = 66.dp, max = 78.dp)
+                        .alpha(if (isGlobalBlocked) 0.42f else 1f)
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isActive) accent.copy(alpha = 0.14f) else Color.Transparent)
-                        .clickable { onSelectTool(tool.kind) }
+                        .clickable {
+                            if (isGlobalBlocked) onGlobalOnlyBlocked() else onSelectTool(tool.kind)
+                        }
                         .padding(horizontal = 4.dp, vertical = 8.dp)
                         .testTag("strip_tool_${tool.kind.name.lowercase(Locale.US)}"),
                     contentAlignment = Alignment.Center
@@ -237,7 +278,18 @@ private fun ToolsHorizontalStrip(
                             maxLines = 2,
                             softWrap = true
                         )
-                        if (tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel) {
+                        if (isGlobalBlocked) {
+                            Text(
+                                text = stringResource(R.string.editor_common_layer_photo),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.sp
+                                ),
+                                color = onSurfaceVariant.copy(alpha = 0.85f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        } else if (tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel) {
                             Text(
                                 text = stringResource(R.string.editor_ai_restore_classic_short),
                                 style = MaterialTheme.typography.labelSmall.copy(

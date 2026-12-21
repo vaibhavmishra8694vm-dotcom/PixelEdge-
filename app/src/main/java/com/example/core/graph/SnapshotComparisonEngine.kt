@@ -30,10 +30,14 @@ data class SnapshotInspectionSummary(
     val hasSelectivePoints: Boolean,
     val matchesCurrentGraph: Boolean,
     val lookDiffersFromCurrent: Boolean,
-    val nodeChangesVsCurrent: List<SnapshotNodeChange>
+    val nodeChangesVsCurrent: List<SnapshotNodeChange>,
+    val layerCount: Int = 0,
+    val layersDifferFromCurrent: Boolean = false
 ) {
     val diffCount: Int
-        get() = nodeChangesVsCurrent.size + if (lookDiffersFromCurrent) 1 else 0
+        get() = nodeChangesVsCurrent.size +
+            (if (lookDiffersFromCurrent) 1 else 0) +
+            (if (layersDifferFromCurrent) 1 else 0)
 }
 
 /**
@@ -112,9 +116,10 @@ object SnapshotComparisonEngine {
         }
 
         val orderDiffers = changes.isEmpty() &&
-            snapGraph.nodes.map { it.id } != currentGraph.nodes.map { it.id }
+            snapGraph.orderedNodesForExecution().map { it.id } != currentGraph.orderedNodesForExecution().map { it.id }
         val lookDiffers = snapGraph.activeLook?.sanitized() != currentGraph.activeLook?.sanitized()
-        val matchesCurrent = changes.isEmpty() && !orderDiffers && !lookDiffers
+        val layersDiffer = !areLayersEquivalent(snapGraph.layers, currentGraph.layers)
+        val matchesCurrent = changes.isEmpty() && !orderDiffers && !lookDiffers && !layersDiffer
 
         return SnapshotInspectionSummary(
             snapshotId = snapshot.id,
@@ -130,23 +135,39 @@ object SnapshotComparisonEngine {
             hasSelectivePoints = hasSelective,
             matchesCurrentGraph = matchesCurrent,
             lookDiffersFromCurrent = lookDiffers,
-            nodeChangesVsCurrent = changes
+            nodeChangesVsCurrent = changes,
+            layerCount = snapGraph.layers.size,
+            layersDifferFromCurrent = layersDiffer
         )
     }
 
     fun hasEquivalentGraph(a: EditGraph, b: EditGraph): Boolean {
         if (a.activeLook?.sanitized() != b.activeLook?.sanitized()) return false
-        if (a.nodes.size != b.nodes.size) return false
-        for (i in a.nodes.indices) {
-            val fpA = EditGraphDirtyTracker.computeNodeFingerprint(a.nodes[i])
-            val fpB = EditGraphDirtyTracker.computeNodeFingerprint(b.nodes[i])
+        if (!areLayersEquivalent(a.layers, b.layers)) return false
+        val aOrdered = a.orderedNodesForExecution()
+        val bOrdered = b.orderedNodesForExecution()
+        if (aOrdered.size != bOrdered.size) return false
+        for (i in aOrdered.indices) {
+            val fpA = EditGraphDirtyTracker.computeNodeFingerprint(aOrdered[i])
+            val fpB = EditGraphDirtyTracker.computeNodeFingerprint(bOrdered[i])
             if (fpA != fpB) return false
         }
         return true
     }
 
+    private fun areLayersEquivalent(a: List<EditLayer>, b: List<EditLayer>): Boolean {
+        if (a.size != b.size) return false
+        val sa = a.sortedBy { it.order }
+        val sb = b.sortedBy { it.order }
+        for (i in sa.indices) {
+            if (sa[i].name != sb[i].name) return false
+            if (EditLayer.computeLayerFingerprint(sa[i]) != EditLayer.computeLayerFingerprint(sb[i])) return false
+        }
+        return true
+    }
+
     private fun isNodeEdited(node: EditNode): Boolean {
-        val baseline = EditGraph.defaultNodeForKind(node.kind, node.id)
+        val baseline = EditGraph.defaultNodeForKind(node.kind, node.id).copy(layerId = node.layerId)
         return node.parameters != baseline.parameters ||
             node.blendMode != baseline.blendMode ||
             kotlin.math.abs(node.clampedOpacity - 1f) > 0.001f ||

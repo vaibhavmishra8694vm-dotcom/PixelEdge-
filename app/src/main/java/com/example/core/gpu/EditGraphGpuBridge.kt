@@ -2,6 +2,7 @@ package com.example.core.gpu
 
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphDirtyTracker
+import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
@@ -162,7 +163,9 @@ data class CompiledGpuNode(
     val healPayload: HealStrokeGpuPayload? = null,
     val selectivePayload: SelectivePointsGpuPayload? = null,
     val mask: MaskGpuPayload = MaskGpuPayload(),
-    val cumulativeFingerprint: Long
+    val cumulativeFingerprint: Long,
+    val layerId: String? = null,
+    val layerMask: MaskGpuPayload? = null
 )
 
 data class CompiledGpuGraphPlan(
@@ -225,11 +228,28 @@ object EditGraphGpuBridge {
             )
         }
 
-        val compiled = ArrayList<CompiledGpuNode>(graph.nodes.size)
+        val orderedNodes = graph.orderedNodesForExecution()
+        val layersById = graph.layers.associateBy { it.id }
+        val compiledLayerMasks = HashMap<String, MaskGpuPayload?>(graph.layers.size)
+        val compiled = ArrayList<CompiledGpuNode>(orderedNodes.size)
         var runningW = sourceWidth.coerceAtLeast(1)
         var runningH = sourceHeight.coerceAtLeast(1)
-        for (node in graph.nodes) {
+        for (node in orderedNodes) {
             if (!node.isEnabled || node.clampedOpacity <= 0.001f) continue
+            val effectiveLayerId = if (EditLayer.isGlobalOnly(node.kind)) null else node.layerId
+            val layer = effectiveLayerId?.let { layersById[it] }
+            if (layer != null && (!layer.isVisible || layer.clampedOpacity <= 0.001f)) {
+                continue
+            }
+            val layerOpacity = layer?.clampedOpacity ?: 1f
+            val effectiveOpacity = (node.clampedOpacity * layerOpacity).coerceIn(0f, 1f)
+            if (effectiveOpacity <= 0.001f) continue
+            val layerMaskPayload = if (layer != null) {
+                compiledLayerMasks.getOrPut(layer.id) { compileLayerMask(layer) }
+            } else {
+                null
+            }
+
             val cumulativeFp = diff.cumulativeFingerprints[node.id] ?: 0L
             if (node.kind == EditNodeKind.HEAL_RETOUCH) {
                 compiled.addAll(compileHealPasses(node, cumulativeFp))
@@ -246,13 +266,34 @@ object EditGraphGpuBridge {
                 runningW = geom.outputWidth
                 runningH = geom.outputHeight
             }
-            compiled.add(gpuNode)
+            compiled.add(
+                if (layer != null) {
+                    gpuNode.copy(
+                        opacity = effectiveOpacity,
+                        layerId = layer.id,
+                        layerMask = layerMaskPayload
+                    )
+                } else {
+                    gpuNode
+                }
+            )
         }
 
         return CompiledGpuGraphPlan(
             activeNodes = compiled,
             dirtyDiff = diff,
             isBeforeOriginalBypass = false
+        )
+    }
+
+    private fun compileLayerMask(layer: EditLayer): MaskGpuPayload? {
+        val stack = layer.effectiveMaskStack() ?: return null
+        return MaskGpuPayload(
+            maskType = 0,
+            inverted = if (stack.inverted) 1f else 0f,
+            feather = 0.5f,
+            maskStack = stack,
+            maskStackFingerprint = MaskEngine.computeMaskStackFingerprint(stack)
         )
     }
 

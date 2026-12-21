@@ -2,6 +2,7 @@ package com.example.ui.editor
 
 import com.example.core.graph.BlendMode
 import com.example.core.graph.EditGraphHistoryManager
+import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.ColorWheelZone
@@ -75,8 +76,19 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectToolFromHub(kind: EditNodeKind) {
+        val activeLayerId = uiState.value.activeLayerId
+        if (activeLayerId != null && EditLayer.isGlobalOnly(kind)) {
+            scope.launch {
+                effects.emit(EditorEffect.ShowMessage("Works on the whole photo only; select Photo layer"))
+            }
+            return
+        }
         val currentGraph = historyManager.state().currentGraph
-        val (nextGraph, targetId) = EditorGraphMutations.selectOrInsertToolNode(currentGraph, kind)
+        val (nextGraph, targetId) = EditorGraphMutations.selectOrInsertToolNode(
+            graph = currentGraph,
+            kind = kind,
+            layerId = activeLayerId
+        )
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Add ${kind.displayName}")
             syncHistoryToUiState(true)

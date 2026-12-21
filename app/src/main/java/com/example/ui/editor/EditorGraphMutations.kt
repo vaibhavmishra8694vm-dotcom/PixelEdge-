@@ -115,15 +115,26 @@ internal object EditorGraphMutations {
 
     fun selectOrInsertToolNode(
         graph: EditGraph,
-        kind: EditNodeKind
+        kind: EditNodeKind,
+        layerId: String? = null
     ): Pair<EditGraph, EditNodeId> {
-        val existing = graph.nodes.firstOrNull { it.kind == kind }
+        val effectiveLayerId = if (com.example.core.graph.EditLayer.isGlobalOnly(kind)) null else layerId
+        val existing = graph.findNodeOnLayer(kind, effectiveLayerId)
         if (existing != null) {
             val ensured = if (existing.isEnabled) graph else graph.toggleNodeEnabled(existing.id)
             return ensured to existing.id
         }
-        val newId = EditNodeId("node_${kind.name.lowercase(Locale.US)}")
-        val newNode = EditGraph.defaultNodeForKind(kind, newId)
+        val baseId = "node_${kind.name.lowercase(Locale.US)}"
+        val idCandidate = if (effectiveLayerId == null) baseId else "${baseId}_${effectiveLayerId}"
+        val existingIds = graph.nodes.map { it.id.value }.toSet()
+        var uniqueId = idCandidate
+        var suffix = 2
+        while (uniqueId in existingIds) {
+            uniqueId = "${idCandidate}_$suffix"
+            suffix++
+        }
+        val newId = EditNodeId(uniqueId)
+        val newNode = EditGraph.defaultNodeForKind(kind, newId).copy(layerId = effectiveLayerId)
         val insertIndex = when (kind) {
             EditNodeKind.CROP_TRANSFORM -> 0
             EditNodeKind.HEAL_RETOUCH,

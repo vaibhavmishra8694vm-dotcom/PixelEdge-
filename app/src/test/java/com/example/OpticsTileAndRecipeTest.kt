@@ -96,7 +96,7 @@ class OpticsTileAndRecipeTest {
         )
         val graph = base.addNode(opticsNode)
         val json = PxeRecipeCodec.encode(graph, emptyList(), pretty = false)
-        assertTrue("Expected schemaVersion:3 in encoded JSON: $json", json.contains("\"schemaVersion\":3"))
+        assertTrue("Expected schemaVersion:4 in encoded JSON: $json", json.contains("\"schemaVersion\":4"))
 
         val decoded = PxeRecipeCodec.decode(json)
         assertTrue("Expected decode success, got $decoded", decoded is AppResult.Success)
@@ -122,15 +122,16 @@ class OpticsTileAndRecipeTest {
                 EditGraph.PARAM_CA_DEFRINGE to NodeParamValue.FloatValue(0.30f)
             )
         )
-        val encodedV3 = PxeRecipeCodec.encode(
+        val encodedV4 = PxeRecipeCodec.encode(
             EditGraph.defaultStudioGraph("content://legacy/1.jpg").addNode(legacyCaNode),
             emptyList(),
             pretty = false
         )
-        val legacyV1 = encodedV3.replace("\"schemaVersion\":3", "\"schemaVersion\":1")
-        val legacyV2 = encodedV3.replace("\"schemaVersion\":3", "\"schemaVersion\":2")
+        val legacyV1 = encodedV4.replace("\"schemaVersion\":4", "\"schemaVersion\":1")
+        val legacyV2 = encodedV4.replace("\"schemaVersion\":4", "\"schemaVersion\":2")
+        val legacyV3 = encodedV4.replace("\"schemaVersion\":4", "\"schemaVersion\":3")
 
-        for (raw in listOf(legacyV1, legacyV2)) {
+        for (raw in listOf(legacyV1, legacyV2, legacyV3)) {
             val res = PxeRecipeCodec.decode(raw)
             assertTrue("Expected legacy recipe to load, got $res", res is AppResult.Success)
             val node = (res as AppResult.Success).data.graph.findNode(EditNodeId("node_ca"))

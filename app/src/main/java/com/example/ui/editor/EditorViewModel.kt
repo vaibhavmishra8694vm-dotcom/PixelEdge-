@@ -184,6 +184,16 @@ class EditorViewModel(
         mlSubjectSegmentationRunner = aiRuntimeManager.createSubjectSegmentationRunner()
     )
 
+    private val commonLayerController = EditorCommonLayerController(
+        scope = viewModelScope,
+        uiState = _uiState,
+        effects = _effects,
+        stateStore = stateStore,
+        historyManager = historyManager,
+        maskController = maskController,
+        syncHistoryToUiState = ::syncHistoryToUiState
+    )
+
     private val lookPresetController = EditorLookPresetController(
         scope = viewModelScope,
         uiState = _uiState,
@@ -462,6 +472,30 @@ class EditorViewModel(
     fun clearNodeMask(nodeId: EditNodeId) = maskController.clearNodeMask(nodeId)
     fun clearActiveNodeMask() = maskController.clearActiveNodeMask()
 
+    // --- Delegated Common Layer Operations ---
+
+    fun selectActiveLayer(layerId: String?) = commonLayerController.selectActiveLayer(layerId)
+    fun showNewLayerMenu() = commonLayerController.showNewLayerMenu()
+    fun dismissNewLayerMenu() = commonLayerController.dismissNewLayerMenu()
+    fun createLayerWithSubjectMask(target: SubjectMaskTarget) = commonLayerController.createLayerWithSubjectMask(target)
+    fun createLayerWithToolMask(toolMode: MaskToolMode) = commonLayerController.createLayerWithToolMask(toolMode)
+    fun editLayerMask(layerId: String) = commonLayerController.editLayerMask(layerId)
+    fun toggleActiveLayerOverlay() = commonLayerController.toggleActiveLayerOverlay()
+    fun toggleLayerVisibility(layerId: String) = commonLayerController.toggleLayerVisibility(layerId)
+    fun toggleLayerInverted(layerId: String) = commonLayerController.toggleLayerInverted(layerId)
+    fun setLayerOpacity(layerId: String, opacity: Float) = commonLayerController.setLayerOpacity(layerId, opacity)
+    fun requestRenameLayer(layerId: String) = commonLayerController.requestRenameLayer(layerId)
+    fun dismissRenameLayer() = commonLayerController.dismissRenameLayer()
+    fun confirmRenameLayer(layerId: String, newName: String) = commonLayerController.confirmRenameLayer(layerId, newName)
+    fun requestOpacityDialog(layerId: String) = commonLayerController.requestOpacityDialog(layerId)
+    fun dismissOpacityDialog() = commonLayerController.dismissOpacityDialog()
+    fun duplicateLayer(layerId: String) = commonLayerController.duplicateLayer(layerId)
+    fun requestDeleteLayer(layerId: String) = commonLayerController.requestDeleteLayer(layerId)
+    fun dismissDeleteLayer() = commonLayerController.dismissDeleteLayer()
+    fun confirmDeleteLayer(layerId: String) = commonLayerController.confirmDeleteLayer(layerId)
+    fun reorderLayers(fromIndex: Int, toIndex: Int) = commonLayerController.reorderLayers(fromIndex, toIndex)
+    fun notifyGlobalOnlyBlocked() = commonLayerController.notifyGlobalOnlyBlocked()
+
     // --- Delegated Looks, Film Simulations & Custom Presets ---
 
     fun toggleLooksMode() = lookPresetController.toggleLooksMode()
@@ -554,6 +588,7 @@ class EditorViewModel(
                 projectController.scheduleDebouncedDraftSave(historyManager.state().currentGraph)
             }
         )
+        commonLayerController.reconcileAfterHistoryChange(historyManager.state().currentGraph)
     }
 
     override fun onCleared() {

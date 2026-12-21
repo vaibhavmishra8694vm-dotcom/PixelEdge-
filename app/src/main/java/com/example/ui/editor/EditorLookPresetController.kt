@@ -114,7 +114,12 @@ internal class EditorLookPresetController(
     fun applyStudioLook(look: StudioLookPreset, strength: Float) {
         lastAppliedLookPreset = look
         val current = historyManager.state().currentGraph
-        val next = StudioLookEngine.applyLook(current, look, strength)
+        val next = StudioLookEngine.applyLook(
+            graph = current,
+            look = look,
+            strength = strength,
+            targetLayerId = uiState.value.activeLayerId
+        )
         historyManager.commit(next, actionLabel = "Look: ${look.name}")
         syncHistoryToUiState(true)
         uiState.update {
@@ -135,7 +140,12 @@ internal class EditorLookPresetController(
 
         lastAppliedLookPreset = resolvedLook
         val cleanStrength = StudioLookEngine.clampLookStrength(strength)
-        val next = StudioLookEngine.applyLook(current, resolvedLook, cleanStrength)
+        val next = StudioLookEngine.applyLook(
+            graph = current,
+            look = resolvedLook,
+            strength = cleanStrength,
+            targetLayerId = uiState.value.activeLayerId
+        )
         historyManager.commit(
             next,
             actionLabel = "Look Strength: ${resolvedLook.name}",
@@ -163,7 +173,7 @@ internal class EditorLookPresetController(
     fun clearActiveLook(emitMessage: Boolean) {
         lastAppliedLookPreset = null
         val current = historyManager.state().currentGraph
-        val next = StudioLookEngine.clearLook(current)
+        val next = StudioLookEngine.clearLook(current, targetLayerId = uiState.value.activeLayerId)
         if (next != current) {
             historyManager.commit(next, actionLabel = "Clear Look")
             syncHistoryToUiState(true)

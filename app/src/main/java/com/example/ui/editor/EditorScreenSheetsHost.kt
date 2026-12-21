@@ -75,7 +75,8 @@ internal fun EditorDockedPanelHost(
         uiState.aiRestoreState.activeDelegateBadge != "CLASSIC" &&
         uiState.aiRestoreState.activeDelegateBadge != "DSP"
 
-    val showMaskBar = uiState.isMaskEditingMode && selectedNode != null
+    val maskHostNode = uiState.activeMaskHostNode(selectedNode)
+    val showMaskBar = uiState.isMaskEditingMode && maskHostNode != null
     val showDockedSheet = !showMaskBar && uiState.activeSheet.isDockedPanel() &&
         (uiState.activeSheet != EditorActiveSheet.EXPORT || readyState != null)
     val showLooks = !showMaskBar && !showDockedSheet && uiState.isLooksMode && !uiState.gestureOverlay.isDragging
@@ -104,9 +105,9 @@ internal fun EditorDockedPanelHost(
             )
 
             when {
-                showMaskBar && selectedNode != null -> {
+                showMaskBar && maskHostNode != null -> {
                     EditorMaskFloatingBar(
-                        selectedNode = selectedNode,
+                        selectedNode = maskHostNode,
                         activeTool = uiState.activeMaskTool,
                         selectedComponentId = uiState.selectedMaskComponentId,
                         showMaskOverlay = uiState.showMaskOverlay,
@@ -153,7 +154,9 @@ internal fun EditorDockedPanelHost(
                         selectedNode = selectedNode,
                         isLooksActive = uiState.isLooksMode,
                         hasAiModel = hasAiModel,
+                        activeLayerId = uiState.activeLayerId,
                         onSelectTool = onToolSelectedFromHub,
+                        onGlobalOnlyBlocked = viewModel::notifyGlobalOnlyBlocked,
                         onOpenLooks = viewModel::enterLooksMode,
                         onDismiss = viewModel::dismissSheet
                     )

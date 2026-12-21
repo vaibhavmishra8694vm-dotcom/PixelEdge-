@@ -115,6 +115,7 @@ class ThemeAndStripCatalogTest {
             setOf(
                 EditorBottomStripTab.NONE,
                 EditorBottomStripTab.STYLES,
+                EditorBottomStripTab.LAYERS,
                 EditorBottomStripTab.TOOLS,
                 EditorBottomStripTab.EXPORT
             ),

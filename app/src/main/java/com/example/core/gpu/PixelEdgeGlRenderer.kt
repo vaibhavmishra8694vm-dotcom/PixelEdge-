@@ -71,6 +71,7 @@ class PixelEdgeGlRenderer(
     private var showBeforeOriginal: Boolean = false
     private var applyCropWindow: Boolean = true
     private var maskOverlayNodeId: EditNodeId? = null
+    private var maskOverlayLayerId: String? = null
     private var showMaskOverlay: Boolean = false
     private var graphDirty: Boolean = true
     private val graphDirtyTracker = EditGraphDirtyTracker<Unit>(maxCacheEntries = 32)
@@ -171,13 +172,15 @@ class PixelEdgeGlRenderer(
         showBeforeOriginal: Boolean,
         applyCropWindow: Boolean = true,
         maskOverlayNodeId: EditNodeId? = null,
-        showMaskOverlay: Boolean = false
+        showMaskOverlay: Boolean = false,
+        maskOverlayLayerId: String? = null
     ) {
         synchronized(lock) {
             activeGraph = graph
             this.showBeforeOriginal = showBeforeOriginal
             this.applyCropWindow = applyCropWindow
             this.maskOverlayNodeId = maskOverlayNodeId
+            this.maskOverlayLayerId = maskOverlayLayerId
             this.showMaskOverlay = showMaskOverlay
             graphDirty = true
         }
@@ -311,6 +314,7 @@ class PixelEdgeGlRenderer(
         val bypassOriginal: Boolean
         val cropEnabled: Boolean
         val overlayNodeId: EditNodeId?
+        val overlayLayerId: String?
         val overlayEnabled: Boolean
         var runPass1: Boolean
         var runGraphPass: Boolean
@@ -344,6 +348,7 @@ class PixelEdgeGlRenderer(
             bypassOriginal = showBeforeOriginal
             cropEnabled = applyCropWindow
             overlayNodeId = maskOverlayNodeId
+            overlayLayerId = maskOverlayLayerId
             overlayEnabled = showMaskOverlay
             runPass1 = scenePassDirty || sourceTextureMissingOrInvalid || bitmapToUpload != null || linearToUpload != null || activeBaseSceneTarget == null
             runGraphPass = runPass1 || graphDirty || activeFinalSceneTarget == null
@@ -468,22 +473,18 @@ class PixelEdgeGlRenderer(
                         preferHalfFloat16Bit = preferHalfFloat16Bit,
                         protectedKeys = setOf(SCENE_FBO_KEY, currentProtectedKey)
                     ) ?: break
-                    val composedMask = if (node.mask.hasMaskStack && node.mask.maskStack != null) {
-                        maskComposer.composeMask(
-                            program = pMask,
-                            quadBuffer = fboQuadBuffer,
-                            stack = node.mask.maskStack,
-                            stackFingerprint = node.mask.maskStackFingerprint,
-                            sceneInputTextureId = nodeInputTexId,
-                            targetWidth = targetW,
-                            targetHeight = targetH,
-                            fullImageAspect = targetW.toFloat() / targetH.coerceAtLeast(1).toFloat(),
-                            preferHalfFloat = preferHalfFloat16Bit
-                        )
-                    } else {
-                        null
-                    }
-                    if (overlayEnabled && !bypassOriginal && node.nodeId == overlayNodeId && composedMask != null) {
+                    val composedMask = maskComposer.composeEffectiveMask(
+                        program = pMask,
+                        quadBuffer = fboQuadBuffer,
+                        nodeMask = node.mask,
+                        layerMask = node.layerMask,
+                        sceneInputTextureId = nodeInputTexId,
+                        targetWidth = targetW,
+                        targetHeight = targetH,
+                        fullImageAspect = targetW.toFloat() / targetH.coerceAtLeast(1).toFloat(),
+                        preferHalfFloat = preferHalfFloat16Bit
+                    )
+                    if (overlayEnabled && !bypassOriginal && overlayLayerId == null && node.nodeId == overlayNodeId && composedMask != null) {
                         overlayTargetMatch = composedMask
                     }
                     executeNodePass(pNode, nodeInputTexId, outFbo, node, composedMask?.textureId)
@@ -495,22 +496,45 @@ class PixelEdgeGlRenderer(
             activeFinalSceneTarget = currentTarget
             activeFinalTargetKey = currentProtectedKey
 
-            // Compose live translucent ruby/amber mask overlay using the scene entering the overlay node
-            val overlayStack = if (overlayEnabled && !bypassOriginal && overlayNodeId != null) {
-                currentGraph?.findNode(overlayNodeId)?.effectiveMaskStack()?.takeIf { it.hasActiveMask }
+            // Compose live translucent ruby/amber mask overlay for either an active common layer
+            // or the active tool's per-node mask stack.
+            val overlayStack = if (overlayEnabled && !bypassOriginal) {
+                when {
+                    overlayLayerId != null -> currentGraph?.findLayer(overlayLayerId)?.effectiveMaskStack()?.takeIf { it.hasActiveMask }
+                    overlayNodeId != null -> currentGraph?.findNode(overlayNodeId)?.effectiveMaskStack()?.takeIf { it.hasActiveMask }
+                    else -> null
+                }
             } else {
                 null
             }
             activeMaskOverlayTarget = if (overlayStack != null) {
                 overlayTargetMatch?.takeIf { maskComposer.isTargetValid(it) } ?: run {
-                    val sceneId = if (overlayInputTexId != 0) overlayInputTexId else currentTarget.textureId
-                    val ovW = if (overlayInputTexId != 0) overlayTargetW else currentTarget.width
-                    val ovH = if (overlayInputTexId != 0) overlayTargetH else currentTarget.height
+                    val sceneId = if (overlayLayerId != null) {
+                        baseScene.textureId
+                    } else if (overlayInputTexId != 0) {
+                        overlayInputTexId
+                    } else {
+                        currentTarget.textureId
+                    }
+                    val ovW = if (overlayLayerId != null) {
+                        currentTarget.width
+                    } else if (overlayInputTexId != 0) {
+                        overlayTargetW
+                    } else {
+                        currentTarget.width
+                    }
+                    val ovH = if (overlayLayerId != null) {
+                        currentTarget.height
+                    } else if (overlayInputTexId != 0) {
+                        overlayTargetH
+                    } else {
+                        currentTarget.height
+                    }
                     maskComposer.composeMask(
                         program = pMask,
                         quadBuffer = fboQuadBuffer,
                         stack = overlayStack,
-                        stackFingerprint = MaskEngine.computeMaskStackFingerprint(overlayStack),
+                        stackFingerprint = com.example.core.imaging.MaskEngine.computeMaskStackFingerprint(overlayStack),
                         sceneInputTextureId = sceneId,
                         targetWidth = ovW,
                         targetHeight = ovH,

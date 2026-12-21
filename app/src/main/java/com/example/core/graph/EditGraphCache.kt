@@ -36,20 +36,30 @@ class EditGraphDirtyTracker<T>(
     }
 
     fun evaluateDiff(graph: EditGraph): GraphDirtyDiff {
-        val nextEntries = ArrayList<EvaluatedEntry>(graph.nodes.size)
-        val fingerprints = LinkedHashMap<EditNodeId, Long>(graph.nodes.size)
+        val orderedNodes = graph.orderedNodesForExecution()
+        val layersById = graph.layers.associateBy { it.id }
+        val layerFingerprints = graph.layers.associate { it.id to EditLayer.computeLayerFingerprint(it) }
+        val nextEntries = ArrayList<EvaluatedEntry>(orderedNodes.size)
+        val fingerprints = LinkedHashMap<EditNodeId, Long>(orderedNodes.size)
         var runningHash = mixLong(0x9E3779B97F4A7C15UL.toLong(), graph.sourceUri.hashCode().toLong())
 
-        var firstDirtyIndex = graph.nodes.size
-        for (index in graph.nodes.indices) {
-            val node = graph.nodes[index]
-            val nodeHash = computeNodeFingerprint(node)
+        var firstDirtyIndex = orderedNodes.size
+        for (index in orderedNodes.indices) {
+            val node = orderedNodes[index]
+            val baseNodeHash = computeNodeFingerprint(node)
+            val effLayerId = if (EditLayer.isGlobalOnly(node.kind)) null else node.layerId
+            val layerFp = if (effLayerId != null && effLayerId in layersById) {
+                layerFingerprints[effLayerId] ?: 0L
+            } else {
+                0L
+            }
+            val nodeHash = mixLong(baseNodeHash, layerFp)
             runningHash = mixLong(runningHash, nodeHash)
             val entry = EvaluatedEntry(node.id, nodeHash, runningHash)
             nextEntries.add(entry)
             fingerprints[node.id] = runningHash
 
-            if (firstDirtyIndex == graph.nodes.size) {
+            if (firstDirtyIndex == orderedNodes.size) {
                 val prev = lastEntries.getOrNull(index)
                 if (prev == null || prev.nodeId != entry.nodeId || prev.cumulativeFingerprint != entry.cumulativeFingerprint) {
                     firstDirtyIndex = index
@@ -59,15 +69,15 @@ class EditGraphDirtyTracker<T>(
 
         // If trailing nodes were removed, mark the graph changed at the truncation point
         val truncated = lastEntries.size > nextEntries.size
-        val fullHit = firstDirtyIndex == graph.nodes.size && !truncated && lastEntries.isNotEmpty()
+        val fullHit = firstDirtyIndex == orderedNodes.size && !truncated && lastEntries.isNotEmpty()
 
         val cleanIds = ArrayList<EditNodeId>(firstDirtyIndex)
-        val dirtyIds = ArrayList<EditNodeId>((graph.nodes.size - firstDirtyIndex).coerceAtLeast(0))
-        for (i in graph.nodes.indices) {
+        val dirtyIds = ArrayList<EditNodeId>((orderedNodes.size - firstDirtyIndex).coerceAtLeast(0))
+        for (i in orderedNodes.indices) {
             if (i < firstDirtyIndex) {
-                cleanIds.add(graph.nodes[i].id)
+                cleanIds.add(orderedNodes[i].id)
             } else {
-                dirtyIds.add(graph.nodes[i].id)
+                dirtyIds.add(orderedNodes[i].id)
             }
         }
 
@@ -108,6 +118,7 @@ class EditGraphDirtyTracker<T>(
             h = mixLong(h, if (node.isEnabled) 1L else 0L)
             h = mixLong(h, node.clampedOpacity.toBits().toLong())
             h = mixLong(h, node.blendMode.ordinal.toLong())
+            h = mixLong(h, (node.layerId ?: "").hashCode().toLong())
             val mask = node.maskRef
             if (mask != null) {
                 h = mixLong(h, mask.maskId.hashCode().toLong())

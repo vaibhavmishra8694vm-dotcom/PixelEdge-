@@ -700,12 +700,12 @@ class OffscreenTileRenderer(
                 var nextFbo = pingA
                 for (node in activeNodes) {
                     val isGeomNode = node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
-                    val composedMask = if (!isGeomNode && node.mask.hasMaskStack && node.mask.maskStack != null) {
-                        maskComposer.composeMask(
+                    val composedMask = if (!isGeomNode) {
+                        maskComposer.composeEffectiveMask(
                             program = maskPass,
                             quadBuffer = quad,
-                            stack = node.mask.maskStack,
-                            stackFingerprint = node.mask.maskStackFingerprint,
+                            nodeMask = node.mask,
+                            layerMask = node.layerMask,
                             sceneInputTextureId = currentFbo.textureId,
                             targetWidth = outTileW,
                             targetHeight = outTileH,

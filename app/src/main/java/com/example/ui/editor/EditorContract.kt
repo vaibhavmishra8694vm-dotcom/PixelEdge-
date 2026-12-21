@@ -8,7 +8,10 @@ import com.example.core.gpu.TileMemoryBudget
 import com.example.core.graph.DraftRecoverySource
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditHistoryState
+import com.example.core.graph.EditLayer
+import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
+import com.example.core.graph.EditNodeKind
 import com.example.core.graph.PresetImportConflictStrategy
 import com.example.core.graph.PresetImportPreview
 import com.example.core.imaging.BatchExportItemInput
@@ -48,11 +51,12 @@ enum class EditorActiveSheet {
 }
 
 /**
- * Active Snapseed-style single-row horizontal strip docked directly above the 3-tab bottom bar.
+ * Active Snapseed-style single-row horizontal strip docked directly above the 4-tab bottom bar.
  */
 enum class EditorBottomStripTab {
     NONE,
     STYLES,
+    LAYERS,
     TOOLS,
     EXPORT
 }
@@ -215,7 +219,14 @@ data class EditorUiState(
     val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState(),
     val isAnalyzingChromaticAberration: Boolean = false,
     val rawDecodeProgress: RawDecodeProgress? = null,
-    val gestureHintUseCount: Int = 0
+    val gestureHintUseCount: Int = 0,
+    val activeLayerId: String? = null,
+    val editingLayerMaskId: String? = null,
+    val showActiveLayerOverlay: Boolean = false,
+    val isNewLayerMenuVisible: Boolean = false,
+    val pendingDeleteLayerId: String? = null,
+    val pendingRenameLayerId: String? = null,
+    val pendingOpacityLayerId: String? = null
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->
@@ -226,6 +237,34 @@ data class EditorUiState(
     val isComparingSnapshot: Boolean
         get() = comparingSnapshotId != null &&
             historyState.snapshots.any { it.id == comparingSnapshotId }
+
+    val activeLayer: EditLayer?
+        get() = historyState.currentGraph.findLayer(activeLayerId)
+
+    val isEditingCommonLayerMask: Boolean
+        get() = isMaskEditingMode &&
+            editingLayerMaskId != null &&
+            historyState.currentGraph.findLayer(editingLayerMaskId) != null
+
+    /**
+     * Returns the node host used by the shared mask editor UI: when editing a common layer's
+     * mask stack, exposes a read-only synthetic proxy carrying the layer's name and mask stack;
+     * otherwise returns the selected tool node unchanged.
+     */
+    fun activeMaskHostNode(fallbackSelected: EditNode?): EditNode? {
+        if (!isEditingCommonLayerMask) return fallbackSelected
+        val layer = historyState.currentGraph.findLayer(editingLayerMaskId) ?: return fallbackSelected
+        return EditNode(
+            id = COMMON_LAYER_MASK_HOST_NODE_ID,
+            kind = EditNodeKind.EXPOSURE_TONE,
+            label = layer.name,
+            maskStack = layer.effectiveMaskStack()
+        )
+    }
+
+    companion object {
+        val COMMON_LAYER_MASK_HOST_NODE_ID = EditNodeId("__common_layer_mask_host__")
+    }
 }
 
 sealed interface EditorEffect {

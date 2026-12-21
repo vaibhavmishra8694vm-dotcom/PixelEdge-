@@ -56,11 +56,19 @@ internal object EditorHistorySync {
                 state.selectedHealStrokeIndex in 0 until healStrokeCount -> state.selectedHealStrokeIndex
                 else -> healStrokeCount - 1
             }
-            val selectedNodeMaskStack = validSelected
-                ?.let { hState.currentGraph.findNode(it) }
-                ?.effectiveMaskStack()
+            val validEditingLayer = state.editingLayerMaskId?.let { hState.currentGraph.findLayer(it) }
+            val isEditingLayerMask = state.isMaskEditingMode && validEditingLayer != null
+            val selectedNodeMaskStack = if (isEditingLayerMask) {
+                validEditingLayer?.effectiveMaskStack()
+            } else {
+                validSelected?.let { hState.currentGraph.findNode(it) }?.effectiveMaskStack()
+            }
             val selectedKind = validSelected?.let { hState.currentGraph.findNode(it)?.kind }
-            val nextMaskMode = state.isMaskEditingMode && selectedKind != EditNodeKind.CROP_TRANSFORM
+            val nextMaskMode = if (isEditingLayerMask) {
+                true
+            } else {
+                state.isMaskEditingMode && selectedKind != EditNodeKind.CROP_TRANSFORM
+            }
             if (state.isMaskEditingMode && !nextMaskMode) {
                 stateStore.saveIsMaskEditingMode(false)
             }
@@ -69,6 +77,7 @@ internal object EditorHistorySync {
                 selectedNodeMaskStack.findComponent(state.selectedMaskComponentId) != null -> state.selectedMaskComponentId
                 else -> selectedNodeMaskStack.components.lastOrNull()?.id
             }
+            val validActiveLayerId = state.activeLayerId?.takeIf { hState.currentGraph.findLayer(it) != null }
             val validComparingSnap = state.comparingSnapshotId?.let { targetId ->
                 hState.snapshots.firstOrNull { it.id == targetId }
             }
@@ -88,6 +97,9 @@ internal object EditorHistorySync {
                 selectedSelectivePointIndex = validSelectiveIdx,
                 isMaskEditingMode = nextMaskMode,
                 selectedMaskComponentId = validMaskCompId,
+                activeLayerId = validActiveLayerId,
+                editingLayerMaskId = if (isEditingLayerMask) validEditingLayer?.id else null,
+                showActiveLayerOverlay = if (validActiveLayerId == null) false else state.showActiveLayerOverlay,
                 comparingSnapshotId = validComparingSnap?.id,
                 comparingSnapshotName = validComparingSnap?.name
             )

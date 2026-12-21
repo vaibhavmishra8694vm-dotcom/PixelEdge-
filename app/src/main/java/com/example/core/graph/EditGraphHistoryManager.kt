@@ -59,6 +59,7 @@ class EditGraphHistoryManager(
         coalesceSameAction: Boolean = false
     ): EditHistoryState {
         if (newGraph.nodes == current.nodes &&
+            newGraph.layers == current.layers &&
             newGraph.sourceUri == current.sourceUri &&
             newGraph.activeLook == current.activeLook
         ) {

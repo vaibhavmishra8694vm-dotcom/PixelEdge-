@@ -60,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.graph.EditGraph
+import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
 import com.example.ui.theme.LocalStudioColors
@@ -310,7 +312,9 @@ fun EditorToolHubSheet(
     selectedNode: EditNode?,
     isLooksActive: Boolean = false,
     hasAiModel: Boolean = false,
+    activeLayerId: String? = null,
     onSelectTool: (EditNodeKind) -> Unit,
+    onGlobalOnlyBlocked: () -> Unit = {},
     onOpenLooks: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -490,6 +494,14 @@ fun EditorToolHubSheet(
             )
         }
 
+        if (activeLayerId != null) {
+            Text(
+                text = stringResource(R.string.editor_common_layer_global_only_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
         if (filteredTools.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -514,8 +526,9 @@ fun EditorToolHubSheet(
                     .weight(1f, fill = false)
             ) {
                 items(filteredTools, key = { it.kind.name }) { tool ->
-                    val existingNode = graph.nodes.firstOrNull { it.kind == tool.kind }
-                    val isActive = selectedNode?.kind == tool.kind
+                    val isGlobalBlocked = activeLayerId != null && EditLayer.isGlobalOnly(tool.kind)
+                    val existingNode = if (isGlobalBlocked) null else graph.findNodeOnLayer(tool.kind, activeLayerId)
+                    val isActive = !isGlobalBlocked && selectedNode?.kind == tool.kind && selectedNode.layerId == activeLayerId
                     val isEdited = existingNode != null &&
                         EditorGestureEngine.isNodeEdited(existingNode)
                     ToolHubGridTile(
@@ -523,10 +536,15 @@ fun EditorToolHubSheet(
                         isActive = isActive,
                         isEdited = isEdited,
                         hasMask = existingNode?.hasAnyMask == true,
+                        isGlobalBlocked = isGlobalBlocked,
                         showClassicFilterHint = tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel,
                         onClick = {
-                            onSelectTool(tool.kind)
-                            onDismiss()
+                            if (isGlobalBlocked) {
+                                onGlobalOnlyBlocked()
+                            } else {
+                                onSelectTool(tool.kind)
+                                onDismiss()
+                            }
                         }
                     )
                 }
@@ -541,6 +559,7 @@ private fun ToolHubGridTile(
     isActive: Boolean,
     isEdited: Boolean,
     hasMask: Boolean,
+    isGlobalBlocked: Boolean = false,
     showClassicFilterHint: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -556,6 +575,7 @@ private fun ToolHubGridTile(
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isGlobalBlocked) 0.42f else 1f)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)

@@ -260,8 +260,9 @@ fun EditorScreen(
     val isCropNodeSelected = selectedNode?.kind == EditNodeKind.CROP_TRANSFORM
     val isHealNodeSelected = selectedNode?.kind == EditNodeKind.HEAL_RETOUCH
     val isSelectiveNodeSelected = selectedNode?.kind == EditNodeKind.SELECTIVE_POINTS
+    val maskHostNode = uiState.activeMaskHostNode(selectedNode)
     val showInteractiveMaskOverlay = uiState.isMaskEditingMode &&
-        selectedNode != null &&
+        maskHostNode != null &&
         !uiState.historyState.showBeforeOriginal
     val showInteractiveCropOverlay = !uiState.isMaskEditingMode &&
         !uiState.isLooksMode &&
@@ -532,6 +533,17 @@ fun EditorScreen(
                         .testTag("editor_preview_canvas"),
                     contentAlignment = Alignment.Center
                 ) {
+                    val showCommonLayerOverlay = !uiState.isMaskEditingMode &&
+                        uiState.showActiveLayerOverlay &&
+                        uiState.activeLayerId != null
+                    val effectiveMaskOverlayLayerId = when {
+                        uiState.isEditingCommonLayerMask -> uiState.editingLayerMaskId
+                        showCommonLayerOverlay -> uiState.activeLayerId
+                        else -> null
+                    }
+                    val effectiveShowMaskOverlay = !uiState.historyState.showBeforeOriginal &&
+                        !uiState.isComparingSnapshot &&
+                        ((uiState.isMaskEditingMode && uiState.showMaskOverlay) || showCommonLayerOverlay)
                     EditorGlCanvas(
                         bitmap = state.bitmap,
                         displayName = state.displayName,
@@ -539,11 +551,9 @@ fun EditorScreen(
                         editGraph = uiState.activeCanvasGraph,
                         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
                         applyCropWindow = !showInteractiveCropOverlay,
-                        maskOverlayNodeId = selectedNode?.id,
-                        showMaskOverlay = uiState.isMaskEditingMode &&
-                            uiState.showMaskOverlay &&
-                            !uiState.historyState.showBeforeOriginal &&
-                            !uiState.isComparingSnapshot,
+                        maskOverlayNodeId = if (effectiveMaskOverlayLayerId == null) selectedNode?.id else null,
+                        maskOverlayLayerId = effectiveMaskOverlayLayerId,
+                        showMaskOverlay = effectiveShowMaskOverlay,
                         budget = state.budget,
                         supportsGlEs3 = supportsGlEs3,
                         scale = uiState.viewport.scale,
@@ -627,8 +637,8 @@ fun EditorScreen(
                         )
                     }
 
-                    if (showInteractiveMaskOverlay && selectedNode != null) {
-                        val activeMaskStack = selectedNode.effectiveMaskStack()
+                    if (showInteractiveMaskOverlay && maskHostNode != null) {
+                        val activeMaskStack = maskHostNode.effectiveMaskStack()
                         val activeMaskComponent = activeMaskStack?.findComponent(uiState.selectedMaskComponentId)
                             ?: activeMaskStack?.components?.lastOrNull()
                         EditorMaskOverlay(
@@ -718,6 +728,16 @@ fun EditorScreen(
                     )
                 }
 
+                val activeCommonLayer = uiState.activeLayer
+                if (activeCommonLayer != null && !uiState.isEditingCommonLayerMask) {
+                    ActiveLayerIndicatorBar(
+                        layer = activeCommonLayer,
+                        showOverlay = uiState.showActiveLayerOverlay,
+                        onToggleOverlay = viewModel::toggleActiveLayerOverlay,
+                        onClearActiveLayer = { viewModel.selectActiveLayer(null) }
+                    )
+                }
+
                 if (showActiveToolStripBar && selectedNode != null) {
                     val toolMaskStack = selectedNode.effectiveMaskStack()
                     val toolMaskComponents = toolMaskStack?.components.orEmpty()
@@ -795,6 +815,19 @@ fun EditorScreen(
                         activeLook = currentGraph.activeLook,
                         customPresets = uiState.customPresets,
                         hasAiModel = hasAiModel,
+                        activeLayerId = uiState.activeLayerId,
+                        photoBitmap = readyState.bitmap,
+                        onSelectLayer = viewModel::selectActiveLayer,
+                        onNewLayerClick = viewModel::showNewLayerMenu,
+                        onRenameLayer = viewModel::requestRenameLayer,
+                        onToggleLayerInvert = viewModel::toggleLayerInverted,
+                        onToggleLayerVisibility = viewModel::toggleLayerVisibility,
+                        onOpenLayerOpacity = viewModel::requestOpacityDialog,
+                        onEditLayerMask = viewModel::editLayerMask,
+                        onDuplicateLayer = viewModel::duplicateLayer,
+                        onRequestDeleteLayer = viewModel::requestDeleteLayer,
+                        onReorderLayers = viewModel::reorderLayers,
+                        onGlobalOnlyBlocked = viewModel::notifyGlobalOnlyBlocked,
                         onSelectTool = { kind ->
                             viewModel.selectToolFromHub(kind)
                             activeStrip = EditorBottomStripTab.NONE
@@ -852,6 +885,7 @@ fun EditorScreen(
                     EditorCompactBottomBar(
                         isStylesSelected = activeStrip == EditorBottomStripTab.STYLES ||
                             (uiState.isLooksMode && !uiState.activeSheet.isDockedPanel()),
+                        isLayersSelected = activeStrip == EditorBottomStripTab.LAYERS,
                         isToolsSelected = activeStrip == EditorBottomStripTab.TOOLS ||
                             uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
                         isExportSelected = activeStrip == EditorBottomStripTab.EXPORT ||
@@ -870,6 +904,16 @@ fun EditorScreen(
                                 } else {
                                     EditorBottomStripTab.STYLES
                                 }
+                            }
+                        },
+                        onOpenLayers = {
+                            if (uiState.isLooksMode) viewModel.exitLooksMode()
+                            if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
+                            showToolControlsBar = false
+                            activeStrip = if (activeStrip == EditorBottomStripTab.LAYERS) {
+                                EditorBottomStripTab.NONE
+                            } else {
+                                EditorBottomStripTab.LAYERS
                             }
                         },
                         onOpenTools = {
@@ -979,5 +1023,21 @@ fun EditorScreen(
             importPresetPackLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
         },
         onLaunchBackupPresetPack = { backupPresetPackLauncher.launch(it) }
+    )
+
+    CommonLayerDialogsHost(
+        isNewLayerMenuVisible = uiState.isNewLayerMenuVisible,
+        renameLayer = currentGraph.findLayer(uiState.pendingRenameLayerId),
+        opacityLayer = currentGraph.findLayer(uiState.pendingOpacityLayerId),
+        deleteLayer = currentGraph.findLayer(uiState.pendingDeleteLayerId),
+        onDismissNewLayerMenu = viewModel::dismissNewLayerMenu,
+        onCreateSubjectLayer = viewModel::createLayerWithSubjectMask,
+        onCreateToolLayer = viewModel::createLayerWithToolMask,
+        onDismissRename = viewModel::dismissRenameLayer,
+        onConfirmRename = viewModel::confirmRenameLayer,
+        onDismissOpacity = viewModel::dismissOpacityDialog,
+        onChangeOpacity = viewModel::setLayerOpacity,
+        onDismissDelete = viewModel::dismissDeleteLayer,
+        onConfirmDelete = viewModel::confirmDeleteLayer
     )
 }

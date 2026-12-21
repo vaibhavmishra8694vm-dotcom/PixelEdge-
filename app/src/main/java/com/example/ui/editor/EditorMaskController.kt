@@ -5,7 +5,9 @@ import com.example.core.ai.FloatRgbImage
 import com.example.core.ai.MlSubjectSegmentationRunner
 import com.example.core.common.MonotonicGeneration
 import com.example.core.common.ResourceLeaseManager
+import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
+import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.MaskBrushPoint
@@ -16,6 +18,7 @@ import com.example.core.imaging.MaskEngine
 import com.example.core.imaging.MaskRefinementEngine
 import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
+import com.example.core.imaging.NodeMaskStack
 import com.example.core.imaging.SelectionMaskEngine
 import com.example.core.imaging.SkyZoneSegmentationEngine
 import com.example.core.imaging.StudioMaskPreset
@@ -173,14 +176,159 @@ internal class EditorMaskController(
         selectMaskTool(MaskToolMode.REFINE)
     }
 
+    private fun activeEditingLayerId(currentGraph: EditGraph): String? {
+        val state = uiState.value
+        if (!state.isMaskEditingMode) return null
+        val layerId = state.editingLayerMaskId ?: return null
+        return layerId.takeIf { currentGraph.findLayer(it) != null }
+    }
+
+    private fun proxyGraphForLayer(currentGraph: EditGraph, layerId: String): Pair<EditGraph, EditNode>? {
+        val layer = currentGraph.findLayer(layerId) ?: return null
+        val hostNode = EditNode(
+            id = EditorUiState.COMMON_LAYER_MASK_HOST_NODE_ID,
+            kind = EditNodeKind.EXPOSURE_TONE,
+            label = layer.name,
+            maskStack = layer.maskStack
+        )
+        return currentGraph.copy(nodes = listOf(hostNode)) to hostNode
+    }
+
+    private fun applyProxyStackBack(
+        currentGraph: EditGraph,
+        layerId: String,
+        mutatedProxyGraph: EditGraph
+    ): EditGraph {
+        val updatedNode = mutatedProxyGraph.findNode(EditorUiState.COMMON_LAYER_MASK_HOST_NODE_ID)
+            ?: return currentGraph
+        return currentGraph.setLayerMaskStack(layerId, updatedNode.maskStack ?: NodeMaskStack())
+    }
+
+    private fun mutateActiveTarget(
+        currentGraph: EditGraph,
+        fallbackNodeId: EditNodeId,
+        mutate: (graph: EditGraph, targetId: EditNodeId) -> EditGraph
+    ): EditGraph {
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) {
+            val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, layerId) ?: return currentGraph
+            val mutatedProxy = mutate(proxyGraph, hostNode.id)
+            return if (mutatedProxy == proxyGraph) currentGraph else applyProxyStackBack(currentGraph, layerId, mutatedProxy)
+        }
+        return mutate(currentGraph, fallbackNodeId)
+    }
+
+    fun enterLayerMaskMode(layerId: String, initialTool: MaskToolMode? = null) {
+        val currentGraph = historyManager.state().currentGraph
+        val layer = currentGraph.findLayer(layerId) ?: return
+        val existingStack = layer.maskStack
+        val chosenCompId: String?
+        val chosenTool: MaskToolMode
+        var nextGraph = currentGraph
+
+        if (initialTool != null) {
+            val smartTarget = smartTargetForTool(initialTool)
+            if (smartTarget != null) {
+                generateOrSelectSmartMask(
+                    nodeId = null,
+                    target = smartTarget,
+                    targetLayerId = layerId
+                )
+                return
+            }
+            val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, layerId) ?: return
+            val (addedProxy, newId) = EditorMaskMutations.addMaskComponent(proxyGraph, hostNode.id, initialTool)
+            nextGraph = applyProxyStackBack(currentGraph, layerId, addedProxy)
+            chosenCompId = newId
+            chosenTool = initialTool
+        } else {
+            val existingComp = existingStack.components.lastOrNull()
+            if (existingComp != null) {
+                chosenCompId = existingComp.id
+                chosenTool = EditorMaskMutations.toolModeForComponent(existingComp)
+            } else {
+                val defaultTool = MaskToolMode.RADIAL
+                val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, layerId) ?: return
+                val (addedProxy, newId) = EditorMaskMutations.addMaskComponent(proxyGraph, hostNode.id, defaultTool)
+                nextGraph = applyProxyStackBack(currentGraph, layerId, addedProxy)
+                chosenCompId = newId
+                chosenTool = defaultTool
+            }
+        }
+
+        if (nextGraph != currentGraph) {
+            historyManager.commit(nextGraph, actionLabel = "${layer.name}: Add ${chosenTool.displayName} Mask")
+            syncHistoryToUiState(true)
+        }
+
+        stateStore.saveIsMaskEditingMode(true)
+        stateStore.saveIsLooksMode(false)
+        stateStore.saveActiveMaskTool(chosenTool)
+        stateStore.saveSelectedMaskComponentId(chosenCompId)
+        stateStore.saveShowMaskOverlay(true)
+        stateStore.saveActiveSheet(EditorActiveSheet.NONE)
+        stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+        val smartTarget = existingStack.findComponent(chosenCompId)
+            ?.let { (it as? MaskComponent.SubjectSegmentation)?.target }
+        if (smartTarget != null) {
+            stateStore.saveActiveSmartMaskTarget(smartTarget)
+        }
+        uiState.update { state ->
+            state.copy(
+                activeLayerId = layerId,
+                editingLayerMaskId = layerId,
+                isMaskEditingMode = true,
+                isLooksMode = false,
+                activeMaskTool = chosenTool,
+                selectedMaskComponentId = chosenCompId,
+                showMaskOverlay = true,
+                showActiveLayerOverlay = true,
+                activeSmartMaskTarget = smartTarget ?: state.activeSmartMaskTarget,
+                activeSheet = EditorActiveSheet.NONE,
+                interactionMode = EditorInteractionMode.TUNE
+            )
+        }
+    }
+
     fun exitMaskMode() {
-        if (!uiState.value.isMaskEditingMode) return
+        if (!uiState.value.isMaskEditingMode && uiState.value.editingLayerMaskId == null) return
         stateStore.saveIsMaskEditingMode(false)
-        uiState.update { it.copy(isMaskEditingMode = false) }
+        uiState.update { it.copy(isMaskEditingMode = false, editingLayerMaskId = null) }
     }
 
     fun selectMaskTool(tool: MaskToolMode) {
         val currentGraph = historyManager.state().currentGraph
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) {
+            val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, layerId) ?: return
+            val smartTarget = smartTargetForTool(tool)
+            if (smartTarget != null) {
+                generateOrSelectSmartMask(nodeId = null, target = smartTarget, targetLayerId = layerId)
+                return
+            }
+            val (mutatedProxy, compId) = EditorMaskMutations.ensureOrSelectToolComponent(
+                graph = proxyGraph,
+                nodeId = hostNode.id,
+                toolMode = tool,
+                preferredComponentId = uiState.value.selectedMaskComponentId
+            )
+            val nextGraph = if (mutatedProxy == proxyGraph) currentGraph else applyProxyStackBack(currentGraph, layerId, mutatedProxy)
+            if (nextGraph != currentGraph) {
+                historyManager.commit(nextGraph, actionLabel = "${hostNode.label}: Add ${tool.displayName} Mask")
+                syncHistoryToUiState(true)
+            }
+            stateStore.saveActiveMaskTool(tool)
+            stateStore.saveSelectedMaskComponentId(compId)
+            stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
+            uiState.update {
+                it.copy(
+                    activeMaskTool = tool,
+                    selectedMaskComponentId = compId,
+                    interactionMode = EditorInteractionMode.TUNE
+                )
+            }
+            return
+        }
         val node = currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
         val smartTarget = smartTargetForTool(tool)
         if (smartTarget != null) {
@@ -211,10 +359,34 @@ internal class EditorMaskController(
 
     fun addMaskComponentForActiveTool(combineMode: MaskCombineMode) {
         val currentGraph = historyManager.state().currentGraph
-        val node = currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
         val tool = uiState.value.activeMaskTool.let {
             if (it == MaskToolMode.ERASER || it == MaskToolMode.REFINE) MaskToolMode.BRUSH else it
         }
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) {
+            val smartTarget = smartTargetForTool(tool)
+            if (smartTarget != null) {
+                generateOrSelectSmartMask(
+                    nodeId = null,
+                    target = smartTarget,
+                    combineMode = combineMode,
+                    forceNewLayer = true,
+                    targetLayerId = layerId
+                )
+                return
+            }
+            val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, layerId) ?: return
+            val (mutatedProxy, newId) = EditorMaskMutations.addMaskComponent(proxyGraph, hostNode.id, tool, combineMode)
+            val nextGraph = if (mutatedProxy == proxyGraph) currentGraph else applyProxyStackBack(currentGraph, layerId, mutatedProxy)
+            if (nextGraph != currentGraph) {
+                historyManager.commit(nextGraph, actionLabel = "${hostNode.label}: Add ${tool.displayName} Mask")
+                stateStore.saveSelectedMaskComponentId(newId)
+                uiState.update { it.copy(selectedMaskComponentId = newId) }
+                syncHistoryToUiState(true)
+            }
+            return
+        }
+        val node = currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
         val smartTarget = smartTargetForTool(tool)
         if (smartTarget != null) {
             generateOrSelectSmartMask(
@@ -239,14 +411,20 @@ internal class EditorMaskController(
         target: SubjectMaskTarget,
         combineMode: MaskCombineMode = MaskCombineMode.ADD,
         forceNewLayer: Boolean = false,
-        forceRecompute: Boolean = false
+        forceRecompute: Boolean = false,
+        targetLayerId: String? = null
     ) {
         val currentGraph = historyManager.state().currentGraph
-        val targetNode = (nodeId?.let { currentGraph.findNode(it) })
-            ?: currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId(""))
-            ?: currentGraph.nodes.firstOrNull()
-            ?: return
-        if (targetNode.kind == EditNodeKind.CROP_TRANSFORM) {
+        val resolvedLayerId = targetLayerId ?: if (nodeId == null) activeEditingLayerId(currentGraph) else null
+        val targetNode = if (resolvedLayerId != null) {
+            proxyGraphForLayer(currentGraph, resolvedLayerId)?.second ?: return
+        } else {
+            (nodeId?.let { currentGraph.findNode(it) })
+                ?: currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId(""))
+                ?: currentGraph.nodes.firstOrNull()
+                ?: return
+        }
+        if (resolvedLayerId == null && targetNode.kind == EditNodeKind.CROP_TRANSFORM) {
             scope.launch {
                 effects.emit(EditorEffect.ShowMessage("Select a tone, color, detail, or effect layer to mask"))
             }
@@ -268,7 +446,13 @@ internal class EditorMaskController(
                 existing.target.usesForegroundSubjectMatte() == target.usesForegroundSubjectMatte()
             ) {
                 val updatedGraph = if (existing.target != target) {
-                    EditorMaskMutations.setSubjectMaskTarget(currentGraph, targetNode.id, existing.id, target)
+                    if (resolvedLayerId != null) {
+                        val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, resolvedLayerId) ?: return
+                        val mutatedProxy = EditorMaskMutations.setSubjectMaskTarget(proxyGraph, hostNode.id, existing.id, target)
+                        applyProxyStackBack(currentGraph, resolvedLayerId, mutatedProxy)
+                    } else {
+                        EditorMaskMutations.setSubjectMaskTarget(currentGraph, targetNode.id, existing.id, target)
+                    }
                 } else {
                     currentGraph
                 }
@@ -276,7 +460,13 @@ internal class EditorMaskController(
                     historyManager.commit(updatedGraph, actionLabel = "${targetNode.label}: ${target.displayName} Mask")
                     syncHistoryToUiState(true)
                 }
-                activateSmartMaskUiState(targetNode.id, existing.id, toolForTarget, target)
+                activateSmartMaskUiState(
+                    nodeId = targetNode.id,
+                    compId = existing.id,
+                    tool = toolForTarget,
+                    target = target,
+                    targetLayerId = resolvedLayerId
+                )
                 return
             }
         }
@@ -292,7 +482,8 @@ internal class EditorMaskController(
                 target = target,
                 result = cached,
                 combineMode = combineMode,
-                forceNewLayer = forceNewLayer
+                forceNewLayer = forceNewLayer,
+                targetLayerId = resolvedLayerId
             )
             return
         }
@@ -312,7 +503,8 @@ internal class EditorMaskController(
                 target = target,
                 result = fallback,
                 combineMode = combineMode,
-                forceNewLayer = forceNewLayer
+                forceNewLayer = forceNewLayer,
+                targetLayerId = resolvedLayerId
             )
             scope.launch {
                 effects.emit(EditorEffect.ShowMessage("Using soft center fallback mask"))
@@ -322,6 +514,7 @@ internal class EditorMaskController(
 
         val prevUi = uiState.value
         val prevNodeId = prevUi.selectedNodeId
+        val prevEditingLayerId = prevUi.editingLayerMaskId
         val prevMaskEditingMode = prevUi.isMaskEditingMode
         val prevActiveMaskTool = prevUi.activeMaskTool
         val prevActiveSmartTarget = prevUi.activeSmartMaskTarget
@@ -330,11 +523,14 @@ internal class EditorMaskController(
 
         uiState.update {
             it.copy(
-                selectedNodeId = targetNode.id,
+                selectedNodeId = if (resolvedLayerId != null) it.selectedNodeId else targetNode.id,
+                editingLayerMaskId = resolvedLayerId,
+                activeLayerId = resolvedLayerId ?: it.activeLayerId,
                 isMaskEditingMode = true,
                 activeMaskTool = toolForTarget,
                 activeSmartMaskTarget = target,
                 showMaskOverlay = true,
+                showActiveLayerOverlay = if (resolvedLayerId != null) true else it.showActiveLayerOverlay,
                 activeSheet = EditorActiveSheet.NONE,
                 isGeneratingSmartMask = true
             )
@@ -373,6 +569,7 @@ internal class EditorMaskController(
                 uiState.update {
                     it.copy(
                         selectedNodeId = prevNodeId,
+                        editingLayerMaskId = prevEditingLayerId,
                         isMaskEditingMode = prevMaskEditingMode,
                         activeMaskTool = prevActiveMaskTool,
                         activeSmartMaskTarget = prevActiveSmartTarget,
@@ -397,7 +594,8 @@ internal class EditorMaskController(
                 target = target,
                 result = result,
                 combineMode = combineMode,
-                forceNewLayer = forceNewLayer
+                forceNewLayer = forceNewLayer,
+                targetLayerId = resolvedLayerId
             )
             if (result.isFallback) {
                 effects.emit(EditorEffect.ShowMessage("Low contrast scene: applied soft center fallback mask"))
@@ -407,12 +605,28 @@ internal class EditorMaskController(
 
     fun setActiveSubjectMaskTarget(target: SubjectMaskTarget) {
         val state = uiState.value
+        val layerId = activeEditingLayerId(historyManager.state().currentGraph)
+        if (layerId != null) {
+            generateOrSelectSmartMask(nodeId = null, target = target, forceNewLayer = false, forceRecompute = false, targetLayerId = layerId)
+            return
+        }
         val nodeId = state.selectedNodeId ?: return
         generateOrSelectSmartMask(nodeId = nodeId, target = target, forceNewLayer = false, forceRecompute = false)
     }
 
     fun regenerateActiveSmartMask() {
         val state = uiState.value
+        val layerId = activeEditingLayerId(historyManager.state().currentGraph)
+        if (layerId != null) {
+            generateOrSelectSmartMask(
+                nodeId = null,
+                target = state.activeSmartMaskTarget,
+                forceNewLayer = false,
+                forceRecompute = true,
+                targetLayerId = layerId
+            )
+            return
+        }
         val nodeId = state.selectedNodeId ?: return
         generateOrSelectSmartMask(
             nodeId = nodeId,
@@ -427,33 +641,52 @@ internal class EditorMaskController(
         target: SubjectMaskTarget,
         result: SubjectSegmentationResult,
         combineMode: MaskCombineMode,
-        forceNewLayer: Boolean
+        forceNewLayer: Boolean,
+        targetLayerId: String? = null
     ) {
         val currentGraph = historyManager.state().currentGraph
-        val node = currentGraph.findNode(nodeId) ?: return
-        val (nextGraph, compId) = EditorMaskMutations.upsertSubjectSegmentationMask(
-            graph = currentGraph,
-            nodeId = nodeId,
-            target = target,
-            result = result,
-            preferredComponentId = if (forceNewLayer) null else uiState.value.selectedMaskComponentId,
-            combineMode = combineMode,
-            forceNewLayer = forceNewLayer
-        )
+        val (nextGraph, compId, hostLabel) = if (targetLayerId != null) {
+            val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, targetLayerId) ?: return
+            val (mutatedProxy, cid) = EditorMaskMutations.upsertSubjectSegmentationMask(
+                graph = proxyGraph,
+                nodeId = hostNode.id,
+                target = target,
+                result = result,
+                preferredComponentId = if (forceNewLayer) null else uiState.value.selectedMaskComponentId,
+                combineMode = combineMode,
+                forceNewLayer = forceNewLayer
+            )
+            Triple(applyProxyStackBack(currentGraph, targetLayerId, mutatedProxy), cid, hostNode.label)
+        } else {
+            val node = currentGraph.findNode(nodeId) ?: return
+            val (updated, cid) = EditorMaskMutations.upsertSubjectSegmentationMask(
+                graph = currentGraph,
+                nodeId = nodeId,
+                target = target,
+                result = result,
+                preferredComponentId = if (forceNewLayer) null else uiState.value.selectedMaskComponentId,
+                combineMode = combineMode,
+                forceNewLayer = forceNewLayer
+            )
+            Triple(updated, cid, node.label)
+        }
         if (nextGraph != currentGraph) {
-            historyManager.commit(nextGraph, actionLabel = "${node.label}: ${target.displayName} Mask")
+            historyManager.commit(nextGraph, actionLabel = "$hostLabel: ${target.displayName} Mask")
             syncHistoryToUiState(true)
         }
-        activateSmartMaskUiState(nodeId, compId, maskToolForSmartTarget(target), target)
+        activateSmartMaskUiState(nodeId, compId, maskToolForSmartTarget(target), target, targetLayerId = targetLayerId)
     }
 
     private fun activateSmartMaskUiState(
         nodeId: EditNodeId,
         compId: String?,
         tool: MaskToolMode,
-        target: SubjectMaskTarget
+        target: SubjectMaskTarget,
+        targetLayerId: String? = null
     ) {
-        stateStore.saveSelectedNode(nodeId, uiState.value.selectedParamIndex)
+        if (targetLayerId == null) {
+            stateStore.saveSelectedNode(nodeId, uiState.value.selectedParamIndex)
+        }
         stateStore.saveIsMaskEditingMode(true)
         stateStore.saveActiveMaskTool(tool)
         stateStore.saveSelectedMaskComponentId(compId)
@@ -463,11 +696,14 @@ internal class EditorMaskController(
         stateStore.saveInteractionMode(EditorInteractionMode.TUNE)
         uiState.update { state ->
             state.copy(
-                selectedNodeId = nodeId,
+                selectedNodeId = if (targetLayerId != null) state.selectedNodeId else nodeId,
+                editingLayerMaskId = targetLayerId,
+                activeLayerId = targetLayerId ?: state.activeLayerId,
                 isMaskEditingMode = true,
                 activeMaskTool = tool,
                 selectedMaskComponentId = compId,
                 showMaskOverlay = true,
+                showActiveLayerOverlay = if (targetLayerId != null) true else state.showActiveLayerOverlay,
                 activeSmartMaskTarget = target,
                 activeSheet = EditorActiveSheet.NONE,
                 interactionMode = EditorInteractionMode.TUNE,
@@ -482,6 +718,13 @@ internal class EditorMaskController(
         var needSky = false
         for (node in graph.nodes) {
             node.effectiveMaskStack()?.components?.forEach { comp ->
+                if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
+                    if (comp.target.usesForegroundSubjectMatte()) needSubject = true else needSky = true
+                }
+            }
+        }
+        for (layer in graph.layers) {
+            layer.maskStack.components.forEach { comp ->
                 if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
                     if (comp.target.usesForegroundSubjectMatte()) needSubject = true else needSky = true
                 }
@@ -553,6 +796,37 @@ internal class EditorMaskController(
                 val nextStack = stack.copy(components = nextComponents)
                 updated = updated.setNodeMaskStack(node.id, nextStack)
             }
+            for (layer in latest.layers) {
+                val stack = layer.maskStack
+                if (stack.components.none { it is MaskComponent.SubjectSegmentation && it.needsGeneration }) continue
+                val nextComponents = stack.components.mapNotNull { comp ->
+                    if (comp is MaskComponent.SubjectSegmentation && comp.needsGeneration) {
+                        val isSky = !comp.target.usesForegroundSubjectMatte()
+                        val res = if (isSky) skyRes else subjRes
+                        when {
+                            res != null && isSky && res.isFallback -> {
+                                droppedFallbackSky = true
+                                null
+                            }
+                            res != null -> {
+                                comp.copy(
+                                    maskWidth = res.width,
+                                    maskHeight = res.height,
+                                    alphaB64 = res.alphaB64,
+                                    confidence = res.confidence,
+                                    isFallback = res.isFallback,
+                                    engineLabel = res.engineLabel,
+                                    usedMlModel = res.usedMlModel
+                                ).sanitized()
+                            }
+                            else -> comp
+                        }
+                    } else {
+                        comp
+                    }
+                }
+                updated = updated.setLayerMaskStack(layer.id, stack.copy(components = nextComponents))
+            }
             if (updated != latest) {
                 historyManager.commit(updated, actionLabel = "Re-evaluate Smart Mask")
                 syncHistoryToUiState(true)
@@ -565,8 +839,13 @@ internal class EditorMaskController(
 
     fun selectMaskComponent(componentId: String) {
         val currentGraph = historyManager.state().currentGraph
-        val node = currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId("")) ?: return
-        val comp = node.effectiveMaskStack()?.findComponent(componentId) ?: return
+        val layerId = activeEditingLayerId(currentGraph)
+        val comp = if (layerId != null) {
+            currentGraph.findLayer(layerId)?.maskStack?.findComponent(componentId)
+        } else {
+            currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId(""))
+                ?.effectiveMaskStack()?.findComponent(componentId)
+        } ?: return
         val tool = EditorMaskMutations.toolModeForComponent(comp)
         val target = (comp as? MaskComponent.SubjectSegmentation)?.target
         stateStore.saveSelectedMaskComponentId(componentId)
@@ -614,10 +893,45 @@ internal class EditorMaskController(
         }
     }
 
+    private fun mutateActiveTargetPair(
+        currentGraph: EditGraph,
+        fallbackNodeId: EditNodeId,
+        mutate: (graph: EditGraph, targetId: EditNodeId) -> Pair<EditGraph, String?>
+    ): Pair<EditGraph, String?> {
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) {
+            val (proxyGraph, hostNode) = proxyGraphForLayer(currentGraph, layerId) ?: return currentGraph to null
+            val (mutatedProxy, compId) = mutate(proxyGraph, hostNode.id)
+            val nextGraph = if (mutatedProxy == proxyGraph) currentGraph else applyProxyStackBack(currentGraph, layerId, mutatedProxy)
+            return nextGraph to compId
+        }
+        return mutate(currentGraph, fallbackNodeId)
+    }
+
+    private fun activeMaskLabel(currentGraph: EditGraph): String? {
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) return currentGraph.findLayer(layerId)?.name
+        return currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId(""))?.label
+    }
+
+    private fun activeMaskStack(currentGraph: EditGraph): NodeMaskStack? {
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) return currentGraph.findLayer(layerId)?.maskStack
+        return currentGraph.findNode(uiState.value.selectedNodeId ?: EditNodeId(""))?.effectiveMaskStack()
+    }
+
+    private fun fallbackNodeId(): EditNodeId = uiState.value.selectedNodeId ?: EditNodeId("")
+
+    private fun hasActiveMaskTarget(currentGraph: EditGraph): Boolean =
+        activeEditingLayerId(currentGraph) != null ||
+            (uiState.value.selectedNodeId?.let { currentGraph.findNode(it) != null } == true)
+
     fun updateActiveMaskRefinement(transform: (MaskRefinementParams) -> MaskRefinementParams) {
-        val nodeId = uiState.value.selectedNodeId ?: return
         val currentGraph = historyManager.state().currentGraph
-        val nextGraph = EditorMaskMutations.updateMaskRefinement(currentGraph, nodeId, transform)
+        if (!hasActiveMaskTarget(currentGraph)) return
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateMaskRefinement(g, id, transform)
+        }
         if (nextGraph != currentGraph) {
             val label = MaskRefinementEngine.paramLabel(uiState.value.activeMaskRefinementParamIndex)
             historyManager.commit(nextGraph, actionLabel = "Mask Refine: $label", coalesceSameAction = true)
@@ -626,9 +940,11 @@ internal class EditorMaskController(
     }
 
     fun resetActiveMaskRefinement() {
-        val nodeId = uiState.value.selectedNodeId ?: return
         val currentGraph = historyManager.state().currentGraph
-        val nextGraph = EditorMaskMutations.resetMaskRefinement(currentGraph, nodeId)
+        if (!hasActiveMaskTarget(currentGraph)) return
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.resetMaskRefinement(g, id)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Reset Mask Refine")
             syncHistoryToUiState(true)
@@ -639,9 +955,11 @@ internal class EditorMaskController(
     fun updateActiveRadialMask(transform: (MaskComponent.RadialGradient) -> MaskComponent.RadialGradient) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.updateRadialComponent(currentGraph, nodeId, compId, transform)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateRadialComponent(g, id, compId, transform)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Adjust Radial Mask", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -651,9 +969,11 @@ internal class EditorMaskController(
     fun updateActiveLinearMask(transform: (MaskComponent.LinearGradient) -> MaskComponent.LinearGradient) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.updateLinearComponent(currentGraph, nodeId, compId, transform)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateLinearComponent(g, id, compId, transform)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Adjust Linear Mask", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -663,9 +983,11 @@ internal class EditorMaskController(
     fun updateActiveLuminanceRange(transform: (MaskComponent.LuminanceRange) -> MaskComponent.LuminanceRange) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.updateLuminanceRangeComponent(currentGraph, nodeId, compId, transform)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateLuminanceRangeComponent(g, id, compId, transform)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Adjust Luminance Range", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -675,16 +997,18 @@ internal class EditorMaskController(
     fun applyLuminanceRangePreset(preset: MaskComponent.LuminanceRange) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.updateLuminanceRangeComponent(currentGraph, nodeId, compId) { cur ->
-            preset.copy(
-                id = cur.id,
-                isEnabled = true,
-                combineMode = cur.combineMode,
-                inverted = cur.inverted,
-                opacity = cur.opacity
-            ).sanitized()
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateLuminanceRangeComponent(g, id, compId) { cur ->
+                preset.copy(
+                    id = cur.id,
+                    isEnabled = true,
+                    combineMode = cur.combineMode,
+                    inverted = cur.inverted,
+                    opacity = cur.opacity
+                ).sanitized()
+            }
         }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Luminance Preset: ${preset.label}")
@@ -695,9 +1019,11 @@ internal class EditorMaskController(
     fun updateActiveColorRange(transform: (MaskComponent.ColorRange) -> MaskComponent.ColorRange) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.updateColorRangeComponent(currentGraph, nodeId, compId, transform)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateColorRangeComponent(g, id, compId, transform)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Adjust Color Range", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -707,18 +1033,20 @@ internal class EditorMaskController(
     fun pickColorRangeSample(u: Float, v: Float) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val (sr, sg, sb) = sampleLinearColorAtCanvasUv(u, v)
-        val (nextGraph, compId) = EditorMaskMutations.upsertColorRangeSample(
-            graph = currentGraph,
-            nodeId = nodeId,
-            preferredComponentId = state.selectedMaskComponentId,
-            sampleX = u.coerceIn(0f, 1f),
-            sampleY = v.coerceIn(0f, 1f),
-            targetR = sr,
-            targetG = sg,
-            targetB = sb
-        )
+        val (nextGraph, compId) = mutateActiveTargetPair(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.upsertColorRangeSample(
+                graph = g,
+                nodeId = id,
+                preferredComponentId = state.selectedMaskComponentId,
+                sampleX = u.coerceIn(0f, 1f),
+                sampleY = v.coerceIn(0f, 1f),
+                targetR = sr,
+                targetG = sg,
+                targetB = sb
+            )
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Sample Color Range", coalesceSameAction = true)
             stateStore.saveSelectedMaskComponentId(compId)
@@ -736,7 +1064,7 @@ internal class EditorMaskController(
         if (rawPoints.isEmpty()) return
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val node = currentGraph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: return
+        val hostLabel = activeMaskLabel(currentGraph) ?: return
         val brush = state.maskBrushSettings.sanitized()
         val simplified = MaskEngine.simplifyStrokePoints(
             rawPoints = rawPoints,
@@ -752,19 +1080,21 @@ internal class EditorMaskController(
             opacity = brush.opacity,
             isEraser = isEraser
         ).sanitized()
-        val (nextGraph, layerId) = EditorMaskMutations.appendBrushStroke(
-            graph = currentGraph,
-            nodeId = node.id,
-            preferredComponentId = state.selectedMaskComponentId,
-            stroke = stroke
-        )
+        val (nextGraph, compId) = mutateActiveTargetPair(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.appendBrushStroke(
+                graph = g,
+                nodeId = id,
+                preferredComponentId = state.selectedMaskComponentId,
+                stroke = stroke
+            )
+        }
         if (nextGraph != currentGraph) {
-            val action = if (isEraser) "${node.label}: Erase Mask" else "${node.label}: Paint Mask"
+            val action = if (isEraser) "$hostLabel: Erase Mask" else "$hostLabel: Paint Mask"
             historyManager.commit(nextGraph, actionLabel = action)
-            stateStore.saveSelectedMaskComponentId(layerId)
+            stateStore.saveSelectedMaskComponentId(compId)
             uiState.update {
                 it.copy(
-                    selectedMaskComponentId = layerId,
+                    selectedMaskComponentId = compId,
                     gestureOverlay = it.gestureOverlay.copy(hasInteractedWithGesture = true)
                 )
             }
@@ -775,8 +1105,10 @@ internal class EditorMaskController(
     fun undoLastMaskBrushStroke() {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
-        val nextGraph = EditorMaskMutations.undoLastBrushStroke(currentGraph, nodeId, state.selectedMaskComponentId)
+        if (!hasActiveMaskTarget(currentGraph)) return
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.undoLastBrushStroke(g, id, state.selectedMaskComponentId)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Undo Mask Stroke")
             syncHistoryToUiState(true)
@@ -786,14 +1118,16 @@ internal class EditorMaskController(
     fun setLassoPoints(points: List<MaskBrushPoint>, isPolygonMode: Boolean) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
-        val (nextGraph, compId) = EditorMaskMutations.setLassoPoints(
-            graph = currentGraph,
-            nodeId = nodeId,
-            preferredComponentId = state.selectedMaskComponentId,
-            points = points,
-            isPolygonMode = isPolygonMode
-        )
+        if (!hasActiveMaskTarget(currentGraph)) return
+        val (nextGraph, compId) = mutateActiveTargetPair(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.setLassoPoints(
+                graph = g,
+                nodeId = id,
+                preferredComponentId = state.selectedMaskComponentId,
+                points = points,
+                isPolygonMode = isPolygonMode
+            )
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Lasso Mask")
             stateStore.saveSelectedMaskComponentId(compId)
@@ -810,13 +1144,15 @@ internal class EditorMaskController(
     fun setLassoPolygonMode(isPolygonMode: Boolean) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
-        val nextGraph = EditorMaskMutations.setLassoPolygonMode(
-            graph = currentGraph,
-            nodeId = nodeId,
-            componentId = state.selectedMaskComponentId,
-            isPolygonMode = isPolygonMode
-        )
+        if (!hasActiveMaskTarget(currentGraph)) return
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.setLassoPolygonMode(
+                graph = g,
+                nodeId = id,
+                componentId = state.selectedMaskComponentId,
+                isPolygonMode = isPolygonMode
+            )
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Lasso Mode", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -826,9 +1162,11 @@ internal class EditorMaskController(
     fun updateActiveShapeMask(transform: (MaskComponent.Shape) -> MaskComponent.Shape) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.updateShapeComponent(currentGraph, nodeId, compId, transform)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.updateShapeComponent(g, id, compId, transform)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Adjust Shape Mask", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -838,15 +1176,17 @@ internal class EditorMaskController(
     fun pickMagicWandSeed(u: Float, v: Float) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
-        val node = currentGraph.findNode(nodeId) ?: return
-        val existing = (node.effectiveMaskStack()?.findComponent(state.selectedMaskComponentId) as? MaskComponent.MagicWand)
-            ?: node.effectiveMaskStack()?.components?.filterIsInstance<MaskComponent.MagicWand>()?.lastOrNull()
+        val stack = activeMaskStack(currentGraph) ?: return
+        val layerId = activeEditingLayerId(currentGraph)
+        val nodeId = fallbackNodeId()
+        val existing = (stack.findComponent(state.selectedMaskComponentId) as? MaskComponent.MagicWand)
+            ?: stack.components.filterIsInstance<MaskComponent.MagicWand>().lastOrNull()
         val tol = existing?.tolerance ?: MaskComponent.DEFAULT_WAND_TOLERANCE
         val contiguous = existing?.contiguous ?: true
         val feather = existing?.feather ?: 0f
         runMagicWandSelection(
             nodeId = nodeId,
+            targetLayerId = layerId,
             preferredComponentId = existing?.id ?: state.selectedMaskComponentId,
             seedX = u.coerceIn(0f, 1f),
             seedY = v.coerceIn(0f, 1f),
@@ -864,13 +1204,15 @@ internal class EditorMaskController(
     ) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
-        val node = currentGraph.findNode(nodeId) ?: return
-        val existing = (node.effectiveMaskStack()?.findComponent(state.selectedMaskComponentId) as? MaskComponent.MagicWand)
-            ?: node.effectiveMaskStack()?.components?.filterIsInstance<MaskComponent.MagicWand>()?.lastOrNull()
+        val stack = activeMaskStack(currentGraph) ?: return
+        val layerId = activeEditingLayerId(currentGraph)
+        val nodeId = fallbackNodeId()
+        val existing = (stack.findComponent(state.selectedMaskComponentId) as? MaskComponent.MagicWand)
+            ?: stack.components.filterIsInstance<MaskComponent.MagicWand>().lastOrNull()
             ?: return
         runMagicWandSelection(
             nodeId = nodeId,
+            targetLayerId = layerId,
             preferredComponentId = existing.id,
             seedX = existing.seedX,
             seedY = existing.seedY,
@@ -883,6 +1225,7 @@ internal class EditorMaskController(
 
     private fun runMagicWandSelection(
         nodeId: EditNodeId,
+        targetLayerId: String?,
         preferredComponentId: String?,
         seedX: Float,
         seedY: Float,
@@ -910,17 +1253,33 @@ internal class EditorMaskController(
             } ?: return@launch
             if (!wandMaskGen.isCurrent(token)) return@launch
             val latest = historyManager.state().currentGraph
-            val (nextGraph, compId) = EditorMaskMutations.upsertMagicWandMask(
-                graph = latest,
-                nodeId = nodeId,
-                preferredComponentId = preferredComponentId,
-                seedX = seedX,
-                seedY = seedY,
-                tolerance = tolerance,
-                contiguous = contiguous,
-                feather = feather,
-                result = result
-            )
+            val (nextGraph, compId) = if (targetLayerId != null) {
+                val (proxyGraph, hostNode) = proxyGraphForLayer(latest, targetLayerId) ?: return@launch
+                val (mutatedProxy, cid) = EditorMaskMutations.upsertMagicWandMask(
+                    graph = proxyGraph,
+                    nodeId = hostNode.id,
+                    preferredComponentId = preferredComponentId,
+                    seedX = seedX,
+                    seedY = seedY,
+                    tolerance = tolerance,
+                    contiguous = contiguous,
+                    feather = feather,
+                    result = result
+                )
+                applyProxyStackBack(latest, targetLayerId, mutatedProxy) to cid
+            } else {
+                EditorMaskMutations.upsertMagicWandMask(
+                    graph = latest,
+                    nodeId = nodeId,
+                    preferredComponentId = preferredComponentId,
+                    seedX = seedX,
+                    seedY = seedY,
+                    tolerance = tolerance,
+                    contiguous = contiguous,
+                    feather = feather,
+                    result = result
+                )
+            }
             if (nextGraph != latest) {
                 historyManager.commit(
                     nextGraph,
@@ -967,12 +1326,14 @@ internal class EditorMaskController(
     fun toggleActiveMaskInvert() {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId
-        val nextGraph = if (compId != null) {
-            EditorMaskMutations.toggleComponentInverted(currentGraph, nodeId, compId)
-        } else {
-            EditorMaskMutations.toggleGlobalMaskInverted(currentGraph, nodeId)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            if (compId != null) {
+                EditorMaskMutations.toggleComponentInverted(g, id, compId)
+            } else {
+                EditorMaskMutations.toggleGlobalMaskInverted(g, id)
+            }
         }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Invert Mask")
@@ -983,9 +1344,11 @@ internal class EditorMaskController(
     fun setActiveMaskCombineMode(mode: MaskCombineMode) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.setComponentCombineMode(currentGraph, nodeId, compId, mode)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.setComponentCombineMode(g, id, compId, mode)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Mask Combine: ${mode.displayName}")
             syncHistoryToUiState(true)
@@ -995,9 +1358,11 @@ internal class EditorMaskController(
     fun adjustActiveMaskFeather(delta: Float) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId ?: return
-        val nextGraph = EditorMaskMutations.adjustComponentFeather(currentGraph, nodeId, compId, delta)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            EditorMaskMutations.adjustComponentFeather(g, id, compId, delta)
+        }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Mask Feather", coalesceSameAction = true)
             syncHistoryToUiState(true)
@@ -1007,12 +1372,14 @@ internal class EditorMaskController(
     fun adjustActiveMaskOpacity(delta: Float) {
         val state = uiState.value
         val currentGraph = historyManager.state().currentGraph
-        val nodeId = state.selectedNodeId ?: return
+        if (!hasActiveMaskTarget(currentGraph)) return
         val compId = state.selectedMaskComponentId
-        val nextGraph = if (compId != null) {
-            EditorMaskMutations.adjustComponentOpacity(currentGraph, nodeId, compId, delta)
-        } else {
-            EditorMaskMutations.adjustGlobalMaskOpacity(currentGraph, nodeId, delta)
+        val nextGraph = mutateActiveTarget(currentGraph, fallbackNodeId()) { g, id ->
+            if (compId != null) {
+                EditorMaskMutations.adjustComponentOpacity(g, id, compId, delta)
+            } else {
+                EditorMaskMutations.adjustGlobalMaskOpacity(g, id, delta)
+            }
         }
         if (nextGraph != currentGraph) {
             historyManager.commit(nextGraph, actionLabel = "Mask Opacity", coalesceSameAction = true)
@@ -1127,6 +1494,18 @@ internal class EditorMaskController(
     }
 
     fun clearActiveNodeMask() {
+        val currentGraph = historyManager.state().currentGraph
+        val layerId = activeEditingLayerId(currentGraph)
+        if (layerId != null) {
+            val nextGraph = currentGraph.setLayerMaskStack(layerId, NodeMaskStack())
+            if (nextGraph != currentGraph) {
+                historyManager.commit(nextGraph, actionLabel = "Clear Layer Mask")
+                stateStore.saveSelectedMaskComponentId(null)
+                uiState.update { it.copy(selectedMaskComponentId = null) }
+                syncHistoryToUiState(true)
+            }
+            return
+        }
         val nodeId = uiState.value.selectedNodeId ?: return
         clearNodeMask(nodeId)
     }

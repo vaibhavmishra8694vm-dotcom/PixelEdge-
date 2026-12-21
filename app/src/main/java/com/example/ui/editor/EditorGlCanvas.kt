@@ -53,6 +53,7 @@ fun EditorGlCanvas(
     showBeforeOriginal: Boolean,
     applyCropWindow: Boolean = true,
     maskOverlayNodeId: EditNodeId? = null,
+    maskOverlayLayerId: String? = null,
     showMaskOverlay: Boolean = false,
     budget: TileMemoryBudget,
     supportsGlEs3: Boolean,
@@ -117,12 +118,13 @@ fun EditorGlCanvas(
         }
     }
 
-    LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow, maskOverlayNodeId, showMaskOverlay) {
+    LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow, maskOverlayNodeId, maskOverlayLayerId, showMaskOverlay) {
         renderer.setEditGraph(
             graph = editGraph,
             showBeforeOriginal = showBeforeOriginal,
             applyCropWindow = applyCropWindow,
             maskOverlayNodeId = maskOverlayNodeId,
+            maskOverlayLayerId = maskOverlayLayerId,
             showMaskOverlay = showMaskOverlay
         )
         glSurfaceViewRef?.requestRender()
@@ -211,6 +213,7 @@ fun EditorGlCanvas(
                         showBeforeOriginal = showBeforeOriginal,
                         applyCropWindow = applyCropWindow,
                         maskOverlayNodeId = maskOverlayNodeId,
+                        maskOverlayLayerId = maskOverlayLayerId,
                         showMaskOverlay = showMaskOverlay
                     )
                     renderer.updateViewportTransform(scale, offset.x, offset.y)

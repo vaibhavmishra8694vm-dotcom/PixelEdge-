@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Tune
@@ -39,15 +40,17 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 
 /**
- * Clean, photo-first 3-tab bottom bar docked beneath the photo area:
- * Styles, Tools, and Export (1 tap away).
+ * Clean, photo-first 4-tab bottom bar docked beneath the photo area:
+ * Styles, Layers, Tools, and Export (1 tap away).
  */
 @Composable
 fun EditorCompactBottomBar(
     isStylesSelected: Boolean,
+    isLayersSelected: Boolean,
     isToolsSelected: Boolean,
     isExportSelected: Boolean,
     onOpenStyles: () -> Unit,
+    onOpenLayers: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenExport: () -> Unit,
     onExpandToolGrid: () -> Unit = {},
@@ -87,6 +90,15 @@ fun EditorCompactBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("editor_quick_looks_button")
+                )
+                EditorBottomTabButton(
+                    icon = Icons.Outlined.Layers,
+                    label = stringResource(R.string.editor_tab_layers),
+                    selected = isLayersSelected,
+                    onClick = onOpenLayers,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("editor_quick_layers_button")
                 )
                 Box(
                     modifier = Modifier.weight(1f),

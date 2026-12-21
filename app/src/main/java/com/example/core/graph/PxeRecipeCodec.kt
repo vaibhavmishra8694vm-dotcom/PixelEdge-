@@ -40,10 +40,16 @@ object PxeRecipeCodec {
                     "graphId" to snap.graph.graphId,
                     "nodes" to snap.graph.nodes.map { encodeNode(it) }
                 ).also { snapMap ->
+                    if (snap.graph.layers.isNotEmpty()) {
+                        snapMap["layers"] = snap.graph.sortedLayers().map { encodeLayer(it) }
+                    }
                     snap.graph.activeLook?.let { snapMap["activeLook"] = encodeActiveLook(it) }
                 }
             }
         )
+        if (graph.layers.isNotEmpty()) {
+            root["layers"] = graph.sortedLayers().map { encodeLayer(it) }
+        }
         graph.activeLook?.let { root["activeLook"] = encodeActiveLook(it) }
         return JsonWriter.write(root, pretty = pretty)
     }
@@ -92,6 +98,15 @@ object PxeRecipeCodec {
         val nodes = decodeNodeList(rawNodes)
             ?: return AppResult.Error("One or more edit nodes in .pxe recipe are corrupted.", reason = ErrorReason.CORRUPTED_IMAGE)
 
+        val layers = if (root.containsKey("layers") && root["layers"] != null) {
+            val rawLayers = root["layers"] as? List<*>
+                ?: return AppResult.Error("Invalid layers array in .pxe recipe.", reason = ErrorReason.CORRUPTED_IMAGE)
+            decodeLayerList(rawLayers)
+                ?: return AppResult.Error("One or more layers in .pxe recipe are corrupted.", reason = ErrorReason.CORRUPTED_IMAGE)
+        } else {
+            emptyList()
+        }
+
         val snapshots = mutableListOf<EditSnapshot>()
         val rawSnapshots = root["snapshots"]
         if (rawSnapshots != null) {
@@ -117,6 +132,18 @@ object PxeRecipeCodec {
                     "Snapshot '$snapName' contains invalid nodes.",
                     reason = ErrorReason.CORRUPTED_IMAGE
                 )
+                val snapLayers = if (map.containsKey("layers") && map["layers"] != null) {
+                    val rawSnapLayers = map["layers"] as? List<*> ?: return AppResult.Error(
+                        "Snapshot '$snapName' has invalid layers array.",
+                        reason = ErrorReason.CORRUPTED_IMAGE
+                    )
+                    decodeLayerList(rawSnapLayers) ?: return AppResult.Error(
+                        "Snapshot '$snapName' contains invalid layers.",
+                        reason = ErrorReason.CORRUPTED_IMAGE
+                    )
+                } else {
+                    emptyList()
+                }
                 val snapActiveLook = if (map.containsKey("activeLook") && map["activeLook"] != null) {
                     decodeActiveLook(map["activeLook"]) ?: return AppResult.Error(
                         "Snapshot '$snapName' has malformed activeLook metadata.",
@@ -136,7 +163,8 @@ object PxeRecipeCodec {
                             sourceUri = sourceUri,
                             nodes = snapNodes,
                             updatedAtMillis = snapTime,
-                            activeLook = snapActiveLook
+                            activeLook = snapActiveLook,
+                            layers = snapLayers
                         )
                     )
                 )
@@ -159,7 +187,8 @@ object PxeRecipeCodec {
             sourceUri = sourceUri,
             nodes = nodes,
             updatedAtMillis = updatedAt,
-            activeLook = activeLook
+            activeLook = activeLook,
+            layers = layers
         )
         return AppResult.Success(PxeRecipeDocument(schemaVersion, graph, dedupedSnapshots))
     }
@@ -186,6 +215,58 @@ object PxeRecipeCodec {
         ).sanitized()
     }
 
+    private fun encodeLayer(layer: EditLayer): Map<String, Any?> {
+        val clean = layer.sanitized()
+        val map = linkedMapOf<String, Any?>(
+            "id" to clean.id,
+            "name" to clean.name,
+            "isVisible" to clean.isVisible,
+            "opacity" to clean.clampedOpacity.toDouble(),
+            "inverted" to clean.inverted,
+            "order" to clean.order
+        )
+        if (!clean.maskStack.isEmpty) {
+            map["maskStack"] = PxeMaskCodec.encodeMaskStack(clean.maskStack)
+        }
+        return map
+    }
+
+    private fun decodeLayerList(rawList: List<*>): List<EditLayer>? {
+        val result = ArrayList<EditLayer>(rawList.size)
+        for (item in rawList) {
+            val map = item as? Map<*, *> ?: return null
+            val layer = decodeSingleLayerMap(map) ?: return null
+            result.add(layer)
+        }
+        return EditLayer.normalizeOrder(result.take(EditLayer.MAX_LAYERS))
+    }
+
+    internal fun decodeSingleLayerMap(map: Map<*, *>): EditLayer? {
+        val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val name = (map["name"] as? String)?.takeIf { it.isNotBlank() } ?: EditLayer.DEFAULT_LAYER_NAME
+        val isVisible = map["isVisible"] as? Boolean ?: true
+        val opacityNum = (map["opacity"] as? Number)?.toDouble() ?: 1.0
+        if (!opacityNum.isFinite()) return null
+        val inverted = map["inverted"] as? Boolean ?: false
+        val order = (map["order"] as? Number)?.toInt() ?: 0
+        val rawMaskStack = map["maskStack"]
+        val maskStack = if (rawMaskStack != null) {
+            val msMap = rawMaskStack as? Map<*, *> ?: return null
+            PxeMaskCodec.decodeMaskStack(msMap) ?: return null
+        } else {
+            com.example.core.imaging.NodeMaskStack()
+        }
+        return EditLayer(
+            id = id,
+            name = name,
+            maskStack = maskStack,
+            isVisible = isVisible,
+            opacity = opacityNum.toFloat().coerceIn(0f, 1f),
+            inverted = inverted,
+            order = order.coerceAtLeast(0)
+        ).sanitized()
+    }
+
     private fun encodeNode(node: EditNode): Map<String, Any?> {
         val map = linkedMapOf<String, Any?>(
             "id" to node.id.value,
@@ -195,6 +276,9 @@ object PxeRecipeCodec {
             "opacity" to node.clampedOpacity.toDouble(),
             "blendMode" to node.blendMode.name
         )
+        if (!EditLayer.isGlobalOnly(node.kind) && !node.layerId.isNullOrBlank()) {
+            map["layerId"] = node.layerId
+        }
         node.maskRef?.let { mask ->
             map["maskRef"] = linkedMapOf<String, Any?>(
                 "maskId" to mask.maskId,
@@ -267,6 +351,9 @@ object PxeRecipeCodec {
         val rawParams = map["parameters"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
         val params = decodeParameterMap(rawParams) ?: return null
 
+        val rawLayerId = (map["layerId"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val layerId = if (EditLayer.isGlobalOnly(kind)) null else rawLayerId
+
         return EditNode(
             id = EditNodeId(idStr),
             kind = kind,
@@ -276,7 +363,8 @@ object PxeRecipeCodec {
             blendMode = blendMode,
             maskRef = maskRef,
             maskStack = maskStack,
-            parameters = params
+            parameters = params,
+            layerId = layerId
         )
     }
 

@@ -341,8 +341,11 @@ private fun SnapshotItemCard(
                     } else {
                         "${summary.diffCount} change(s) vs current"
                     }
+                    val layerSuffix = if (summary.layerCount > 0) {
+                        " • " + stringResource(R.string.editor_snapshot_layers_count, summary.layerCount)
+                    } else ""
                     Text(
-                        text = "$formattedTime • ${summary.editedNodeCount} edited • $diffLabel",
+                        text = "$formattedTime • ${summary.editedNodeCount} edited$layerSuffix • $diffLabel",
                         style = MonoSpecStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

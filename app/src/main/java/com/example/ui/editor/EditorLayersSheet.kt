@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.graph.BlendMode
 import com.example.core.graph.EditGraph
+import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
@@ -148,12 +149,14 @@ fun EditorLayersSheet(
             }
         }
 
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 96.dp, max = 180.dp)
-        ) {
+        val orderedLayers = graph.sortedLayers()
+        if (orderedLayers.isEmpty()) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp, max = 180.dp)
+            ) {
                 itemsIndexed(graph.nodes, key = { _, node -> node.id.value }) { index, node ->
                     val isSelected = selectedNode?.id == node.id
                     val isEdited = EditorGestureEngine.isNodeEdited(node)
@@ -173,6 +176,64 @@ fun EditorLayersSheet(
                     )
                 }
             }
+        } else {
+            val baseNodes = graph.nodesForLayer(null)
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp, max = 210.dp)
+            ) {
+                item(key = "group_header_photo") {
+                    Text(
+                        text = stringResource(R.string.editor_common_layer_stack_photo_header),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                    )
+                }
+                itemsIndexed(baseNodes, key = { _, node -> "base_${node.id.value}" }) { _, node ->
+                    val rawIdx = graph.indexOfNode(node.id)
+                    val maskStack = node.effectiveMaskStack()
+                    val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
+                    LayerStackRow(
+                        index = rawIdx,
+                        totalCount = graph.nodes.size,
+                        node = node,
+                        isSelected = selectedNode?.id == node.id,
+                        isEdited = EditorGestureEngine.isNodeEdited(node),
+                        maskLabel = maskLabel,
+                        onSelect = { onSelectNode(node.id) },
+                        onToggleEnabled = { onToggleNodeEnabled(node.id) },
+                        onMoveUp = { onMoveNode(node.id, -1) },
+                        onMoveDown = { onMoveNode(node.id, 1) }
+                    )
+                }
+                orderedLayers.forEach { layer ->
+                    val layerNodes = graph.nodesForLayer(layer.id)
+                    item(key = "group_header_${layer.id}") {
+                        CommonLayerGroupHeader(layer = layer, nodeCount = layerNodes.size)
+                    }
+                    itemsIndexed(layerNodes, key = { _, node -> "${layer.id}_${node.id.value}" }) { _, node ->
+                        val rawIdx = graph.indexOfNode(node.id)
+                        val maskStack = node.effectiveMaskStack()
+                        val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
+                        LayerStackRow(
+                            index = rawIdx,
+                            totalCount = graph.nodes.size,
+                            node = node,
+                            isSelected = selectedNode?.id == node.id,
+                            isEdited = EditorGestureEngine.isNodeEdited(node),
+                            maskLabel = maskLabel,
+                            onSelect = { onSelectNode(node.id) },
+                            onToggleEnabled = { onToggleNodeEnabled(node.id) },
+                            onMoveUp = { onMoveNode(node.id, -1) },
+                            onMoveDown = { onMoveNode(node.id, 1) }
+                        )
+                    }
+                }
+            }
+        }
 
             if (selectedNode != null) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -491,4 +552,35 @@ private fun LayerStackRow(
             }
         }
     }
+}
+
+@Composable
+private fun CommonLayerGroupHeader(
+    layer: EditLayer,
+    nodeCount: Int
+) {
+    val studioColors = LocalStudioColors.current
+    val meta = buildString {
+        append(layer.name)
+        val opPct = (layer.clampedOpacity * 100f).roundToInt()
+        if (!layer.isVisible) append(" • Hidden")
+        if (opPct < 100) append(" • Op $opPct%")
+        if (layer.inverted) append(" • Inv")
+        if (layer.hasActiveMask) append(" • Mask")
+        append(" ($nodeCount)")
+    }
+    Text(
+        text = meta,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = if (!layer.isVisible) {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        } else if (layer.hasActiveMask) {
+            studioColors.maskCyan
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        modifier = Modifier
+            .padding(top = 6.dp, bottom = 2.dp)
+            .testTag("layer_group_header_${layer.id}")
+    )
 }

@@ -20,7 +20,7 @@ internal class GlMaskComposer(
     private var maxTextureEdgePx: Int = 512
 ) {
     private val maskFboPool = GlFramebufferPool(
-        maxCapacity = maxCachedMaskFbos.coerceAtLeast(3),
+        maxCapacity = maxCachedMaskFbos.coerceAtLeast(5),
         maxMemoryBytes = maxMemoryBytes.coerceAtLeast(4L * 1024L * 1024L)
     )
     private val brushTextureCache = GlMaskTextureCache(maxEntries = maxMaskEntries.coerceAtLeast(1))
@@ -31,7 +31,7 @@ internal class GlMaskComposer(
         maxMaskEntries: Int,
         maxTextureEdgePx: Int
     ) {
-        maskFboPool.updateBudgets(maxFbos.coerceAtLeast(3), maxMemoryBytes)
+        maskFboPool.updateBudgets(maxFbos.coerceAtLeast(5), maxMemoryBytes)
         brushTextureCache.updateMaxEntries(maxMaskEntries.coerceAtLeast(1))
         this.maxTextureEdgePx = maxTextureEdgePx.coerceIn(128, 1024)
     }
@@ -54,6 +54,159 @@ internal class GlMaskComposer(
             GLES30.glIsTexture(target.textureId)
 
     /**
+     * Resolves the effective mask for a node on a common layer:
+     * - If neither mask is active, returns `null`.
+     * - If only one mask is active, returns its cached composed target (0 extra passes).
+     * - If both are active, intersects them (`layerMask * nodeMask`) in one cached GPU pass.
+     */
+    fun composeEffectiveMask(
+        program: GlShaderProgram,
+        quadBuffer: FloatBuffer,
+        nodeMask: MaskGpuPayload,
+        layerMask: MaskGpuPayload?,
+        sceneInputTextureId: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+        fullImageAspect: Float,
+        preferHalfFloat: Boolean,
+        uvLeft: Float = 0f,
+        uvTop: Float = 0f,
+        uvWidth: Float = 1f,
+        uvHeight: Float = 1f
+    ): GlFramebufferTarget? {
+        val nodeStack = nodeMask.maskStack
+        val layerStack = layerMask?.maskStack
+        val hasNode = nodeMask.hasMaskStack && nodeStack != null
+        val hasLayer = layerMask != null && layerMask.hasMaskStack && layerStack != null
+        if (!hasNode && !hasLayer) return null
+
+        val w = targetWidth.coerceAtLeast(1)
+        val h = targetHeight.coerceAtLeast(1)
+        val layerKey = if (layerStack != null && layerMask.hasMaskStack) {
+            buildMaskFinalKey(layerMask.maskStackFingerprint, w, h, sceneInputTextureId, layerStack, uvLeft, uvTop, uvWidth, uvHeight)
+        } else {
+            ""
+        }
+        val nodeKey = if (nodeStack != null && nodeMask.hasMaskStack) {
+            buildMaskFinalKey(nodeMask.maskStackFingerprint, w, h, sceneInputTextureId, nodeStack, uvLeft, uvTop, uvWidth, uvHeight)
+        } else {
+            ""
+        }
+
+        val layerTarget = if (layerStack != null && layerMask.hasMaskStack) {
+            composeMask(
+                program = program,
+                quadBuffer = quadBuffer,
+                stack = layerStack,
+                stackFingerprint = layerMask.maskStackFingerprint,
+                sceneInputTextureId = sceneInputTextureId,
+                targetWidth = targetWidth,
+                targetHeight = targetHeight,
+                fullImageAspect = fullImageAspect,
+                preferHalfFloat = preferHalfFloat,
+                uvLeft = uvLeft,
+                uvTop = uvTop,
+                uvWidth = uvWidth,
+                uvHeight = uvHeight
+            )
+        } else {
+            null
+        }
+        val nodeTarget = if (nodeStack != null && nodeMask.hasMaskStack) {
+            composeMask(
+                program = program,
+                quadBuffer = quadBuffer,
+                stack = nodeStack,
+                stackFingerprint = nodeMask.maskStackFingerprint,
+                sceneInputTextureId = sceneInputTextureId,
+                targetWidth = targetWidth,
+                targetHeight = targetHeight,
+                fullImageAspect = fullImageAspect,
+                preferHalfFloat = preferHalfFloat,
+                uvLeft = uvLeft,
+                uvTop = uvTop,
+                uvWidth = uvWidth,
+                uvHeight = uvHeight,
+                extraProtectedKeys = if (layerKey.isNotEmpty()) setOf(layerKey) else emptySet()
+            )
+        } else {
+            null
+        }
+
+        if (layerTarget == null) return nodeTarget
+        if (nodeTarget == null) return layerTarget
+
+        val usesScene = listOfNotNull(layerMask?.maskStack, nodeMask.maskStack).any { st ->
+            st.refinement.sanitized().needsSceneRefinePass() || st.components.any {
+                it.isEnabled && (it is MaskComponent.LuminanceRange || it is MaskComponent.ColorRange)
+            }
+        }
+        val effKey = buildString {
+            append("mask_eff_")
+            append(layerMask?.maskStackFingerprint ?: 0L)
+            append('_')
+            append(nodeMask.maskStackFingerprint)
+            append('_')
+            append(w)
+            append('x')
+            append(h)
+            if (usesScene) {
+                append("_s")
+                append(sceneInputTextureId)
+            }
+            if (uvLeft != 0f || uvTop != 0f || uvWidth != 1f || uvHeight != 1f) {
+                append("_t")
+                append(uvLeft.toBits())
+                append('_')
+                append(uvTop.toBits())
+                append('_')
+                append(uvWidth.toBits())
+                append('_')
+                append(uvHeight.toBits())
+            }
+        }
+        if (!usesScene) {
+            maskFboPool.peekValid(effKey, w, h)?.let { return it }
+        }
+
+        // Compose layerTarget (uPrevMaskTex) INTERSECT nodeTarget (uBrushMaskTex)
+        val outFbo = maskFboPool.acquireOrCreate(
+            key = effKey,
+            width = w,
+            height = h,
+            preferHalfFloat16Bit = preferHalfFloat,
+            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B, effKey, layerKey, nodeKey)
+        ) ?: return nodeTarget
+
+        val whiteTex = brushTextureCache.getFallbackWhiteTextureId()
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, outFbo.fboId)
+        GLES30.glViewport(0, 0, outFbo.width, outFbo.height)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+        program.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, layerTarget.textureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, nodeTarget.textureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTex)
+
+        program.setInt("uPrevMaskTex", 0)
+        program.setInt("uBrushMaskTex", 1)
+        program.setInt("uSceneInputTex", 2)
+        program.setVec4("uTileUvWindow", uvLeft, uvTop, uvWidth, uvHeight)
+        program.setVec2("uTexelSize", 1f / outFbo.width.coerceAtLeast(1), 1f / outFbo.height.coerceAtLeast(1))
+        program.setInt("uCompType", StudioMaskShaders.COMP_TYPE_BRUSH)
+        program.setInt("uCombineMode", com.example.core.imaging.MaskCombineMode.INTERSECT.shaderId)
+        program.setVec4("uCompParams0", 0f, 0f, 0f, 0f)
+        program.setVec4("uCompParams1", 0f, 0f, fullImageAspect, 0f)
+        program.setVec4("uCompMeta", 1f, 0f, 0f, 0f)
+        drawQuad(quadBuffer)
+        unbindSamplers()
+        return outFbo
+    }
+
+    /**
      * Composes [stack] into a cached [GlFramebufferTarget] at `(targetWidth, targetHeight)`.
      * Returns `null` if [stack] has no active components or FBO allocation fails.
      */
@@ -70,7 +223,8 @@ internal class GlMaskComposer(
         uvLeft: Float = 0f,
         uvTop: Float = 0f,
         uvWidth: Float = 1f,
-        uvHeight: Float = 1f
+        uvHeight: Float = 1f,
+        extraProtectedKeys: Set<String> = emptySet()
     ): GlFramebufferTarget? {
         if (!stack.hasActiveMask) return null
         val w = targetWidth.coerceAtLeast(1)
@@ -80,28 +234,17 @@ internal class GlMaskComposer(
         val usesSceneInput = ref.needsSceneRefinePass() || stack.components.any {
             it.isEnabled && (it is MaskComponent.LuminanceRange || it is MaskComponent.ColorRange)
         }
-        val finalKey = buildString {
-            append("mask_final_")
-            append(stackFingerprint)
-            append('_')
-            append(w)
-            append('x')
-            append(h)
-            if (usesSceneInput) {
-                append("_s")
-                append(sceneInputTextureId)
-            }
-            if (uvLeft != 0f || uvTop != 0f || uvWidth != 1f || uvHeight != 1f) {
-                append("_t")
-                append(uvLeft.toBits())
-                append('_')
-                append(uvTop.toBits())
-                append('_')
-                append(uvWidth.toBits())
-                append('_')
-                append(uvHeight.toBits())
-            }
-        }
+        val finalKey = buildMaskFinalKey(
+            stackFingerprint = stackFingerprint,
+            w = w,
+            h = h,
+            sceneInputTextureId = sceneInputTextureId,
+            stack = stack,
+            uvLeft = uvLeft,
+            uvTop = uvTop,
+            uvWidth = uvWidth,
+            uvHeight = uvHeight
+        )
 
         if (!usesSceneInput) {
             maskFboPool.peekValid(finalKey, w, h)?.let { return it }
@@ -115,19 +258,20 @@ internal class GlMaskComposer(
         }
         if (activeComps.isEmpty()) return null
 
+        val scratchProtected = extraProtectedKeys + setOf(KEY_SCRATCH_A, KEY_SCRATCH_B)
         val pingA = maskFboPool.acquireOrCreate(
             key = KEY_SCRATCH_A,
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
-            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B)
+            protectedKeys = scratchProtected
         ) ?: return null
         val pingB = maskFboPool.acquireOrCreate(
             key = KEY_SCRATCH_B,
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
-            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B)
+            protectedKeys = scratchProtected
         ) ?: return null
 
         val whiteTex = brushTextureCache.getFallbackWhiteTextureId()
@@ -292,7 +436,7 @@ internal class GlMaskComposer(
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
-            protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B, finalKey)
+            protectedKeys = extraProtectedKeys + setOf(KEY_SCRATCH_A, KEY_SCRATCH_B, finalKey)
         ) ?: return readFbo
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, finalTarget.fboId)
@@ -444,6 +588,44 @@ internal class GlMaskComposer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun buildMaskFinalKey(
+        stackFingerprint: Long,
+        w: Int,
+        h: Int,
+        sceneInputTextureId: Int,
+        stack: NodeMaskStack,
+        uvLeft: Float,
+        uvTop: Float,
+        uvWidth: Float,
+        uvHeight: Float
+    ): String {
+        val usesSceneInput = stack.refinement.sanitized().needsSceneRefinePass() || stack.components.any {
+            it.isEnabled && (it is MaskComponent.LuminanceRange || it is MaskComponent.ColorRange)
+        }
+        return buildString {
+            append("mask_final_")
+            append(stackFingerprint)
+            append('_')
+            append(w)
+            append('x')
+            append(h)
+            if (usesSceneInput) {
+                append("_s")
+                append(sceneInputTextureId)
+            }
+            if (uvLeft != 0f || uvTop != 0f || uvWidth != 1f || uvHeight != 1f) {
+                append("_t")
+                append(uvLeft.toBits())
+                append('_')
+                append(uvTop.toBits())
+                append('_')
+                append(uvWidth.toBits())
+                append('_')
+                append(uvHeight.toBits())
+            }
+        }
     }
 
     private companion object {
