@@ -43,6 +43,7 @@ internal class EditorLayerSelectionController(
                 wheelZone = currentState.selectedColorWheelZone,
                 hslBand = currentState.selectedHslBand,
                 selectivePointIndex = currentState.selectedSelectivePointIndex,
+                activeToolId = currentState.activeToolId,
                 requestedIndex = currentState.selectedParamIndex
             )
         } else {
@@ -64,8 +65,14 @@ internal class EditorLayerSelectionController(
             aiRestoreController.onAiRestoreToolExited()
         }
         uiState.update { state ->
+            val inferredToolId = if (state.activeToolId?.defaultNodeKind == node?.kind) {
+                state.activeToolId
+            } else {
+                node?.kind?.let { StudioToolCatalog.defaultToolIdForKind(it) }
+            }
             state.copy(
                 selectedNodeId = nodeId,
+                activeToolId = inferredToolId,
                 selectedParamIndex = nextParamIndex,
                 interactionMode = EditorInteractionMode.TUNE,
                 isMaskEditingMode = if (exitMask) false else state.isMaskEditingMode,
@@ -75,7 +82,8 @@ internal class EditorLayerSelectionController(
         }
     }
 
-    fun selectToolFromHub(kind: EditNodeKind) {
+    fun selectToolById(toolId: StudioToolId) {
+        val kind = toolId.defaultNodeKind
         val activeLayerId = uiState.value.activeLayerId
         if (activeLayerId != null && EditLayer.isGlobalOnly(kind)) {
             scope.launch {
@@ -95,8 +103,13 @@ internal class EditorLayerSelectionController(
         }
         exitLooksMode()
         exitMaskMode()
+        uiState.update { it.copy(activeToolId = toolId) }
         selectNode(targetId)
         openSheet(EditorActiveSheet.NONE)
+    }
+
+    fun selectToolFromHub(kind: EditNodeKind) {
+        selectToolById(StudioToolCatalog.defaultToolIdForKind(kind))
     }
 
     fun selectParameterIndex(index: Int) {
@@ -108,6 +121,7 @@ internal class EditorLayerSelectionController(
             wheelZone = state.selectedColorWheelZone,
             hslBand = state.selectedHslBand,
             selectivePointIndex = state.selectedSelectivePointIndex,
+            activeToolId = state.activeToolId,
             requestedIndex = index
         )
         stateStore.saveSelectedParamIndex(clamped)
@@ -200,7 +214,8 @@ internal class EditorLayerSelectionController(
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
             hslBand = state.selectedHslBand,
-            selectivePointIndex = state.selectedSelectivePointIndex
+            selectivePointIndex = state.selectedSelectivePointIndex,
+            activeToolId = state.activeToolId
         )
         val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
         val nextGraph = EditorGraphMutations.applyParamValue(
@@ -224,7 +239,8 @@ internal class EditorLayerSelectionController(
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
             hslBand = state.selectedHslBand,
-            selectivePointIndex = state.selectedSelectivePointIndex
+            selectivePointIndex = state.selectedSelectivePointIndex,
+            activeToolId = state.activeToolId
         )
         val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
         val nextGraph = EditorGraphMutations.applyParamValue(

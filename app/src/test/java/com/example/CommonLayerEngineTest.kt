@@ -248,12 +248,12 @@ class CommonLayerEngineTest {
         assertTrue(stateWithLayer.canUndo)
 
         val encoded = PxeRecipeCodec.encode(edited, snapState.snapshots, pretty = false)
-        assertTrue(encoded.contains("\"schemaVersion\":5"))
+        assertTrue(encoded.contains("\"schemaVersion\":6"))
 
         val decodedRes = PxeRecipeCodec.decode(encoded)
         assertTrue("Decode failed: $decodedRes", decodedRes is AppResult.Success)
         val doc = (decodedRes as AppResult.Success).data
-        assertEquals(5, doc.schemaVersion)
+        assertEquals(6, doc.schemaVersion)
         assertEquals(1, doc.graph.layers.size)
         val dLayer = doc.graph.layers.first()
         assertEquals("Sky", dLayer.name)

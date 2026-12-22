@@ -7,6 +7,7 @@ import com.example.domain.model.AppThemeMode
 import com.example.ui.editor.EditorBottomStripTab
 import com.example.ui.editor.EditorUiState
 import com.example.ui.editor.StudioToolCatalog
+import com.example.ui.editor.StudioToolId
 import com.example.ui.theme.DarkStudioSemanticColors
 import com.example.ui.theme.LightStudioSemanticColors
 import com.example.ui.theme.PixelEdgeDarkColorScheme
@@ -61,51 +62,40 @@ class ThemeAndStripCatalogTest {
     }
 
     @Test
-    fun studioToolCatalog_preserves17ToolsAndOrdersStripCorrectly() {
-        assertEquals(21, StudioToolCatalog.tools.size)
+    fun studioToolCatalog_preserves33VisibleToolsAndOrdersDefaultStripCorrectly() {
+        assertEquals(33, StudioToolCatalog.tools.size)
+        assertEquals(34, StudioToolCatalog.allCatalogEntries.size)
         val strip = StudioToolCatalog.stripTools
-        assertEquals(21, strip.size)
-        assertEquals(21, strip.map { it.kind }.toSet().size)
+        assertEquals(StudioToolCatalog.defaultPinnedToolIds.size, strip.size)
+        assertEquals(strip.size, strip.map { it.id }.toSet().size)
 
-        val expectedLeadingKinds = listOf(
-            EditNodeKind.EXPOSURE_TONE,
-            EditNodeKind.SHARPEN_DETAIL,
-            EditNodeKind.CURVE,
-            EditNodeKind.WHITE_BALANCE,
-            EditNodeKind.COLOR_GRADE_LUT,
-            EditNodeKind.HSL_MIXER,
-            EditNodeKind.SELECTIVE_POINTS,
-            EditNodeKind.HEAL_RETOUCH,
-            EditNodeKind.CROP_TRANSFORM,
-            EditNodeKind.CHROMATIC_ABERRATION,
-            EditNodeKind.AI_RESTORE
+        val expectedLeadingIds = listOf(
+            StudioToolId.TUNE_IMAGE,
+            StudioToolId.DETAILS,
+            StudioToolId.CURVES,
+            StudioToolId.WHITE_BALANCE,
+            StudioToolId.COLOUR,
+            StudioToolId.COLOUR_GRADE,
+            StudioToolId.HSL_COLOR,
+            StudioToolId.SELECTIVE,
+            StudioToolId.BRUSH,
+            StudioToolId.HEALING,
+            StudioToolId.CROP,
+            StudioToolId.PERSPECTIVE
         )
-        assertEquals(expectedLeadingKinds, strip.take(expectedLeadingKinds.size).map { it.kind })
+        assertEquals(expectedLeadingIds, strip.take(expectedLeadingIds.size).map { it.id })
 
-        val expectedLeadingLabels = listOf(
-            "Tune Image",
-            "Details",
-            "Curves",
-            "White Balance",
-            "Color Grade",
-            "HSL",
-            "Selective",
-            "Heal",
-            "Crop",
-            "Optics",
-            "Restore"
-        )
-        assertEquals(
-            expectedLeadingLabels,
-            expectedLeadingKinds.map { StudioToolCatalog.stripLabelForKind(it, hasAiModel = false) }
-        )
+        assertEquals("Colour Grade", StudioToolCatalog.stripLabelForKind(EditNodeKind.COLOR_GRADE_LUT))
+        assertEquals("HSL Color", StudioToolCatalog.stripLabelForKind(EditNodeKind.HSL_MIXER))
+        assertEquals("Healing", StudioToolCatalog.stripLabelForKind(EditNodeKind.HEAL_RETOUCH))
+        assertEquals("Grainy Film", StudioToolCatalog.stripLabelForKind(EditNodeKind.FILM_GRAIN))
         assertEquals("AI Restore", StudioToolCatalog.stripLabelForKind(EditNodeKind.AI_RESTORE, hasAiModel = true))
         val aiTool = StudioToolCatalog.tools.first { it.kind == EditNodeKind.AI_RESTORE }
         assertEquals("Restore", StudioToolCatalog.titleForTool(aiTool, hasAiModel = false))
         assertEquals("AI Restore", StudioToolCatalog.titleForTool(aiTool, hasAiModel = true))
 
         strip.forEach { tool ->
-            assertTrue(StudioToolCatalog.stripLabelForKind(tool.kind).isNotBlank())
+            assertTrue(StudioToolCatalog.stripLabelForTool(tool).isNotBlank())
         }
     }
 

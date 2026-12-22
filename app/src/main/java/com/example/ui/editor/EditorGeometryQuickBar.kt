@@ -51,6 +51,7 @@ import java.util.Locale
 fun EditorGeometryQuickBar(
     params: GeometryTransformParams,
     showCropFrameOverlay: Boolean,
+    isPerspectiveMode: Boolean = false,
     onRotate90: () -> Unit,
     onToggleFlipH: () -> Unit,
     onToggleFlipV: () -> Unit,
@@ -70,6 +71,37 @@ fun EditorGeometryQuickBar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        if (isPerspectiveMode) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = studioColors.overlaySurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_perspective_hint),
+                        style = MonoBadgeStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    GeometryActionChip(
+                        icon = Icons.Rounded.CropFree,
+                        label = stringResource(R.string.editor_geom_auto_fit),
+                        contentDesc = stringResource(R.string.editor_geom_auto_fit_desc),
+                        active = params.autoCropFraming,
+                        onClick = onToggleAutoCropFraming,
+                        tag = "geom_auto_fit_button"
+                    )
+                }
+            }
+            return@Column
+        }
+
         // Row 1: Rotate 90°, Flip H, Flip V, Swap Aspect, Auto-Fit, Preview/Edit Frame
         Surface(
             shape = RoundedCornerShape(999.dp),

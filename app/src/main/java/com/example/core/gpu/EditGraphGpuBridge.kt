@@ -201,6 +201,16 @@ object EditGraphGpuBridge {
     const val SHADER_KIND_AI_RESTORE = 17
     const val SHADER_KIND_LENS_BLUR = 18
     const val SHADER_KIND_MOTION_BLUR = 19
+    const val SHADER_KIND_COLOUR = 20
+    const val SHADER_KIND_DRAMA = 21
+    const val SHADER_KIND_VINTAGE = 22
+    const val SHADER_KIND_RETRO_LUX = 23
+    const val SHADER_KIND_GRUNGE = 24
+    const val SHADER_KIND_NOIR = 25
+    const val SHADER_KIND_GLAMOUR_GLOW = 26
+    const val SHADER_KIND_BLACK_WHITE = 27
+    const val SHADER_KIND_TONAL_CONTRAST = 28
+    const val SHADER_KIND_BRUSH_ADJUST = 29
 
     fun compile(
         graph: EditGraph?,
@@ -827,6 +837,193 @@ object EditGraphGpuBridge {
                     cumulativeFingerprint = cumulativeFp
                 )
             }
+            EditNodeKind.COLOUR -> {
+                val sat = finiteClamp(node.floatParam(EditGraph.PARAM_SATURATION, 0f), -1f, 1f)
+                val vib = finiteClamp(node.floatParam(EditGraph.PARAM_VIBRANCE, 0f), -1f, 1f)
+                val warmth = finiteClamp(node.floatParam(EditGraph.PARAM_COLOUR_WARMTH, 0f), -1f, 1f)
+                if (isAllZero(sat, vib, warmth) && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_COLOUR,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = sat,
+                    p1 = vib,
+                    p2 = warmth,
+                    p3 = 0f,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.DRAMA,
+            EditNodeKind.VINTAGE,
+            EditNodeKind.RETRO_LUX,
+            EditNodeKind.GRUNGE,
+            EditNodeKind.NOIR,
+            EditNodeKind.GLAMOUR_GLOW,
+            EditNodeKind.BLACK_WHITE -> compileStyleToolNode(node, mask, cumulativeFp)
+            EditNodeKind.TONAL_CONTRAST -> {
+                val tc = com.example.core.imaging.TonalContrastParams.fromNode(node)
+                if (tc.isNeutral() && node.blendMode.shaderId == 0) return null
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_TONAL_CONTRAST,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = tc.highTones,
+                    p1 = tc.midTones,
+                    p2 = tc.lowTones,
+                    p3 = tc.protectShadows,
+                    p4 = tc.protectHighlights,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.BRUSH_ADJUST -> {
+                val bp = com.example.core.imaging.BrushAdjustParams.fromNode(node)
+                if (bp.isNeutral() && node.blendMode.shaderId == 0) return null
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_BRUSH_ADJUST,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = bp.strengthStep / 10f,
+                    p1 = bp.radius,
+                    p2 = bp.softness,
+                    p3 = bp.flow,
+                    p4 = if (bp.inverted) 1f else 0f,
+                    p5 = bp.activeMode.ordinal.toFloat(),
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            else -> null
+        }
+    }
+
+    private fun compileStyleToolNode(
+        node: EditNode,
+        mask: MaskGpuPayload,
+        cumulativeFp: Long
+    ): CompiledGpuNode? {
+        if (com.example.core.imaging.StyleToolEngine.isNeutral(node) && node.blendMode.shaderId == 0) {
+            return null
+        }
+        val styleId = com.example.core.imaging.StyleToolEngine.styleIdFromNode(node)
+        val preset = com.example.core.imaging.StyleToolCatalog.presetById(node.kind, styleId)
+        val strength = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_STRENGTH, 0f), 0f, 1f)
+        val bri = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_BRIGHTNESS, 0f), -1f, 1f)
+        val con = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_CONTRAST, 0f), -1f, 1f)
+        val sat = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_SATURATION, 0f), -1f, 1f)
+        val blur = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_BLUR, 0f), 0f, 1f)
+        val vig = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_VIGNETTE, 0f), 0f, 1f)
+        val scratches = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_SCRATCHES, 0f), 0f, 1f)
+        val leaks = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_LIGHT_LEAKS, 0f), 0f, 1f)
+        val texture = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_TEXTURE, 0f), 0f, 1f)
+        val fade = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_FADE, 0f), 0f, 1f)
+        val grain = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_GRAIN, 0f), 0f, 1f)
+        val glow = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_GLOW, 0f), 0f, 1f)
+        val warmth = finiteClamp(node.floatParam(EditGraph.PARAM_STYLE_WARMTH, 0f), -1f, 1f)
+        val seed = (node.intParam(EditGraph.PARAM_STYLE_SEED, com.example.core.imaging.StyleToolEngine.DEFAULT_SEED)).toFloat()
+
+        return when (node.kind) {
+            EditNodeKind.DRAMA -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_DRAMA,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = strength, p1 = sat, p2 = preset.exposure, p3 = preset.contrast,
+                p4 = preset.localContrast, p5 = preset.shadowLift, p6 = preset.highlightPull, p7 = preset.saturation,
+                colorWheels = ColorWheelGpuPayload(
+                    shadowsRgba = floatArrayOf(preset.tintR, preset.tintG, preset.tintB, 0f),
+                    midtonesRgba = floatArrayOf(0f, 0f, 0f, 0f),
+                    highlightsRgba = floatArrayOf(0f, 0f, 0f, 0f)
+                ),
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
+            EditNodeKind.VINTAGE -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_VINTAGE,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = strength, p1 = bri, p2 = sat, p3 = blur,
+                p4 = vig, p5 = preset.exposure, p6 = preset.contrast, p7 = preset.saturation,
+                colorWheels = ColorWheelGpuPayload(
+                    shadowsRgba = floatArrayOf(preset.tintR, preset.tintG, preset.tintB, preset.fade),
+                    midtonesRgba = floatArrayOf(preset.shadowTintR, preset.shadowTintG, preset.shadowTintB, 0f),
+                    highlightsRgba = floatArrayOf(0f, 0f, 0f, 0f)
+                ),
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
+            EditNodeKind.RETRO_LUX -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_RETRO_LUX,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = strength, p1 = bri, p2 = con, p3 = sat,
+                p4 = scratches, p5 = leaks, p6 = seed, p7 = preset.exposure,
+                colorWheels = ColorWheelGpuPayload(
+                    shadowsRgba = floatArrayOf(preset.contrast, preset.saturation, preset.fade, 0f),
+                    midtonesRgba = floatArrayOf(preset.tintR, preset.tintG, preset.tintB, 0f),
+                    highlightsRgba = floatArrayOf(preset.leakR, preset.leakG, preset.leakB, 0f)
+                ),
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
+            EditNodeKind.GRUNGE -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_GRUNGE,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = strength, p1 = bri, p2 = con, p3 = sat,
+                p4 = texture, p5 = seed, p6 = preset.textureScale, p7 = preset.exposure,
+                colorWheels = ColorWheelGpuPayload(
+                    shadowsRgba = floatArrayOf(preset.contrast, preset.saturation, preset.fade, 0f),
+                    midtonesRgba = floatArrayOf(preset.tintR, preset.tintG, preset.tintB, 0f),
+                    highlightsRgba = floatArrayOf(0f, 0f, 0f, 0f)
+                ),
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
+            EditNodeKind.NOIR -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_NOIR,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = strength, p1 = bri, p2 = fade, p3 = grain,
+                p4 = preset.exposure, p5 = preset.contrast, p6 = preset.fade, p7 = preset.grain,
+                colorWheels = ColorWheelGpuPayload(
+                    shadowsRgba = floatArrayOf(preset.tintR, preset.tintG, preset.tintB, seed),
+                    midtonesRgba = floatArrayOf(0f, 0f, 0f, 0f),
+                    highlightsRgba = floatArrayOf(0f, 0f, 0f, 0f)
+                ),
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
+            EditNodeKind.GLAMOUR_GLOW -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_GLAMOUR_GLOW,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = glow, p1 = sat, p2 = warmth, p3 = preset.glow,
+                p4 = preset.saturation, p5 = preset.warmth, p6 = preset.contrast, p7 = 0f,
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
+            EditNodeKind.BLACK_WHITE -> CompiledGpuNode(
+                nodeId = node.id,
+                shaderKindId = SHADER_KIND_BLACK_WHITE,
+                opacity = node.clampedOpacity,
+                blendModeId = node.blendMode.shaderId,
+                p0 = bri, p1 = con, p2 = grain, p3 = seed,
+                p4 = preset.mixR, p5 = preset.mixG, p6 = preset.mixB, p7 = preset.exposure,
+                mask = mask,
+                cumulativeFingerprint = cumulativeFp
+            )
             else -> null
         }
     }

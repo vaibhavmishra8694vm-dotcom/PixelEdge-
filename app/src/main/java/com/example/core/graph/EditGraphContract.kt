@@ -12,26 +12,36 @@ enum class EditNodeKind(val displayName: String) {
     SOURCE_INPUT("Source Input"),
     EXPOSURE_TONE("Tune Image"),
     WHITE_BALANCE("White Balance"),
-    COLOR_GRADE_LUT("Color Grade"),
+    COLOR_GRADE_LUT("Colour Grade"),
     HSL_MIXER("HSL Color"),
-    CURVE("Curves & Levels"),
-    SHARPEN_DETAIL("Detail & Clarity"),
-    NOISE_REDUCTION("Noise Reduction"),
+    CURVE("Curves"),
+    SHARPEN_DETAIL("Details"),
+    NOISE_REDUCTION("Denoise"),
     DEHAZE("Dehaze"),
-    FILM_GRAIN("Film Grain"),
+    FILM_GRAIN("Grainy Film"),
     VIGNETTE_OPTICS("Vignette"),
-    BLOOM_GLOW("Bloom & Glow"),
+    BLOOM_GLOW("Bloom"),
     HALATION("Halation"),
     CHROMATIC_ABERRATION("Optics"),
-    CROP_TRANSFORM("Crop & Transform"),
-    HEAL_RETOUCH("Heal & Clone"),
-    SELECTIVE_POINTS("Selective U-Point"),
-    AI_RESTORE("AI Restore"),
+    CROP_TRANSFORM("Crop"),
+    HEAL_RETOUCH("Healing"),
+    SELECTIVE_POINTS("Selective"),
+    AI_RESTORE("Restore"),
     ML_MASK_REFINEMENT("Mask Refinement"),
     FRAME_BORDER("Frames"),
     TEXT_OVERLAY("Text"),
     LENS_BLUR("Lens Blur"),
-    MOTION_BLUR("Motion Blur")
+    MOTION_BLUR("Motion Blur"),
+    COLOUR("Colour"),
+    TONAL_CONTRAST("Tonal Contrast"),
+    BRUSH_ADJUST("Brush"),
+    DRAMA("Drama"),
+    VINTAGE("Vintage"),
+    RETRO_LUX("Retrolux"),
+    GRUNGE("Grunge"),
+    NOIR("Noir"),
+    GLAMOUR_GLOW("Glamour Glow"),
+    BLACK_WHITE("Black and White")
 }
 
 enum class BlendMode(val displayName: String, val shaderId: Int) {
@@ -432,7 +442,7 @@ data class EditGraph(
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 5
+        const val CURRENT_SCHEMA_VERSION = 6
 
         // Standard parameter keys
         const val PARAM_EXPOSURE_EV = "exposureEv"
@@ -522,8 +532,10 @@ data class EditGraph(
         const val PARAM_STRAIGHTEN_DEG = "straightenDegrees"
         const val PARAM_PERSPECTIVE_V = "perspectiveVertical"
         const val PARAM_PERSPECTIVE_H = "perspectiveHorizontal"
+        const val PARAM_PERSPECTIVE_SCALE = "perspectiveScale"
         const val PARAM_LENS_DISTORTION = "lensDistortion"
         const val PARAM_AUTO_CROP_FRAMING = "autoCropFraming"
+        const val PARAM_COLOUR_WARMTH = "colourWarmth"
         const val PARAM_HEAL_STROKES = "healStrokes"
         const val PARAM_HEAL_BRUSH_RADIUS = "healBrushRadius"
         const val PARAM_HEAL_BRUSH_FEATHER = "healBrushFeather"
@@ -564,6 +576,36 @@ data class EditGraph(
         const val PARAM_MOTION_BLUR_KEEP_SUBJECT = "motionBlurKeepSubject"
         const val PARAM_MOTION_BLUR_CENTER_X = "motionBlurCenterX"
         const val PARAM_MOTION_BLUR_CENTER_Y = "motionBlurCenterY"
+        const val PARAM_STYLE_ID = "styleId"
+        const val PARAM_STYLE_STRENGTH = "styleStrength"
+        const val PARAM_STYLE_BRIGHTNESS = "styleBrightness"
+        const val PARAM_STYLE_CONTRAST = "styleContrast"
+        const val PARAM_STYLE_SATURATION = "styleSaturation"
+        const val PARAM_STYLE_BLUR = "styleBlur"
+        const val PARAM_STYLE_VIGNETTE = "styleVignette"
+        const val PARAM_STYLE_SCRATCHES = "styleScratches"
+        const val PARAM_STYLE_LIGHT_LEAKS = "styleLightLeaks"
+        const val PARAM_STYLE_TEXTURE = "styleTexture"
+        const val PARAM_STYLE_FADE = "styleFade"
+        const val PARAM_STYLE_GRAIN = "styleGrain"
+        const val PARAM_STYLE_GLOW = "styleGlow"
+        const val PARAM_STYLE_WARMTH = "styleWarmth"
+        const val PARAM_STYLE_SEED = "styleSeed"
+        const val PARAM_TONAL_HIGH = "tonalHigh"
+        const val PARAM_TONAL_MID = "tonalMid"
+        const val PARAM_TONAL_LOW = "tonalLow"
+        const val PARAM_TONAL_PROTECT_SHADOWS = "tonalProtectShadows"
+        const val PARAM_TONAL_PROTECT_HIGHLIGHTS = "tonalProtectHighlights"
+        const val PARAM_BRUSH_MODE = "brushAdjustMode"
+        const val PARAM_BRUSH_STRENGTH_STEP = "brushAdjustStrengthStep"
+        const val PARAM_BRUSH_RADIUS = "brushAdjustRadius"
+        const val PARAM_BRUSH_SOFTNESS = "brushAdjustSoftness"
+        const val PARAM_BRUSH_FLOW = "brushAdjustFlow"
+        const val PARAM_BRUSH_SHOW_OVERLAY = "brushAdjustShowOverlay"
+        const val PARAM_BRUSH_INVERTED = "brushAdjustInverted"
+        const val PARAM_BRUSH_STROKES_JSON = "brushAdjustStrokesJson"
+        const val PARAM_GRAIN_FILM_STYLE_ID = "grainFilmStyleId"
+        const val PARAM_GRAIN_STYLE_STRENGTH = "grainStyleStrength"
 
         private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
             0.00f, 0.00f,
@@ -794,6 +836,7 @@ data class EditGraph(
                     PARAM_STRAIGHTEN_DEG to NodeParamValue.FloatValue(0f),
                     PARAM_PERSPECTIVE_V to NodeParamValue.FloatValue(0f),
                     PARAM_PERSPECTIVE_H to NodeParamValue.FloatValue(0f),
+                    PARAM_PERSPECTIVE_SCALE to NodeParamValue.FloatValue(1f),
                     PARAM_LENS_DISTORTION to NodeParamValue.FloatValue(0f),
                     PARAM_AUTO_CROP_FRAMING to NodeParamValue.BoolValue(true)
                 )
@@ -906,6 +949,161 @@ data class EditGraph(
                     PARAM_MOTION_BLUR_KEEP_SUBJECT to NodeParamValue.BoolValue(false),
                     PARAM_MOTION_BLUR_CENTER_X to NodeParamValue.FloatValue(0.5f),
                     PARAM_MOTION_BLUR_CENTER_Y to NodeParamValue.FloatValue(0.5f)
+                )
+            )
+            EditNodeKind.COLOUR -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_VIBRANCE to NodeParamValue.FloatValue(0f),
+                    PARAM_COLOUR_WARMTH to NodeParamValue.FloatValue(0f)
+                )
+            )
+            EditNodeKind.DRAMA -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("drama_1"),
+                    PARAM_STYLE_STRENGTH to NodeParamValue.FloatValue(0.6f),
+                    PARAM_STYLE_SATURATION to NodeParamValue.FloatValue(0f)
+                )
+            )
+            EditNodeKind.VINTAGE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("vintage_01"),
+                    PARAM_STYLE_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_STRENGTH to NodeParamValue.FloatValue(0.65f),
+                    PARAM_STYLE_BLUR to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_VIGNETTE to NodeParamValue.FloatValue(0.25f)
+                )
+            )
+            EditNodeKind.RETRO_LUX -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("retro_01"),
+                    PARAM_STYLE_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_CONTRAST to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_STRENGTH to NodeParamValue.FloatValue(0.65f),
+                    PARAM_STYLE_SCRATCHES to NodeParamValue.FloatValue(0.15f),
+                    PARAM_STYLE_LIGHT_LEAKS to NodeParamValue.FloatValue(0.2f),
+                    PARAM_STYLE_SEED to NodeParamValue.IntValue(1337)
+                )
+            )
+            EditNodeKind.GRUNGE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("grunge_01"),
+                    PARAM_STYLE_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_CONTRAST to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_STRENGTH to NodeParamValue.FloatValue(0.65f),
+                    PARAM_STYLE_TEXTURE to NodeParamValue.FloatValue(0.35f),
+                    PARAM_STYLE_SEED to NodeParamValue.IntValue(1337)
+                )
+            )
+            EditNodeKind.NOIR -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("noir_01"),
+                    PARAM_STYLE_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_STRENGTH to NodeParamValue.FloatValue(0.75f),
+                    PARAM_STYLE_FADE to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_GRAIN to NodeParamValue.FloatValue(0.15f),
+                    PARAM_STYLE_SEED to NodeParamValue.IntValue(1337)
+                )
+            )
+            EditNodeKind.GLAMOUR_GLOW -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("glow_01"),
+                    PARAM_STYLE_GLOW to NodeParamValue.FloatValue(0.5f),
+                    PARAM_STYLE_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_WARMTH to NodeParamValue.FloatValue(0f)
+                )
+            )
+            EditNodeKind.BLACK_WHITE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("bw_neutral"),
+                    PARAM_STYLE_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_CONTRAST to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_GRAIN to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_SEED to NodeParamValue.IntValue(1337)
+                )
+            )
+            EditNodeKind.TONAL_CONTRAST -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_TONAL_HIGH to NodeParamValue.FloatValue(0f),
+                    PARAM_TONAL_MID to NodeParamValue.FloatValue(0f),
+                    PARAM_TONAL_LOW to NodeParamValue.FloatValue(0f),
+                    PARAM_TONAL_PROTECT_SHADOWS to NodeParamValue.FloatValue(0.2f),
+                    PARAM_TONAL_PROTECT_HIGHLIGHTS to NodeParamValue.FloatValue(0.2f)
+                )
+            )
+            EditNodeKind.BRUSH_ADJUST -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_BRUSH_MODE to NodeParamValue.StringValue("dodge_burn"),
+                    PARAM_BRUSH_STRENGTH_STEP to NodeParamValue.IntValue(5),
+                    PARAM_BRUSH_RADIUS to NodeParamValue.FloatValue(0.06f),
+                    PARAM_BRUSH_SOFTNESS to NodeParamValue.FloatValue(0.5f),
+                    PARAM_BRUSH_FLOW to NodeParamValue.FloatValue(0.85f),
+                    PARAM_BRUSH_SHOW_OVERLAY to NodeParamValue.BoolValue(false),
+                    PARAM_BRUSH_INVERTED to NodeParamValue.BoolValue(false),
+                    PARAM_BRUSH_STROKES_JSON to NodeParamValue.StringValue("[]")
                 )
             )
             else -> EditNode(

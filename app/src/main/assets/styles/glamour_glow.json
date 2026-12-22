@@ -1,0 +1,12 @@
+{
+  "tool": "GLAMOUR_GLOW",
+  "version": 1,
+  "styles": [
+    { "id": "glow_01", "name": "Soft Halo", "glow": 0.42, "saturation": 0.04, "warmth": 0.08, "contrast": -0.06 },
+    { "id": "glow_02", "name": "Warm Veil", "glow": 0.56, "saturation": 0.10, "warmth": 0.28, "contrast": -0.08 },
+    { "id": "glow_03", "name": "Cool Silk", "glow": 0.52, "saturation": -0.04, "warmth": -0.22, "contrast": -0.05 },
+    { "id": "glow_04", "name": "Golden Haze", "glow": 0.68, "saturation": 0.16, "warmth": 0.42, "contrast": -0.10 },
+    { "id": "glow_05", "name": "Pearl Mist", "glow": 0.78, "saturation": -0.12, "warmth": 0.02, "contrast": -0.14 },
+    { "id": "glow_06", "name": "Velvet Dream", "glow": 0.88, "saturation": 0.06, "warmth": 0.18, "contrast": -0.12 }
+  ]
+}

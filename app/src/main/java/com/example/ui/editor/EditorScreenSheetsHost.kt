@@ -65,10 +65,12 @@ internal fun EditorDockedPanelHost(
     onLaunchSafExport: (Pair<String, String>) -> Unit,
     onLaunchBatchPicker: (PickVisualMediaRequest) -> Unit,
     onToolSelectedFromHub: (com.example.core.graph.EditNodeKind) -> Unit = viewModel::selectToolFromHub,
+    onToolIdSelectedFromHub: (StudioToolId) -> Unit = viewModel::selectToolById,
     lassoDraftCount: Int = 0,
     onLassoClosePolygon: () -> Unit = {},
     onLassoUndoPoint: () -> Unit = {},
     onLassoClearDraft: () -> Unit = {},
+    onCustomizeStrip: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
@@ -152,12 +154,15 @@ internal fun EditorDockedPanelHost(
                         visible = true,
                         graph = currentGraph,
                         selectedNode = selectedNode,
+                        activeToolId = uiState.activeToolId,
                         isLooksActive = uiState.isLooksMode,
                         hasAiModel = hasAiModel,
                         activeLayerId = uiState.activeLayerId,
                         onSelectTool = onToolSelectedFromHub,
+                        onSelectToolById = onToolIdSelectedFromHub,
                         onGlobalOnlyBlocked = viewModel::notifyGlobalOnlyBlocked,
                         onOpenLooks = viewModel::enterLooksMode,
+                        onCustomizeStrip = onCustomizeStrip,
                         onDismiss = viewModel::dismissSheet
                     )
                 }

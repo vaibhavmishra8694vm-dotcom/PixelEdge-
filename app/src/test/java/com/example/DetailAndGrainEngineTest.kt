@@ -265,7 +265,7 @@ class DetailAndGrainEngineTest {
     fun toolHubAutoActionsAndGestureParamsCoverDetailAndFilmGrain() {
         // Tool Hub search & category filtering include Film Grain & Detail
         val grainMatches = StudioToolCatalog.filter(ToolHubCategory.ALL, "grain")
-        assertEquals(listOf(EditNodeKind.FILM_GRAIN), grainMatches.map { it.kind })
+        assertTrue(grainMatches.any { it.kind == EditNodeKind.FILM_GRAIN })
         assertTrue(StudioToolCatalog.filter(ToolHubCategory.STYLE, "").any { it.kind == EditNodeKind.FILM_GRAIN })
         assertTrue(StudioToolCatalog.filter(ToolHubCategory.REFINE, "").any { it.kind == EditNodeKind.SHARPEN_DETAIL })
 

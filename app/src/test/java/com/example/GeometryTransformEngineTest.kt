@@ -282,7 +282,7 @@ class GeometryTransformEngineTest {
         val (withGeom, geomId) = EditorGraphMutations.selectOrInsertToolNode(base, EditNodeKind.CROP_TRANSFORM)
         val geomNode = withGeom.findNode(geomId)!!
         val specs = EditorGestureEngine.paramsForNode(geomNode)
-        assertEquals(4, specs.size)
+        assertEquals(5, specs.size)
         assertEquals("Straighten", specs[0].label)
         assertEquals("+2.5°", EditorGestureEngine.formatParamValue(specs[0], 2.5f))
         assertEquals("0.0°", EditorGestureEngine.formatParamValue(specs[0], 0.01f))

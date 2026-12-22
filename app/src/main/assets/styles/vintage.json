@@ -1,0 +1,16 @@
+{
+  "tool": "VINTAGE",
+  "version": 1,
+  "styles": [
+    { "id": "vintage_01", "name": "Sunwashed", "exposure": 0.08, "contrast": -0.10, "saturation": -0.18, "fade": 0.14, "tintR": 1.08, "tintG": 1.02, "tintB": 0.88, "shadowTintR": 0.04, "shadowTintG": 0.02, "shadowTintB": 0.05 },
+    { "id": "vintage_02", "name": "Amber Slide", "exposure": 0.04, "contrast": 0.12, "saturation": -0.08, "fade": 0.08, "tintR": 1.12, "tintG": 1.00, "tintB": 0.80, "shadowTintR": 0.06, "shadowTintG": 0.02, "shadowTintB": 0.00 },
+    { "id": "vintage_03", "name": "Mint Porch", "exposure": 0.06, "contrast": -0.06, "saturation": -0.22, "fade": 0.16, "tintR": 0.94, "tintG": 1.06, "tintB": 1.00, "shadowTintR": 0.01, "shadowTintG": 0.05, "shadowTintB": 0.04 },
+    { "id": "vintage_04", "name": "Faded Teal", "exposure": 0.02, "contrast": 0.04, "saturation": -0.26, "fade": 0.20, "tintR": 0.90, "tintG": 1.03, "tintB": 1.08, "shadowTintR": 0.00, "shadowTintG": 0.05, "shadowTintB": 0.07 },
+    { "id": "vintage_05", "name": "Rose Matte", "exposure": 0.10, "contrast": -0.12, "saturation": -0.16, "fade": 0.22, "tintR": 1.10, "tintG": 0.96, "tintB": 1.02, "shadowTintR": 0.07, "shadowTintG": 0.02, "shadowTintB": 0.04 },
+    { "id": "vintage_06", "name": "Olive Print", "exposure": -0.04, "contrast": 0.08, "saturation": -0.30, "fade": 0.12, "tintR": 1.04, "tintG": 1.05, "tintB": 0.84, "shadowTintR": 0.03, "shadowTintG": 0.04, "shadowTintB": 0.01 },
+    { "id": "vintage_07", "name": "Sepia Linen", "exposure": 0.00, "contrast": 0.06, "saturation": -0.68, "fade": 0.15, "tintR": 1.14, "tintG": 1.01, "tintB": 0.82, "shadowTintR": 0.06, "shadowTintG": 0.03, "shadowTintB": 0.00 },
+    { "id": "vintage_08", "name": "Cool Postcard", "exposure": 0.05, "contrast": 0.02, "saturation": -0.20, "fade": 0.14, "tintR": 0.92, "tintG": 0.98, "tintB": 1.12, "shadowTintR": 0.01, "shadowTintG": 0.02, "shadowTintB": 0.08 },
+    { "id": "vintage_09", "name": "Mustard Album", "exposure": -0.02, "contrast": 0.14, "saturation": -0.14, "fade": 0.10, "tintR": 1.14, "tintG": 1.04, "tintB": 0.76, "shadowTintR": 0.05, "shadowTintG": 0.03, "shadowTintB": 0.00 },
+    { "id": "vintage_10", "name": "Dusk Cream", "exposure": -0.08, "contrast": -0.04, "saturation": -0.32, "fade": 0.24, "tintR": 1.06, "tintG": 0.97, "tintB": 0.92, "shadowTintR": 0.06, "shadowTintG": 0.02, "shadowTintB": 0.05 }
+  ]
+}

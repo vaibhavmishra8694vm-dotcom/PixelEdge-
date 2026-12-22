@@ -140,6 +140,7 @@ data class GeometryTransformParams(
     val straightenDegrees: Float = 0f,
     val perspectiveVertical: Float = 0f,
     val perspectiveHorizontal: Float = 0f,
+    val perspectiveScale: Float = 1f,
     val lensDistortion: Float = 0f,
     val autoCropFraming: Boolean = true
 ) {
@@ -157,6 +158,11 @@ data class GeometryTransformParams(
         },
         perspectiveVertical = sanitizeUnitSigned(perspectiveVertical),
         perspectiveHorizontal = sanitizeUnitSigned(perspectiveHorizontal),
+        perspectiveScale = if (perspectiveScale.isFinite()) {
+            perspectiveScale.coerceIn(MIN_PERSPECTIVE_SCALE, MAX_PERSPECTIVE_SCALE)
+        } else {
+            1f
+        },
         lensDistortion = sanitizeUnitSigned(lensDistortion),
         autoCropFraming = autoCropFraming
     )
@@ -170,6 +176,7 @@ data class GeometryTransformParams(
             abs(straightenDegrees) < 0.01f &&
             abs(perspectiveVertical) < 0.0005f &&
             abs(perspectiveHorizontal) < 0.0005f &&
+            abs(perspectiveScale - 1f) < 0.001f &&
             abs(lensDistortion) < 0.0005f
     }
 
@@ -188,6 +195,7 @@ data class GeometryTransformParams(
             EditGraph.PARAM_STRAIGHTEN_DEG to NodeParamValue.FloatValue(s.straightenDegrees),
             EditGraph.PARAM_PERSPECTIVE_V to NodeParamValue.FloatValue(s.perspectiveVertical),
             EditGraph.PARAM_PERSPECTIVE_H to NodeParamValue.FloatValue(s.perspectiveHorizontal),
+            EditGraph.PARAM_PERSPECTIVE_SCALE to NodeParamValue.FloatValue(s.perspectiveScale),
             EditGraph.PARAM_LENS_DISTORTION to NodeParamValue.FloatValue(s.lensDistortion),
             EditGraph.PARAM_AUTO_CROP_FRAMING to NodeParamValue.BoolValue(s.autoCropFraming)
         )
@@ -196,6 +204,8 @@ data class GeometryTransformParams(
     companion object {
         const val MIN_STRAIGHTEN_DEG = -45f
         const val MAX_STRAIGHTEN_DEG = 45f
+        const val MIN_PERSPECTIVE_SCALE = 0.5f
+        const val MAX_PERSPECTIVE_SCALE = 2.0f
         const val PERSPECTIVE_STRENGTH = 0.40f
         const val LENS_K1_STRENGTH = 0.34f
         const val MAX_AUTO_INSCRIBE_SCALE = 2.6f
@@ -217,6 +227,7 @@ data class GeometryTransformParams(
             straightenDegrees = node.floatParam(EditGraph.PARAM_STRAIGHTEN_DEG, 0f),
             perspectiveVertical = node.floatParam(EditGraph.PARAM_PERSPECTIVE_V, 0f),
             perspectiveHorizontal = node.floatParam(EditGraph.PARAM_PERSPECTIVE_H, 0f),
+            perspectiveScale = node.floatParam(EditGraph.PARAM_PERSPECTIVE_SCALE, 1f),
             lensDistortion = node.floatParam(EditGraph.PARAM_LENS_DISTORTION, 0f),
             autoCropFraming = node.boolParam(EditGraph.PARAM_AUTO_CROP_FRAMING, true)
         ).sanitized()
@@ -684,9 +695,10 @@ object GeometryTransformEngine {
     ): FloatArray {
         val s = params.sanitized()
         val safeAspect = if (orientedAspect.isFinite() && orientedAspect > 0.05f) orientedAspect else 1f
-        val invScale = (1f / autoScale.coerceAtLeast(1f))
+        val combinedScale = (autoScale.coerceAtLeast(1f) * s.perspectiveScale).coerceAtLeast(0.25f)
+        val invScale = 1f / combinedScale
 
-        // 1) S_inv: scale centered frame by 1/autoScale
+        // 1) S_inv: scale centered frame by 1/(autoScale * perspectiveScale)
         val sInv = colMajor(
             invScale, 0f, 0f,
             0f, invScale, 0f,
@@ -799,7 +811,7 @@ object GeometryTransformEngine {
         lensK1: Float,
         scale: Float
     ): Boolean {
-        val m = buildInverseHomographyColMajor(params, orientedAspect, scale)
+        val m = buildInverseHomographyColMajor(params.copy(perspectiveScale = 1f), orientedAspect, scale)
         val steps = 8
         for (i in 0..steps) {
             val t = -1f + (2f * i / steps.toFloat())

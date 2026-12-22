@@ -314,6 +314,22 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
             return max(mix(vec3(lum), outRgb, satFactor), vec3(0.0));
         }
 
+        vec3 applyColour(vec3 rgb, vec4 p) {
+            // p: x=saturation, y=vibrance, z=warmth
+            vec3 outRgb = max(rgb, vec3(0.0));
+            float warm = p.z * 0.24;
+            if (abs(warm) > 0.0005) {
+                outRgb *= vec3(exp2(warm), 1.0, exp2(-warm));
+            }
+            float lum = luma(outRgb);
+            float maxC = max(outRgb.r, max(outRgb.g, outRgb.b));
+            float minC = min(outRgb.r, min(outRgb.g, outRgb.b));
+            float approxSat = (maxC - minC) / max(maxC, 0.0001);
+            float vibBoost = p.y * (1.0 - clamp(approxSat, 0.0, 1.0));
+            float satFactor = max(0.0, 1.0 + p.x + vibBoost);
+            return max(mix(vec3(lum), outRgb, satFactor), vec3(0.0));
+        }
+
         vec3 applyHslMixer(vec3 rgb) {
             // HDR-safe selective 8-band HSL via baked 256x1 circular hue LUT
             vec3 safeRgb = max(rgb, vec3(0.0));
@@ -496,6 +512,8 @@ ${StudioSelectiveShaders.SELECTIVE_FUNCTIONS_GLSL}
 
 ${StudioAiRestoreShaders.AI_RESTORE_FUNCTIONS_GLSL}
 
+${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
+
         float computeMaskWeight(vec3 baseRgb, vec2 uv, vec4 mp) {
             int maskType = int(mp.x + 0.5);
             if (maskType <= 0) return 1.0;
@@ -576,6 +594,7 @@ ${StudioAiRestoreShaders.AI_RESTORE_FUNCTIONS_GLSL}
             vec3 base = sanitizeLinearRgb(src.rgb, vec3(0.0));
             vec3 processed = base;
 
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
             if (uNodeKind == 1) {
                 processed = applyExposureTone(base, uParams, uParams2);
             } else if (uNodeKind == 2) {
@@ -612,11 +631,28 @@ ${StudioAiRestoreShaders.AI_RESTORE_FUNCTIONS_GLSL}
                 processed = applyLensBlur(base, uParams, uParams2);
             } else if (uNodeKind == 19) {
                 processed = applyMotionBlur(base, uParams, uParams2);
+            } else if (uNodeKind == 20) {
+                processed = applyColour(base, uParams);
+            } else if (uNodeKind == 21) {
+                processed = applyDramaStyle(base, vTexCoord, uParams, uParams2, uWheelShadows, uWheelMidtones);
+            } else if (uNodeKind == 22) {
+                processed = applyVintageStyle(base, vTexCoord, fullUv, uParams, uParams2, uWheelShadows, uWheelMidtones);
+            } else if (uNodeKind == 23) {
+                processed = applyRetroLuxStyle(base, fullUv, uParams, uParams2, uWheelShadows, uWheelMidtones, uWheelHighlights);
+            } else if (uNodeKind == 24) {
+                processed = applyGrungeStyle(base, fullUv, uParams, uParams2, uWheelShadows, uWheelMidtones);
+            } else if (uNodeKind == 25) {
+                processed = applyNoirStyle(base, fullUv, uParams, uParams2, uWheelShadows);
+            } else if (uNodeKind == 26) {
+                processed = applyGlamourGlowStyle(base, vTexCoord, uParams, uParams2);
+            } else if (uNodeKind == 27) {
+                processed = applyBlackWhiteStyle(base, fullUv, uParams, uParams2);
+            } else if (uNodeKind == 28) {
+                processed = applyTonalContrast(base, vTexCoord, uParams, uParams2);
             }
 
             vec3 safeProcessed = sanitizeLinearRgb(processed, base);
             vec3 blended = sanitizeLinearRgb(applyBlend(base, safeProcessed, uBlendMode), base);
-            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
             float rawMask = (uHasNodeMaskTex == 1)
                 ? texture(uNodeMaskTex, vTexCoord).r
                 : computeMaskWeight(base, fullUv, uMaskParams);

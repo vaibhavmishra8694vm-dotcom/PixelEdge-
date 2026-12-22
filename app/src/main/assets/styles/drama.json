@@ -1,0 +1,12 @@
+{
+  "tool": "DRAMA",
+  "version": 1,
+  "styles": [
+    { "id": "drama_1", "name": "Drama 1", "localContrast": 0.65, "toneContrast": 0.22, "exposure": -0.05, "saturation": -0.18, "shadowLift": 0.08, "highlightPull": -0.22, "tintR": 0.98, "tintG": 1.00, "tintB": 1.03 },
+    { "id": "drama_2", "name": "Drama 2", "localContrast": 0.88, "toneContrast": 0.34, "exposure": -0.10, "saturation": -0.28, "shadowLift": 0.06, "highlightPull": -0.34, "tintR": 0.96, "tintG": 0.99, "tintB": 1.06 },
+    { "id": "bright_1", "name": "Bright 1", "localContrast": 0.48, "toneContrast": 0.14, "exposure": 0.24, "saturation": 0.08, "shadowLift": 0.16, "highlightPull": -0.18, "tintR": 1.02, "tintG": 1.01, "tintB": 0.98 },
+    { "id": "bright_2", "name": "Bright 2", "localContrast": 0.72, "toneContrast": 0.20, "exposure": 0.36, "saturation": 0.12, "shadowLift": 0.22, "highlightPull": -0.24, "tintR": 1.04, "tintG": 1.02, "tintB": 0.97 },
+    { "id": "dark_1", "name": "Dark 1", "localContrast": 0.74, "toneContrast": 0.30, "exposure": -0.32, "saturation": -0.22, "shadowLift": -0.05, "highlightPull": -0.28, "tintR": 0.95, "tintG": 0.99, "tintB": 1.05 },
+    { "id": "dark_2", "name": "Dark 2", "localContrast": 0.96, "toneContrast": 0.42, "exposure": -0.48, "saturation": -0.38, "shadowLift": -0.08, "highlightPull": -0.38, "tintR": 0.93, "tintG": 0.97, "tintB": 1.08 }
+  ]
+}

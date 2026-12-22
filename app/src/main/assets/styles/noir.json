@@ -1,0 +1,14 @@
+{
+  "tool": "NOIR",
+  "version": 1,
+  "styles": [
+    { "id": "noir_01", "name": "Noir 1", "exposure": -0.08, "contrast": 0.44, "fade": 0.10, "tintR": 1.00, "tintG": 1.00, "tintB": 1.00, "grain": 0.16 },
+    { "id": "noir_02", "name": "Noir 2", "exposure": -0.18, "contrast": 0.58, "fade": 0.06, "tintR": 0.98, "tintG": 0.99, "tintB": 1.03, "grain": 0.22 },
+    { "id": "noir_03", "name": "Soft Wash", "exposure": 0.04, "contrast": 0.26, "fade": 0.24, "tintR": 1.03, "tintG": 1.01, "tintB": 0.96, "grain": 0.14 },
+    { "id": "noir_04", "name": "Silver Ink", "exposure": -0.12, "contrast": 0.52, "fade": 0.14, "tintR": 0.96, "tintG": 0.99, "tintB": 1.05, "grain": 0.26 },
+    { "id": "noir_05", "name": "Warm Print", "exposure": -0.04, "contrast": 0.36, "fade": 0.18, "tintR": 1.08, "tintG": 1.01, "tintB": 0.90, "grain": 0.18 },
+    { "id": "noir_06", "name": "Hard Key", "exposure": -0.24, "contrast": 0.68, "fade": 0.04, "tintR": 1.00, "tintG": 1.00, "tintB": 1.02, "grain": 0.24 },
+    { "id": "noir_07", "name": "Matte Dusk", "exposure": 0.00, "contrast": 0.30, "fade": 0.30, "tintR": 0.97, "tintG": 1.01, "tintB": 1.04, "grain": 0.20 },
+    { "id": "noir_08", "name": "Charcoal", "exposure": -0.28, "contrast": 0.62, "fade": 0.12, "tintR": 1.02, "tintG": 1.00, "tintB": 0.98, "grain": 0.32 }
+  ]
+}

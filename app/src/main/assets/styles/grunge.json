@@ -1,0 +1,14 @@
+{
+  "tool": "GRUNGE",
+  "version": 1,
+  "styles": [
+    { "id": "grunge_01", "name": "Raw Slate", "exposure": -0.06, "contrast": 0.24, "saturation": -0.32, "fade": 0.08, "tintR": 0.96, "tintG": 0.99, "tintB": 1.04, "textureScale": 1.0 },
+    { "id": "grunge_02", "name": "Rust Yard", "exposure": -0.08, "contrast": 0.28, "saturation": -0.22, "fade": 0.10, "tintR": 1.12, "tintG": 0.96, "tintB": 0.82, "textureScale": 1.25 },
+    { "id": "grunge_03", "name": "Alley Mist", "exposure": 0.04, "contrast": 0.14, "saturation": -0.42, "fade": 0.18, "tintR": 0.94, "tintG": 1.04, "tintB": 1.02, "textureScale": 0.85 },
+    { "id": "grunge_04", "name": "Iron Grit", "exposure": -0.14, "contrast": 0.36, "saturation": -0.58, "fade": 0.06, "tintR": 1.00, "tintG": 1.00, "tintB": 1.00, "textureScale": 1.45 },
+    { "id": "grunge_05", "name": "Moss Wall", "exposure": -0.04, "contrast": 0.20, "saturation": -0.28, "fade": 0.14, "tintR": 0.96, "tintG": 1.08, "tintB": 0.88, "textureScale": 1.15 },
+    { "id": "grunge_06", "name": "Ochre Dust", "exposure": 0.02, "contrast": 0.18, "saturation": -0.24, "fade": 0.16, "tintR": 1.10, "tintG": 1.03, "tintB": 0.80, "textureScale": 0.95 },
+    { "id": "grunge_07", "name": "Blue Concrete", "exposure": -0.10, "contrast": 0.30, "saturation": -0.38, "fade": 0.12, "tintR": 0.88, "tintG": 0.96, "tintB": 1.14, "textureScale": 1.35 },
+    { "id": "grunge_08", "name": "Coal Paper", "exposure": -0.18, "contrast": 0.40, "saturation": -0.72, "fade": 0.14, "tintR": 1.04, "tintG": 1.00, "tintB": 0.92, "textureScale": 1.60 }
+  ]
+}

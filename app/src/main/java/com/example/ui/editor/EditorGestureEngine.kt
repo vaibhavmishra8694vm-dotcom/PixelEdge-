@@ -105,7 +105,8 @@ object EditorGestureEngine {
             when (selectedNodeKind) {
                 EditNodeKind.CROP_TRANSFORM,
                 EditNodeKind.HEAL_RETOUCH,
-                EditNodeKind.SELECTIVE_POINTS -> return false
+                EditNodeKind.SELECTIVE_POINTS,
+                EditNodeKind.BRUSH_ADJUST -> return false
                 else -> Unit
             }
         }
@@ -201,7 +202,8 @@ object EditorGestureEngine {
         curveChannel: CurveChannel = CurveChannel.MASTER,
         wheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
         hslBand: HslBand = HslBand.RED,
-        selectivePointIndex: Int = -1
+        selectivePointIndex: Int = -1,
+        activeToolId: StudioToolId? = null
     ): List<AdjustableParamSpec> = when (node.kind) {
         EditNodeKind.EXPOSURE_TONE -> listOf(
             AdjustableParamSpec(EditGraph.PARAM_EXPOSURE_EV, "Exposure", -2.5f, 2.5f, 0f, ParamValueFormat.EV),
@@ -393,40 +395,102 @@ object EditorGestureEngine {
             ),
             opacitySpec()
         )
-        EditNodeKind.CROP_TRANSFORM -> listOf(
-            AdjustableParamSpec(
-                EditGraph.PARAM_STRAIGHTEN_DEG,
-                "Straighten",
-                GeometryTransformParams.MIN_STRAIGHTEN_DEG,
-                GeometryTransformParams.MAX_STRAIGHTEN_DEG,
-                0f,
-                ParamValueFormat.STRAIGHTEN_DEG
-            ),
-            AdjustableParamSpec(
-                EditGraph.PARAM_PERSPECTIVE_V,
-                "Vertical Persp.",
-                -1f,
-                1f,
-                0f,
-                ParamValueFormat.SIGNED_PERCENT
-            ),
-            AdjustableParamSpec(
-                EditGraph.PARAM_PERSPECTIVE_H,
-                "Horizontal Persp.",
-                -1f,
-                1f,
-                0f,
-                ParamValueFormat.SIGNED_PERCENT
-            ),
-            AdjustableParamSpec(
-                EditGraph.PARAM_LENS_DISTORTION,
-                "Lens Distortion",
-                -1f,
-                1f,
-                0f,
-                ParamValueFormat.SIGNED_PERCENT
+        EditNodeKind.CROP_TRANSFORM -> when (activeToolId) {
+            StudioToolId.CROP -> listOf(
+                AdjustableParamSpec(
+                    EditGraph.PARAM_STRAIGHTEN_DEG,
+                    "Straighten",
+                    GeometryTransformParams.MIN_STRAIGHTEN_DEG,
+                    GeometryTransformParams.MAX_STRAIGHTEN_DEG,
+                    0f,
+                    ParamValueFormat.STRAIGHTEN_DEG
+                )
             )
-        )
+            StudioToolId.PERSPECTIVE -> listOf(
+                AdjustableParamSpec(
+                    EditGraph.PARAM_PERSPECTIVE_V,
+                    "Vertical",
+                    -1f,
+                    1f,
+                    0f,
+                    ParamValueFormat.SIGNED_PERCENT
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_PERSPECTIVE_H,
+                    "Horizontal",
+                    -1f,
+                    1f,
+                    0f,
+                    ParamValueFormat.SIGNED_PERCENT
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_STRAIGHTEN_DEG,
+                    "Rotate",
+                    GeometryTransformParams.MIN_STRAIGHTEN_DEG,
+                    GeometryTransformParams.MAX_STRAIGHTEN_DEG,
+                    0f,
+                    ParamValueFormat.STRAIGHTEN_DEG
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_PERSPECTIVE_SCALE,
+                    "Scale",
+                    GeometryTransformParams.MIN_PERSPECTIVE_SCALE,
+                    GeometryTransformParams.MAX_PERSPECTIVE_SCALE,
+                    1f,
+                    ParamValueFormat.UNSIGNED_PERCENT
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_LENS_DISTORTION,
+                    "Lens Distortion",
+                    -1f,
+                    1f,
+                    0f,
+                    ParamValueFormat.SIGNED_PERCENT
+                )
+            )
+            else -> listOf(
+                AdjustableParamSpec(
+                    EditGraph.PARAM_STRAIGHTEN_DEG,
+                    "Straighten",
+                    GeometryTransformParams.MIN_STRAIGHTEN_DEG,
+                    GeometryTransformParams.MAX_STRAIGHTEN_DEG,
+                    0f,
+                    ParamValueFormat.STRAIGHTEN_DEG
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_PERSPECTIVE_V,
+                    "Vertical Persp.",
+                    -1f,
+                    1f,
+                    0f,
+                    ParamValueFormat.SIGNED_PERCENT
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_PERSPECTIVE_H,
+                    "Horizontal Persp.",
+                    -1f,
+                    1f,
+                    0f,
+                    ParamValueFormat.SIGNED_PERCENT
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_PERSPECTIVE_SCALE,
+                    "Scale",
+                    GeometryTransformParams.MIN_PERSPECTIVE_SCALE,
+                    GeometryTransformParams.MAX_PERSPECTIVE_SCALE,
+                    1f,
+                    ParamValueFormat.UNSIGNED_PERCENT
+                ),
+                AdjustableParamSpec(
+                    EditGraph.PARAM_LENS_DISTORTION,
+                    "Lens Distortion",
+                    -1f,
+                    1f,
+                    0f,
+                    ParamValueFormat.SIGNED_PERCENT
+                )
+            )
+        }
         EditNodeKind.NOISE_REDUCTION -> listOf(
             AdjustableParamSpec(EditGraph.PARAM_DENOISE_LUMA, "Luma Denoise", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
             AdjustableParamSpec(
@@ -613,6 +677,75 @@ object EditorGestureEngine {
             AdjustableParamSpec(EditGraph.PARAM_MOTION_BLUR_STRENGTH, "Strength", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
             AdjustableParamSpec(EditGraph.PARAM_MOTION_BLUR_DISTANCE, "Distance", 0f, 0.12f, 0.04f, ParamValueFormat.UNSIGNED_PERCENT),
             AdjustableParamSpec(EditGraph.PARAM_MOTION_BLUR_ANGLE, "Angle", 0f, 360f, 0f, ParamValueFormat.DEGREES),
+            opacitySpec()
+        )
+        EditNodeKind.COLOUR -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_VIBRANCE, "Vibrance", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_COLOUR_WARMTH, "Warmth", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.DRAMA -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_STRENGTH, "Filter strength", 0f, 1f, 0.6f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.VINTAGE -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_STRENGTH, "Style strength", 0f, 1f, 0.65f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BLUR, "Blur", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_VIGNETTE, "Vignette", 0f, 1f, 0.25f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.RETRO_LUX -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_CONTRAST, "Contrast", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_STRENGTH, "Style strength", 0f, 1f, 0.65f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SCRATCHES, "Scratches", 0f, 1f, 0.15f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_LIGHT_LEAKS, "Light leaks", 0f, 1f, 0.2f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.GRUNGE -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_CONTRAST, "Contrast", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_STRENGTH, "Style strength", 0f, 1f, 0.65f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_TEXTURE, "Texture", 0f, 1f, 0.35f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.BLACK_WHITE -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_CONTRAST, "Contrast", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_GRAIN, "Grain", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.NOIR -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_STRENGTH, "Style strength", 0f, 1f, 0.75f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_FADE, "Fade", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_GRAIN, "Grain", 0f, 1f, 0.15f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.GLAMOUR_GLOW -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_GLOW, "Glow", 0f, 1f, 0.5f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_WARMTH, "Warmth", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.TONAL_CONTRAST -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_TONAL_HIGH, "High tones", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_TONAL_MID, "Mid tones", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_TONAL_LOW, "Low tones", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_TONAL_PROTECT_SHADOWS, "Protect shadows", 0f, 1f, 0.2f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_TONAL_PROTECT_HIGHLIGHTS, "Protect highlights", 0f, 1f, 0.2f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.BRUSH_ADJUST -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_BRUSH_RADIUS, "Brush Size", 0.01f, 0.25f, 0.06f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_BRUSH_SOFTNESS, "Softness", 0f, 1f, 0.5f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_BRUSH_FLOW, "Flow", 0.05f, 1f, 0.85f, ParamValueFormat.UNSIGNED_PERCENT),
             opacitySpec()
         )
         else -> listOf(opacitySpec())

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
@@ -104,6 +105,8 @@ fun EditorBottomStrip(
     selectedLookCategory: LookPackCategory = LookPackCategory.ALL,
     hasAiModel: Boolean,
     activeLayerId: String? = null,
+    activeToolId: StudioToolId? = null,
+    pinnedToolIds: List<StudioToolId> = StudioToolCatalog.defaultPinnedToolIds,
     photoBitmap: Bitmap? = null,
     onSelectLayer: (String?) -> Unit = {},
     onNewLayerClick: () -> Unit = {},
@@ -117,7 +120,9 @@ fun EditorBottomStrip(
     onReorderLayers: (Int, Int) -> Unit = { _, _ -> },
     onGlobalOnlyBlocked: () -> Unit = {},
     onSelectTool: (EditNodeKind) -> Unit,
+    onSelectToolById: (StudioToolId) -> Unit = { onSelectTool(it.defaultNodeKind) },
     onExpandToolGrid: () -> Unit,
+    onCustomizeStrip: () -> Unit = {},
     onSelectLookCategory: (LookPackCategory) -> Unit = {},
     onApplyLook: (StudioLookPreset) -> Unit,
     onToggleFavoriteLook: (String) -> Unit = {},
@@ -155,11 +160,14 @@ fun EditorBottomStrip(
                         ToolsHorizontalStrip(
                             graph = graph,
                             selectedNode = selectedNode,
+                            activeToolId = activeToolId,
+                            pinnedToolIds = pinnedToolIds,
                             hasAiModel = hasAiModel,
                             activeLayerId = activeLayerId,
-                            onSelectTool = onSelectTool,
+                            onSelectToolById = onSelectToolById,
                             onGlobalOnlyBlocked = onGlobalOnlyBlocked,
-                            onExpandToolGrid = onExpandToolGrid
+                            onExpandToolGrid = onExpandToolGrid,
+                            onCustomizeStrip = onCustomizeStrip
                         )
                     }
                     EditorBottomStripTab.LAYERS -> {
@@ -216,17 +224,20 @@ fun EditorBottomStrip(
 private fun ToolsHorizontalStrip(
     graph: EditGraph,
     selectedNode: EditNode?,
+    activeToolId: StudioToolId?,
+    pinnedToolIds: List<StudioToolId>,
     hasAiModel: Boolean,
     activeLayerId: String?,
-    onSelectTool: (EditNodeKind) -> Unit,
+    onSelectToolById: (StudioToolId) -> Unit,
     onGlobalOnlyBlocked: () -> Unit,
-    onExpandToolGrid: () -> Unit
+    onExpandToolGrid: () -> Unit,
+    onCustomizeStrip: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val studioColors = LocalStudioColors.current
-    val stripTools = remember { StudioToolCatalog.stripTools }
+    val stripTools = remember(pinnedToolIds) { StudioToolCatalog.resolveStripTools(pinnedToolIds) }
 
     Box(
         modifier = Modifier
@@ -260,26 +271,32 @@ private fun ToolsHorizontalStrip(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(stripTools, key = { it.kind.name }) { tool ->
+            items(stripTools, key = { it.id.name }) { tool ->
                 val isGlobalBlocked = activeLayerId != null && EditLayer.isGlobalOnly(tool.kind)
                 val existingNode = if (isGlobalBlocked) null else graph.findNodeOnLayer(tool.kind, activeLayerId)
-                val isActive = !isGlobalBlocked && selectedNode?.kind == tool.kind && selectedNode.layerId == activeLayerId
+                val isActive = !isGlobalBlocked && (
+                    if (activeToolId != null) {
+                        activeToolId == tool.id && selectedNode?.layerId == activeLayerId
+                    } else {
+                        selectedNode?.kind == tool.kind && selectedNode.layerId == activeLayerId
+                    }
+                    )
                 val isEdited = existingNode != null && EditorGestureEngine.isNodeEdited(existingNode)
                 val hasMask = existingNode?.hasAnyMask == true
-                val label = StudioToolCatalog.stripLabelForKind(tool.kind, hasAiModel = hasAiModel)
+                val label = stringResource(tool.labelRes)
 
                 Box(
                     modifier = Modifier
-                        .widthIn(min = 66.dp, max = 78.dp)
+                        .widthIn(min = 68.dp, max = 88.dp)
                         .alpha(if (isGlobalBlocked) 0.42f else 1f)
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isActive) accent.copy(alpha = 0.14f) else Color.Transparent)
                         .clickable {
-                            if (isGlobalBlocked) onGlobalOnlyBlocked() else onSelectTool(tool.kind)
+                            if (isGlobalBlocked) onGlobalOnlyBlocked() else onSelectToolById(tool.id)
                         }
                         .padding(horizontal = 4.dp, vertical = 8.dp)
-                        .testTag("strip_tool_${tool.kind.name.lowercase(Locale.US)}"),
+                        .testTag("strip_tool_${tool.id.name.lowercase(Locale.US)}"),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isEdited || hasMask) {
@@ -297,7 +314,7 @@ private fun ToolsHorizontalStrip(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = iconForToolKind(tool.kind),
+                            imageVector = iconForToolId(tool.id),
                             contentDescription = label,
                             tint = if (isActive) accent else onSurface,
                             modifier = Modifier.size(22.dp)
@@ -305,13 +322,12 @@ private fun ToolsHorizontalStrip(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
+                                fontSize = 10.5.sp,
+                                lineHeight = 12.5.sp,
                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
                             ),
                             color = if (isActive) accent else onSurfaceVariant,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
                             softWrap = true
                         )
                         if (isGlobalBlocked) {
@@ -337,6 +353,43 @@ private fun ToolsHorizontalStrip(
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+            }
+            item(key = "strip_tool_customize") {
+                val customizeLabel = stringResource(R.string.editor_customize_strip_button)
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 68.dp, max = 88.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
+                        .clickable(onClick = onCustomizeStrip)
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .testTag("strip_tool_customize"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = customizeLabel,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = customizeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = accent,
+                            textAlign = TextAlign.Center,
+                            softWrap = true
+                        )
                     }
                 }
             }

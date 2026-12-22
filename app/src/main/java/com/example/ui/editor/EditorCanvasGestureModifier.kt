@@ -282,7 +282,8 @@ fun Modifier.studioCanvasGestures(
                         curveChannel = snapshot.selectedCurveChannel,
                         wheelZone = snapshot.selectedColorWheelZone,
                         hslBand = snapshot.selectedHslBand,
-                        selectivePointIndex = snapshot.selectedSelectivePointIndex
+                        selectivePointIndex = snapshot.selectedSelectivePointIndex,
+                        activeToolId = snapshot.activeToolId
                     )
                 }.orEmpty()
             }

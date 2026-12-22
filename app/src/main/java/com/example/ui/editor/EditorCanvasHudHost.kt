@@ -530,6 +530,7 @@ internal fun BoxScope.EditorFloatingBottomControls(
                 EditorGeometryQuickBar(
                     params = geomParams,
                     showCropFrameOverlay = uiState.showCropFrameOverlay,
+                    isPerspectiveMode = uiState.activeToolId == StudioToolId.PERSPECTIVE,
                     onRotate90 = viewModel::rotateGeometry90,
                     onToggleFlipH = viewModel::toggleFlipHorizontal,
                     onToggleFlipV = viewModel::toggleFlipVertical,
@@ -620,6 +621,11 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     vignetteAmount = vignetteAmount,
                     lensProfile = lensProfile,
                     isAnalyzingCa = uiState.isAnalyzingChromaticAberration,
+                    mode = if (uiState.activeToolId == StudioToolId.OPTICS) {
+                        OpticsPanelMode.OPTICS_ONLY
+                    } else {
+                        OpticsPanelMode.CA_ONLY
+                    },
                     onToggleAutoCa = viewModel::toggleAutoChromaticAberration,
                     onCaParamChange = viewModel::setOpticsCaParam,
                     onToggleLensProfile = viewModel::toggleEmbeddedLensProfile,
@@ -703,6 +709,61 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     params = motionBlurParams,
                     onUpdateParams = viewModel::updateMotionBlurParams,
                     onReset = viewModel::resetMotionBlurParams
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            com.example.core.imaging.StyleToolEngine.isStyleToolKind(selectedNode.kind)
+        ) {
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorStyleToolBar(
+                    node = selectedNode,
+                    sourceBitmap = readyState.bitmap,
+                    onSelectStyle = viewModel::selectStylePreset,
+                    onRandomizeSeed = viewModel::randomizeStyleSeed
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.BRUSH_ADJUST
+        ) {
+            val brushParams = remember(selectedNode) {
+                com.example.core.imaging.BrushAdjustParams.fromNode(selectedNode)
+            }
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorBrushAdjustQuickBar(
+                    params = brushParams,
+                    onUpdateParams = viewModel::updateBrushAdjustParams,
+                    onUndoStroke = viewModel::undoBrushAdjustStroke
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.FILM_GRAIN
+        ) {
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorGrainyFilmBar(
+                    node = selectedNode,
+                    onSelectFilmStyle = viewModel::selectGrainyFilmStyle,
+                    onUpdateParam = viewModel::updateGrainyFilmParam
                 )
             }
         }

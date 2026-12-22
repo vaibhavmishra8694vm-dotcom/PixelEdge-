@@ -45,6 +45,12 @@ import kotlin.math.roundToInt
  * Respects both Light and Dark themes, enforces 48dp minimum touch targets, keeps numeric
  * readouts in monospace, and keeps all user-facing strings in strings.xml.
  */
+enum class OpticsPanelMode {
+    COMBINED,
+    CA_ONLY,
+    OPTICS_ONLY
+}
+
 @Composable
 fun EditorOpticsQuickBar(
     opticsNode: EditNode,
@@ -52,6 +58,7 @@ fun EditorOpticsQuickBar(
     vignetteAmount: Float,
     lensProfile: DngLensProfile?,
     isAnalyzingCa: Boolean,
+    mode: OpticsPanelMode = OpticsPanelMode.COMBINED,
     onToggleAutoCa: (Boolean) -> Unit,
     onCaParamChange: (key: String, value: Float) -> Unit,
     onToggleLensProfile: (Boolean) -> Unit,
@@ -103,7 +110,11 @@ fun EditorOpticsQuickBar(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = stringResource(R.string.editor_optics_title),
+                        text = if (mode == OpticsPanelMode.CA_ONLY) {
+                            stringResource(R.string.editor_ca_title)
+                        } else {
+                            stringResource(R.string.editor_optics_title)
+                        },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = colorScheme.onSurface
                     )
@@ -121,8 +132,9 @@ fun EditorOpticsQuickBar(
                 }
             }
 
-            // 1. Remove Chromatic Aberration toggle
-            Row(
+            // 1. Remove Chromatic Aberration toggle & manual sliders
+            if (mode != OpticsPanelMode.OPTICS_ONLY) {
+                Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -196,19 +208,23 @@ fun EditorOpticsQuickBar(
                 onValueChange = { onCaParamChange(EditGraph.PARAM_CA_BLUE_YELLOW, it) },
                 tag = "optics_blue_yellow_slider"
             )
-            OpticsSliderRow(
-                label = stringResource(R.string.editor_optics_ca_defringe),
-                value = defringe,
-                valueRange = 0f..1f,
-                signed = false,
-                onValueChange = { onCaParamChange(EditGraph.PARAM_CA_DEFRINGE, it) },
-                tag = "optics_defringe_slider"
-            )
+                OpticsSliderRow(
+                    label = stringResource(R.string.editor_optics_ca_defringe),
+                    value = defringe,
+                    valueRange = 0f..1f,
+                    signed = false,
+                    onValueChange = { onCaParamChange(EditGraph.PARAM_CA_DEFRINGE, it) },
+                    tag = "optics_defringe_slider"
+                )
+            }
 
-            HorizontalDivider(color = colorScheme.outlineVariant)
+            if (mode == OpticsPanelMode.COMBINED) {
+                HorizontalDivider(color = colorScheme.outlineVariant)
+            }
 
             // 2. Enable Lens Corrections toggle + honest Profile status row
-            Row(
+            if (mode != OpticsPanelMode.CA_ONLY) {
+                Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -281,11 +297,12 @@ fun EditorOpticsQuickBar(
                 onValueChange = onVignetteChange,
                 tag = "optics_vignette_slider"
             )
-            Text(
-                text = stringResource(R.string.editor_optics_manual_note),
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.onSurfaceVariant
-            )
+                Text(
+                    text = stringResource(R.string.editor_optics_manual_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

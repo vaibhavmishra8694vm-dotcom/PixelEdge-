@@ -167,6 +167,7 @@ data class EditorUiState(
         lastActionLabel = "Initial"
     ),
     val selectedNodeId: EditNodeId? = null,
+    val activeToolId: StudioToolId? = null,
     val selectedParamIndex: Int = 0,
     val selectedCurveChannel: CurveChannel = CurveChannel.MASTER,
     val selectedColorWheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
@@ -231,7 +232,8 @@ data class EditorUiState(
     val pendingOpacityLayerId: String? = null,
     val selectedTextItemId: String? = null,
     val editingTextItemId: String? = null,
-    val customTextStyles: List<com.example.core.imaging.TextStylePreset> = emptyList()
+    val customTextStyles: List<com.example.core.imaging.TextStylePreset> = emptyList(),
+    val pinnedToolIds: List<StudioToolId> = StudioToolCatalog.defaultPinnedToolIds
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->

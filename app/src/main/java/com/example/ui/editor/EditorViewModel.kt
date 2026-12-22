@@ -323,6 +323,11 @@ class EditorViewModel(
                 _uiState.update { it.copy(gestureHintUseCount = appSettings.gestureHintUseCount) }
             }
         }
+        viewModelScope.launch {
+            settingsRepository.pinnedToolIds.collectLatest { ids ->
+                _uiState.update { it.copy(pinnedToolIds = ids) }
+            }
+        }
         loadFullResolutionPreview()
     }
 
@@ -338,6 +343,81 @@ class EditorViewModel(
 
     fun selectNode(nodeId: EditNodeId) = layerController.selectNode(nodeId)
     fun selectToolFromHub(kind: EditNodeKind) = layerController.selectToolFromHub(kind)
+    fun selectToolById(toolId: StudioToolId) = layerController.selectToolById(toolId)
+    fun selectStylePreset(styleId: String) {
+        val state = _uiState.value
+        val nodeId = state.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (!com.example.core.imaging.StyleToolEngine.isStyleToolKind(node.kind)) return
+        val next = graph.updateParameter(
+            nodeId,
+            EditGraph.PARAM_STYLE_ID,
+            com.example.core.graph.NodeParamValue.StringValue(styleId)
+        )
+        historyManager.commit(next, actionLabel = "${node.label}: $styleId")
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun randomizeStyleSeed() {
+        val state = _uiState.value
+        val nodeId = state.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (!com.example.core.imaging.StyleToolEngine.isStyleToolKind(node.kind)) return
+        val currentSeed = node.intParam(EditGraph.PARAM_STYLE_SEED, com.example.core.imaging.StyleToolEngine.DEFAULT_SEED)
+        val nextSeed = ((currentSeed * 1103515245L + 12345L) and 0x7FFFFFFFL).toInt().coerceAtLeast(1)
+        val next = graph.updateParameter(
+            nodeId,
+            EditGraph.PARAM_STYLE_SEED,
+            com.example.core.graph.NodeParamValue.IntValue(nextSeed)
+        )
+        historyManager.commit(next, actionLabel = "${node.label}: Randomize seed")
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun updateBrushAdjustParams(params: com.example.core.imaging.BrushAdjustParams) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.BRUSH_ADJUST) return
+        val nextNodes = graph.nodes.map {
+            if (it.id == nodeId) it.copy(parameters = params.toNodeParameters()) else it
+        }
+        historyManager.commit(graph.copy(nodes = nextNodes), actionLabel = "Brush adjust")
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun undoBrushAdjustStroke() {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.BRUSH_ADJUST) return
+        val current = com.example.core.imaging.BrushAdjustParams.fromNode(node)
+        updateBrushAdjustParams(com.example.core.imaging.BrushAdjustEngine.undoLastStroke(current))
+    }
+
+    fun selectGrainyFilmStyle(style: com.example.core.imaging.GrainyFilmStyle) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.FILM_GRAIN) return
+        val strength = node.floatParam(EditGraph.PARAM_GRAIN_STYLE_STRENGTH, 0.8f).let { if (it <= 0.01f) 0.8f else it }
+        val updatedNode = com.example.core.imaging.GrainyFilmCatalog.applyStyleToNode(node, style, strength)
+        val next = graph.copy(nodes = graph.nodes.map { if (it.id == nodeId) updatedNode else it })
+        historyManager.commit(next, actionLabel = "Grainy Film: ${style.label}")
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun updateGrainyFilmParam(key: String, value: com.example.core.graph.NodeParamValue) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.FILM_GRAIN) return
+        val next = graph.updateParameter(nodeId, key, value)
+        historyManager.commit(next, actionLabel = "Grainy Film", coalesceSameAction = true)
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
     fun selectParameterIndex(index: Int) = layerController.selectParameterIndex(index)
     fun selectCurveChannel(channel: CurveChannel) = layerController.selectCurveChannel(channel)
     fun selectColorWheelZone(zone: ColorWheelZone) = layerController.selectColorWheelZone(zone)
@@ -668,6 +748,18 @@ class EditorViewModel(
     fun deleteCustomTextStyle(presetId: String) {
         viewModelScope.launch {
             settingsRepository.deleteCustomTextStyle(presetId)
+        }
+    }
+
+    fun setPinnedToolIds(ids: List<StudioToolId>) {
+        viewModelScope.launch {
+            settingsRepository.setPinnedToolIds(ids)
+        }
+    }
+
+    fun resetPinnedToolIds() {
+        viewModelScope.launch {
+            settingsRepository.resetPinnedToolIds()
         }
     }
 

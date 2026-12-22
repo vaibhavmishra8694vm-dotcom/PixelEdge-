@@ -1,0 +1,14 @@
+{
+  "tool": "BLACK_WHITE",
+  "version": 1,
+  "styles": [
+    { "id": "bw_neutral", "name": "Neutral", "mixR": 0.2126, "mixG": 0.7152, "mixB": 0.0722, "exposure": 0.00, "contrast": 0.00 },
+    { "id": "bw_contrast", "name": "Contrast", "mixR": 0.26, "mixG": 0.64, "mixB": 0.10, "exposure": 0.00, "contrast": 0.34 },
+    { "id": "bw_bright", "name": "Bright", "mixR": 0.28, "mixG": 0.62, "mixB": 0.10, "exposure": 0.32, "contrast": 0.08 },
+    { "id": "bw_dark", "name": "Dark", "mixR": 0.22, "mixG": 0.68, "mixB": 0.10, "exposure": -0.36, "contrast": 0.22 },
+    { "id": "bw_red", "name": "Red filter", "mixR": 0.78, "mixG": 0.18, "mixB": 0.04, "exposure": 0.04, "contrast": 0.18 },
+    { "id": "bw_yellow", "name": "Yellow filter", "mixR": 0.50, "mixG": 0.45, "mixB": 0.05, "exposure": 0.02, "contrast": 0.12 },
+    { "id": "bw_green", "name": "Green filter", "mixR": 0.12, "mixG": 0.78, "mixB": 0.10, "exposure": 0.00, "contrast": 0.10 },
+    { "id": "bw_blue", "name": "Blue filter", "mixR": 0.06, "mixG": 0.24, "mixB": 0.70, "exposure": -0.02, "contrast": 0.16 }
+  ]
+}

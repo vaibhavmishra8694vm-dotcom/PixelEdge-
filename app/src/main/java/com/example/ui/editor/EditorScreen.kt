@@ -107,6 +107,7 @@ fun EditorScreen(
     var showToolControlsBar by rememberSaveable { mutableStateOf(false) }
     var showSimpleLayersSheet by rememberSaveable { mutableStateOf(false) }
     var showMaskOptionsSheet by rememberSaveable { mutableStateOf(false) }
+    var showCustomizeStripSheet by rememberSaveable { mutableStateOf(false) }
     var pendingShareAfterExport by rememberSaveable { mutableStateOf(false) }
     var lassoDraftPoints by remember { mutableStateOf<List<MaskBrushPoint>>(emptyList()) }
     LaunchedEffect(uiState.isMaskEditingMode, uiState.activeMaskTool, uiState.selectedMaskComponentId) {
@@ -269,6 +270,7 @@ fun EditorScreen(
     val showInteractiveCropOverlay = !uiState.isMaskEditingMode &&
         !uiState.isLooksMode &&
         isCropNodeSelected &&
+        uiState.activeToolId != StudioToolId.PERSPECTIVE &&
         selectedNode?.isEnabled == true &&
         uiState.showCropFrameOverlay &&
         !uiState.historyState.showBeforeOriginal
@@ -289,6 +291,7 @@ fun EditorScreen(
         uiState.selectedColorWheelZone,
         uiState.selectedHslBand,
         uiState.selectedSelectivePointIndex,
+        uiState.activeToolId,
         isMaskRefineSwipeMode
     ) {
         if (isMaskRefineSwipeMode) {
@@ -300,7 +303,8 @@ fun EditorScreen(
                     curveChannel = uiState.selectedCurveChannel,
                     wheelZone = uiState.selectedColorWheelZone,
                     hslBand = uiState.selectedHslBand,
-                    selectivePointIndex = uiState.selectedSelectivePointIndex
+                    selectivePointIndex = uiState.selectedSelectivePointIndex,
+                    activeToolId = uiState.activeToolId
                 )
             }.orEmpty()
         }
@@ -647,6 +651,24 @@ fun EditorScreen(
                         )
                     }
 
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
+                        selectedNode?.kind == EditNodeKind.BRUSH_ADJUST &&
+                        selectedNode.isEnabled &&
+                        !uiState.historyState.showBeforeOriginal
+                    ) {
+                        val brushParams = com.example.core.imaging.BrushAdjustParams.fromNode(selectedNode)
+                        EditorBrushAdjustOverlay(
+                            params = brushParams,
+                            displayedImageAspect = displayedAspect,
+                            onAddStroke = { stroke ->
+                                viewModel.updateBrushAdjustParams(
+                                    brushParams.copy(strokes = brushParams.strokes + stroke)
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
                     if (showInteractiveHealOverlay && selectedNode != null) {
                         val healParams = HealingNodeParams.fromNode(selectedNode)
                         EditorHealingOverlay(
@@ -840,6 +862,11 @@ fun EditorScreen(
                         activeStrip = EditorBottomStripTab.NONE
                         showToolControlsBar = true
                     },
+                    onToolIdSelectedFromHub = { toolId ->
+                        viewModel.selectToolById(toolId)
+                        activeStrip = EditorBottomStripTab.NONE
+                        showToolControlsBar = true
+                    },
                     lassoDraftCount = lassoDraftPoints.size,
                     onLassoClosePolygon = {
                         if (lassoDraftPoints.size >= 3) {
@@ -853,6 +880,7 @@ fun EditorScreen(
                         }
                     },
                     onLassoClearDraft = { lassoDraftPoints = emptyList() },
+                    onCustomizeStrip = { showCustomizeStripSheet = true },
                     modifier = Modifier.heightIn(max = maxPanelHeight)
                 )
 
@@ -861,6 +889,8 @@ fun EditorScreen(
                         activeStrip = activeStrip,
                         graph = currentGraph,
                         selectedNode = selectedNode,
+                        activeToolId = uiState.activeToolId,
+                        pinnedToolIds = uiState.pinnedToolIds,
                         activeLook = currentGraph.activeLook,
                         customPresets = uiState.customPresets,
                         favoriteIds = uiState.favoriteLookIds,
@@ -885,12 +915,18 @@ fun EditorScreen(
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = true
                         },
+                        onSelectToolById = { toolId ->
+                            viewModel.selectToolById(toolId)
+                            activeStrip = EditorBottomStripTab.NONE
+                            showToolControlsBar = true
+                        },
                         onExpandToolGrid = {
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = false
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
                         },
+                        onCustomizeStrip = { showCustomizeStripSheet = true },
                         onSelectLookCategory = viewModel::selectLookPackCategory,
                         onApplyLook = { look ->
                             viewModel.applyStudioLook(look)
@@ -1079,6 +1115,14 @@ fun EditorScreen(
             importPresetPackLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
         },
         onLaunchBackupPresetPack = { backupPresetPackLauncher.launch(it) }
+    )
+
+    CustomizeToolStripSheet(
+        visible = showCustomizeStripSheet,
+        pinnedToolIds = uiState.pinnedToolIds,
+        onSavePinnedToolIds = viewModel::setPinnedToolIds,
+        onResetToDefault = viewModel::resetPinnedToolIds,
+        onDismiss = { showCustomizeStripSheet = false }
     )
 
     CommonLayerDialogsHost(

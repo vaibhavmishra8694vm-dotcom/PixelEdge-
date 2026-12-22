@@ -6,6 +6,7 @@ import com.example.data.local.SettingsDataStore
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.GallerySortOrder
+import com.example.ui.editor.StudioToolId
 import kotlinx.coroutines.flow.Flow
 
 class SettingsRepository(
@@ -17,6 +18,7 @@ class SettingsRepository(
     val favoriteLookIds: Flow<Set<String>> = settingsDataStore.favoriteLookIdsFlow
     val recentLookIds: Flow<List<String>> = settingsDataStore.recentLookIdsFlow
     val customTextStyles: Flow<List<com.example.core.imaging.TextStylePreset>> = settingsDataStore.customTextStylesFlow
+    val pinnedToolIds: Flow<List<StudioToolId>> = settingsDataStore.pinnedToolIdsFlow
 
     suspend fun updateSortOrder(sortOrder: GallerySortOrder) {
         settingsDataStore.setSortOrder(sortOrder)
@@ -56,5 +58,13 @@ class SettingsRepository(
 
     suspend fun deleteCustomTextStyle(presetId: String) {
         settingsDataStore.deleteCustomTextStyle(presetId)
+    }
+
+    suspend fun setPinnedToolIds(ids: List<StudioToolId>) {
+        settingsDataStore.setPinnedToolIds(ids)
+    }
+
+    suspend fun resetPinnedToolIds() {
+        settingsDataStore.resetPinnedToolIds()
     }
 }

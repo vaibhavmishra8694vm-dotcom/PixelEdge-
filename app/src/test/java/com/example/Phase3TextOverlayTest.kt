@@ -141,11 +141,11 @@ class Phase3TextOverlayTest {
         )
         val withText = base.addNode(node)
         val json = PxeRecipeCodec.encode(withText)
-        assertTrue(json.contains("\"schemaVersion\":5") || json.contains("\"schemaVersion\": 5"))
+        assertTrue(json.contains("\"schemaVersion\":6") || json.contains("\"schemaVersion\": 6"))
         val decodedResult = PxeRecipeCodec.decode(json)
         assertTrue(decodedResult is com.example.core.common.AppResult.Success)
         val decoded = (decodedResult as com.example.core.common.AppResult.Success).data
-        assertEquals(5, decoded.schemaVersion)
+        assertEquals(6, decoded.schemaVersion)
         val decodedNode = decoded.graph.nodes.firstOrNull { it.kind == EditNodeKind.TEXT_OVERLAY }
         assertNotNull(decodedNode)
         val decodedItems = TextOverlayCodec.itemsFromNode(decodedNode)

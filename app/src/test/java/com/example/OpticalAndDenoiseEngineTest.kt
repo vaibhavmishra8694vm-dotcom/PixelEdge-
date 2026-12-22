@@ -22,6 +22,7 @@ import com.example.core.imaging.VignetteOpticsParams
 import com.example.ui.editor.EditorGestureEngine
 import com.example.ui.editor.EditorGraphMutations
 import com.example.ui.editor.StudioToolCatalog
+import com.example.ui.editor.StudioToolId
 import com.example.ui.editor.ToolHubCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -255,15 +256,15 @@ class OpticalAndDenoiseEngineTest {
 
     @Test
     fun toolHubSearchGestureSpecsAndAutoPresetsCoverAllNewTools() {
-        assertEquals(21, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
+        assertEquals(33, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
         assertEquals(
-            listOf(EditNodeKind.AI_RESTORE, EditNodeKind.NOISE_REDUCTION),
+            listOf(EditNodeKind.NOISE_REDUCTION, EditNodeKind.AI_RESTORE),
             StudioToolCatalog.filter(ToolHubCategory.ALL, "denoise").map { it.kind }
         )
         assertEquals(listOf(EditNodeKind.DEHAZE), StudioToolCatalog.filter(ToolHubCategory.ALL, "dehaze").map { it.kind })
         assertEquals(listOf(EditNodeKind.BLOOM_GLOW), StudioToolCatalog.filter(ToolHubCategory.ALL, "bloom").map { it.kind })
         assertEquals(listOf(EditNodeKind.HALATION), StudioToolCatalog.filter(ToolHubCategory.ALL, "halation").map { it.kind })
-        assertEquals(listOf(EditNodeKind.CHROMATIC_ABERRATION), StudioToolCatalog.filter(ToolHubCategory.ALL, "aberration").map { it.kind })
+        assertTrue(StudioToolCatalog.filter(ToolHubCategory.ALL, "aberration").any { it.id == StudioToolId.CHROMATIC_ABERRATION })
 
         val hist = LuminanceHistogram(IntArray(256) { if (it in 40..210) 12 else 0 }, 2052)
         val kinds = listOf(

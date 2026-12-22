@@ -1,0 +1,14 @@
+{
+  "tool": "RETRO_LUX",
+  "version": 1,
+  "styles": [
+    { "id": "retro_01", "name": "Retro 1", "exposure": 0.04, "contrast": 0.18, "saturation": -0.12, "fade": 0.10, "tintR": 1.10, "tintG": 1.01, "tintB": 0.85, "leakR": 1.00, "leakG": 0.45, "leakB": 0.15 },
+    { "id": "retro_02", "name": "Retro 2", "exposure": -0.04, "contrast": 0.24, "saturation": -0.20, "fade": 0.14, "tintR": 0.94, "tintG": 1.05, "tintB": 1.08, "leakR": 0.95, "leakG": 0.35, "leakB": 0.25 },
+    { "id": "retro_03", "name": "Retro 3", "exposure": 0.08, "contrast": 0.12, "saturation": -0.08, "fade": 0.18, "tintR": 1.14, "tintG": 0.96, "tintB": 0.88, "leakR": 1.00, "leakG": 0.62, "leakB": 0.18 },
+    { "id": "retro_04", "name": "Retro 4", "exposure": -0.06, "contrast": 0.28, "saturation": -0.35, "fade": 0.16, "tintR": 1.06, "tintG": 1.02, "tintB": 0.82, "leakR": 0.98, "leakG": 0.38, "leakB": 0.12 },
+    { "id": "retro_05", "name": "Retro 5", "exposure": 0.02, "contrast": 0.16, "saturation": -0.18, "fade": 0.12, "tintR": 0.96, "tintG": 0.98, "tintB": 1.12, "leakR": 0.85, "leakG": 0.48, "leakB": 0.95 },
+    { "id": "retro_06", "name": "Retro 6", "exposure": 0.10, "contrast": 0.08, "saturation": -0.26, "fade": 0.22, "tintR": 1.08, "tintG": 1.05, "tintB": 0.90, "leakR": 1.00, "leakG": 0.72, "leakB": 0.30 },
+    { "id": "retro_07", "name": "Retro 7", "exposure": -0.10, "contrast": 0.32, "saturation": -0.45, "fade": 0.12, "tintR": 1.02, "tintG": 0.96, "tintB": 0.94, "leakR": 0.96, "leakG": 0.28, "leakB": 0.18 },
+    { "id": "retro_08", "name": "Retro 8", "exposure": 0.00, "contrast": 0.22, "saturation": -0.15, "fade": 0.16, "tintR": 0.92, "tintG": 1.08, "tintB": 0.96, "leakR": 0.98, "leakG": 0.56, "leakB": 0.22 }
+  ]
+}

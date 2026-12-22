@@ -25,6 +25,8 @@ import com.example.core.imaging.ExportScaleMode
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.GallerySortOrder
+import com.example.ui.editor.StudioToolCatalog
+import com.example.ui.editor.StudioToolId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -59,6 +61,7 @@ class SettingsDataStore(
         val FAVORITE_LOOK_IDS = stringPreferencesKey("favorite_look_ids")
         val RECENT_LOOK_IDS = stringPreferencesKey("recent_look_ids")
         val CUSTOM_TEXT_STYLES_JSON = stringPreferencesKey("custom_text_styles_json")
+        val PINNED_TOOL_IDS = stringPreferencesKey("pinned_tool_ids")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -258,6 +261,27 @@ class SettingsDataStore(
             val current = TextOverlayCodec.decodeStylePresets(prefs[Keys.CUSTOM_TEXT_STYLES_JSON])
                 .filterNot { it.id == presetId }
             prefs[Keys.CUSTOM_TEXT_STYLES_JSON] = TextOverlayCodec.encodeStylePresets(current)
+        }
+    }
+
+    val pinnedToolIdsFlow: Flow<List<StudioToolId>> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs -> StudioToolCatalog.decodePinnedToolIds(prefs[Keys.PINNED_TOOL_IDS]) }
+
+    suspend fun setPinnedToolIds(ids: List<StudioToolId>) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            val encoded = StudioToolCatalog.encodePinnedToolIds(ids)
+            if (encoded.isEmpty()) {
+                prefs.remove(Keys.PINNED_TOOL_IDS)
+            } else {
+                prefs[Keys.PINNED_TOOL_IDS] = encoded
+            }
+        }
+    }
+
+    suspend fun resetPinnedToolIds() {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs.remove(Keys.PINNED_TOOL_IDS)
         }
     }
 

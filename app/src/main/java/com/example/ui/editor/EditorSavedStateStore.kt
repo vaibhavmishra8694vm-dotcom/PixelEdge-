@@ -411,6 +411,7 @@ internal class EditorSavedStateStore(
         wheelZone: ColorWheelZone = ColorWheelZone.SHADOWS,
         hslBand: HslBand = HslBand.RED,
         selectivePointIndex: Int = -1,
+        activeToolId: StudioToolId? = null,
         requestedIndex: Int
     ): Int {
         val node = graph.findNode(nodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return 0
@@ -419,7 +420,8 @@ internal class EditorSavedStateStore(
             curveChannel = curveChannel,
             wheelZone = wheelZone,
             hslBand = hslBand,
-            selectivePointIndex = selectivePointIndex
+            selectivePointIndex = selectivePointIndex,
+            activeToolId = activeToolId
         ).size
         return requestedIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
     }
