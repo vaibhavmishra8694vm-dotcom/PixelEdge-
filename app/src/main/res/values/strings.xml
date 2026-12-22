@@ -768,4 +768,16 @@
     <string name="editor_blur_keep_subject">Protect center</string>
     <string name="editor_tool_lens_blur_subtitle">Bokeh &amp; Focus</string>
     <string name="editor_tool_motion_blur_subtitle">Speed &amp; Spin</string>
+
+    <!-- Settings: Open source licenses -->
+    <string name="settings_section_about">About &amp; Legal</string>
+    <string name="settings_open_source_licenses">Open source licenses</string>
+    <string name="settings_open_source_licenses_subtitle">Bundled fonts, MediaPipe model &amp; LiteRT</string>
+    <string name="licenses_title">Open source licenses</string>
+    <string name="licenses_subtitle">Notices and full license texts bundled offline with PixelEdge.</string>
+    <string name="licenses_section_fonts">Bundled Fonts</string>
+    <string name="licenses_section_ml_model">On-Device ML Model</string>
+    <string name="licenses_section_libraries">Runtime Libraries</string>
+    <string name="licenses_load_error">Could not load license text.</string>
+    <string name="licenses_close">Close</string>
 </resources>

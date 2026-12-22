@@ -46,6 +46,7 @@ import com.example.ui.exports.PixelEdgeExportsScreen
 import com.example.ui.gallery.GalleryScreen
 import com.example.ui.gallery.GalleryViewModel
 import com.example.ui.home.HomeScreen
+import com.example.ui.settings.OpenSourceLicensesScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import kotlinx.coroutines.flow.StateFlow
@@ -296,6 +297,15 @@ fun PixelEdgeApp(
                     )
                     SettingsScreen(
                         viewModel = settingsViewModel,
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenLicenses = {
+                            navController.navigate(PixelEdgeRoutes.ROUTE_OPEN_SOURCE_LICENSES)
+                        }
+                    )
+                }
+
+                composable(route = PixelEdgeRoutes.ROUTE_OPEN_SOURCE_LICENSES) {
+                    OpenSourceLicensesScreen(
                         onNavigateBack = { navController.popBackStack() }
                     )
                 }

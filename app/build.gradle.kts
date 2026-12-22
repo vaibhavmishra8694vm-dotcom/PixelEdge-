@@ -46,6 +46,15 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Optional release-only ABI filter: pass -PreleaseArm64Only=true to shrink release APKs.
+      // Off by default and never applied to debug builds.
+      val releaseArm64Only = (project.findProperty("releaseArm64Only") as? String)
+        ?.equals("true", ignoreCase = true) == true
+      if (releaseArm64Only) {
+        ndk {
+          abiFilters += "arm64-v8a"
+        }
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
