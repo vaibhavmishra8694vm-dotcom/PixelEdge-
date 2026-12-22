@@ -318,5 +318,133 @@ object StudioOpticalShaders {
             }
             return max(outRgb, vec3(0.0));
         }
+
+        vec3 applyLensBlur(vec3 rgb, vec4 p, vec4 p2) {
+            // p:  x=amount, y=mode (0=radial,1=linear,2=mask), z=centerX, w=centerY
+            // p2: x=radius, y=transition, z=angleDeg, w=bokehBrightness (+10.0 for hexagon aperture)
+            vec3 safeRgb = max(rgb, vec3(0.0));
+            float amount = clamp(p.x, 0.0, 1.0);
+            if (amount <= 0.001) return safeRgb;
+
+            float modeId = p.y;
+            vec2 center = clamp(p.zw, vec2(0.0), vec2(1.0));
+            float focusR = clamp(p2.x, 0.05, 0.85);
+            float trans = max(p2.y, 0.02);
+            float rad = radians(p2.z);
+            bool isHex = p2.w >= 5.0;
+            float bokehBoost = clamp(isHex ? (p2.w - 10.0) : p2.w, 0.0, 1.0);
+
+            float asp = max(uFullImageAspect, 0.1);
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
+            vec2 dVec = vec2((fullUv.x - center.x) * asp, fullUv.y - center.y);
+
+            float focusMask = 1.0;
+            if (modeId < 0.5) {
+                float dist = length(dVec) / max(1.0, asp * 0.72);
+                focusMask = smoothstep(focusR, focusR + trans, dist);
+            } else if (modeId < 1.5) {
+                vec2 nDir = vec2(-sin(rad), cos(rad));
+                float dist = abs(dot(dVec, nDir));
+                focusMask = smoothstep(focusR, focusR + trans, dist);
+            }
+
+            float effAmt = amount * focusMask;
+            if (effAmt <= 0.001) return safeRgb;
+
+            // Compute resolution-independent radius in local tile texels, capped to halo budget
+            vec2 fullSizeEst = max(vec2(1.0) / max(uTexelSize * max(uTileUvWindow.zw, vec2(0.0005)), vec2(1e-6)), vec2(1.0));
+            float diagPx = length(fullSizeEst);
+            float radiusPx = min(diagPx * 0.022 * effAmt, 44.0);
+            if (radiusPx <= 0.25) return safeRgb;
+
+            vec2 stepBase = uTexelSize * radiusPx;
+            vec3 sumRgb = safeRgb;
+            float sumW = 1.0;
+
+            if (isHex) {
+                // 2-ring hexagonal aperture (1 + 12 = 13 taps, strictly symmetric)
+                for (int ring = 1; ring <= 2; ring++) {
+                    float rFrac = float(ring) * 0.5;
+                    float rW = 1.0 / (1.0 + float(ring) * 0.15);
+                    for (int i = 0; i < 6; i++) {
+                        float th = float(i) * 1.04719755;
+                        vec2 off = vec2(cos(th), sin(th)) * rFrac * stepBase;
+                        vec3 s = max(texture(uInputTex, clamp(vTexCoord + off, vec2(0.0), vec2(1.0))).rgb, vec3(0.0));
+                        float l = luma(s);
+                        float w = rW * (1.0 + bokehBoost * l * l * 2.5);
+                        sumRgb += s * w;
+                        sumW += w;
+                    }
+                }
+            } else {
+                // 2-ring circular bokeh disc (1 + 24 = 25 taps, strictly symmetric)
+                for (int ring = 1; ring <= 2; ring++) {
+                    float rFrac = float(ring) * 0.5;
+                    float rW = 1.0 / (1.0 + float(ring) * 0.15);
+                    for (int i = 0; i < 12; i++) {
+                        float th = float(i) * 0.52359877;
+                        vec2 off = vec2(cos(th), sin(th)) * rFrac * stepBase;
+                        vec3 s = max(texture(uInputTex, clamp(vTexCoord + off, vec2(0.0), vec2(1.0))).rgb, vec3(0.0));
+                        float l = luma(s);
+                        float w = rW * (1.0 + bokehBoost * l * l * 2.5);
+                        sumRgb += s * w;
+                        sumW += w;
+                    }
+                }
+            }
+            return max(sumRgb / max(sumW, 0.0001), vec3(0.0));
+        }
+
+        vec3 applyMotionBlur(vec3 rgb, vec4 p, vec4 p2) {
+            // p:  x=strength, y=mode (0=linear,1=spin,2=zoom), z=distancePct, w=angleDeg
+            // p2: x=centerX, y=centerY, z=keepSubject (0/1)
+            vec3 safeRgb = max(rgb, vec3(0.0));
+            float strength = clamp(p.x, 0.0, 1.0);
+            float distPct = clamp(p.z, 0.0, 0.12);
+            if (strength <= 0.001 || distPct <= 0.0005) return safeRgb;
+
+            float modeId = p.y;
+            float rad = radians(p.w);
+            vec2 center = clamp(p2.xy, vec2(0.0), vec2(1.0));
+            float keepSubj = p2.z;
+
+            vec2 fullUv = uTileUvWindow.xy + vTexCoord * uTileUvWindow.zw;
+            vec2 toCenter = fullUv - center;
+            float asp = max(uFullImageAspect, 0.1);
+            float centerProtect = 1.0;
+            if (keepSubj > 0.5) {
+                float rDist = length(vec2(toCenter.x * asp, toCenter.y)) / max(1.0, asp * 0.65);
+                centerProtect = smoothstep(0.18, 0.48, rDist);
+            }
+            float effStr = strength * centerProtect;
+            if (effStr <= 0.001) return safeRgb;
+
+            vec2 fullSizeEst = max(vec2(1.0) / max(uTexelSize * max(uTileUvWindow.zw, vec2(0.0005)), vec2(1e-6)), vec2(1.0));
+            float diagPx = length(fullSizeEst);
+            float spanPx = min(diagPx * distPct * 0.5 * effStr, 44.0);
+            if (spanPx <= 0.25) return safeRgb;
+
+            vec2 dirUv = vec2(cos(rad), sin(rad));
+            if (modeId >= 0.5 && modeId < 1.5) {
+                // Radial spin blur around center
+                float dLen = max(length(toCenter), 0.001);
+                dirUv = vec2(-toCenter.y, toCenter.x) / dLen;
+                spanPx *= clamp(dLen * 2.2, 0.1, 1.2);
+            } else if (modeId >= 1.5) {
+                // Zoom blur radiating from center
+                float dLen = max(length(toCenter), 0.001);
+                dirUv = toCenter / dLen;
+                spanPx *= clamp(dLen * 2.2, 0.1, 1.2);
+            }
+
+            vec2 stepVec = dirUv * uTexelSize * spanPx;
+            vec3 sumRgb = vec3(0.0);
+            for (int i = -6; i <= 6; i++) {
+                float t = float(i) / 6.0;
+                vec2 uvS = clamp(vTexCoord + stepVec * t, vec2(0.0), vec2(1.0));
+                sumRgb += max(texture(uInputTex, uvS).rgb, vec3(0.0));
+            }
+            return max(sumRgb / 13.0, vec3(0.0));
+        }
     """.trimIndent()
 }

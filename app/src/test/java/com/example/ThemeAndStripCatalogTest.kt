@@ -62,10 +62,10 @@ class ThemeAndStripCatalogTest {
 
     @Test
     fun studioToolCatalog_preserves17ToolsAndOrdersStripCorrectly() {
-        assertEquals(17, StudioToolCatalog.tools.size)
+        assertEquals(21, StudioToolCatalog.tools.size)
         val strip = StudioToolCatalog.stripTools
-        assertEquals(17, strip.size)
-        assertEquals(17, strip.map { it.kind }.toSet().size)
+        assertEquals(21, strip.size)
+        assertEquals(21, strip.map { it.kind }.toSet().size)
 
         val expectedLeadingKinds = listOf(
             EditNodeKind.EXPOSURE_TONE,

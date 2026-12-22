@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -586,6 +588,53 @@ fun EditorScreen(
                         }
                     }
 
+                    val frameNode = currentGraph.nodes.firstOrNull {
+                        it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled
+                    }
+                    val activeFrameParams = remember(frameNode) {
+                        if (frameNode != null && frameNode.clampedOpacity > 0.001f) {
+                            com.example.core.imaging.FrameBorderParams.fromNode(frameNode)
+                        } else {
+                            com.example.core.imaging.FrameBorderParams()
+                        }
+                    }
+                    if (!uiState.historyState.showBeforeOriginal &&
+                        !uiState.isComparingSnapshot &&
+                        !activeFrameParams.isNeutral()
+                    ) {
+                        EditorFramePreviewOverlay(
+                            frameParams = activeFrameParams,
+                            displayedPhotoAspect = displayedAspect,
+                            sourceBitmap = state.bitmap,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    val textNode = currentGraph.nodes.firstOrNull {
+                        it.kind == EditNodeKind.TEXT_OVERLAY && it.isEnabled
+                    }
+                    val activeTextItems = remember(textNode) {
+                        com.example.core.imaging.TextOverlayCodec.itemsFromNode(textNode)
+                    }
+                    if (!uiState.historyState.showBeforeOriginal &&
+                        !uiState.isComparingSnapshot &&
+                        activeTextItems.isNotEmpty()
+                    ) {
+                        EditorTextPreviewOverlay(
+                            items = activeTextItems,
+                            selectedItemId = uiState.selectedTextItemId,
+                            isTextToolActive = !uiState.isMaskEditingMode &&
+                                !uiState.isLooksMode &&
+                                selectedNode?.kind == EditNodeKind.TEXT_OVERLAY,
+                            frameParams = activeFrameParams,
+                            displayedPhotoAspect = displayedAspect,
+                            onSelectItem = viewModel::selectTextItem,
+                            onUpdateItem = viewModel::updateTextItem,
+                            onDoubleTapEdit = viewModel::requestEditTextItem,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
                     if (showInteractiveCropOverlay && selectedNode != null) {
                         val geomParams = GeometryTransformParams.fromNode(selectedNode)
                         EditorCropOverlay(
@@ -814,6 +863,9 @@ fun EditorScreen(
                         selectedNode = selectedNode,
                         activeLook = currentGraph.activeLook,
                         customPresets = uiState.customPresets,
+                        favoriteIds = uiState.favoriteLookIds,
+                        recentIds = uiState.recentLookIds,
+                        selectedLookCategory = uiState.selectedLookCategory,
                         hasAiModel = hasAiModel,
                         activeLayerId = uiState.activeLayerId,
                         photoBitmap = readyState.bitmap,
@@ -839,9 +891,13 @@ fun EditorScreen(
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
                         },
+                        onSelectLookCategory = viewModel::selectLookPackCategory,
                         onApplyLook = { look ->
                             viewModel.applyStudioLook(look)
                         },
+                        onToggleFavoriteLook = viewModel::toggleFavoriteLook,
+                        onLookStrengthChange = viewModel::adjustActiveLookStrength,
+                        onSaveCurrentLook = viewModel::openSavePresetDialog,
                         onClearLook = {
                             viewModel.clearActiveLook()
                         },
@@ -1040,4 +1096,46 @@ fun EditorScreen(
         onDismissDelete = viewModel::dismissDeleteLayer,
         onConfirmDelete = viewModel::confirmDeleteLayer
     )
+
+    val editingTextItem = remember(uiState.editingTextItemId, currentGraph) {
+        val targetId = uiState.editingTextItemId ?: return@remember null
+        val textNode = currentGraph.nodes.firstOrNull { it.kind == EditNodeKind.TEXT_OVERLAY }
+        com.example.core.imaging.TextOverlayCodec.itemsFromNode(textNode)
+            .firstOrNull { it.id == targetId }
+    }
+    if (editingTextItem != null) {
+        var draftText by remember(editingTextItem.id) { mutableStateOf(editingTextItem.text) }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissEditTextItem,
+            title = { Text(stringResource(R.string.editor_text_edit_title)) },
+            text = {
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it.take(240) },
+                    label = { Text(stringResource(R.string.editor_text_content_label)) },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("text_edit_dialog_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.updateTextItem(editingTextItem.copy(text = draftText))
+                        viewModel.dismissEditTextItem()
+                    },
+                    modifier = Modifier.testTag("text_edit_dialog_done")
+                ) {
+                    Text(stringResource(R.string.editor_text_done))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissEditTextItem) {
+                    Text(stringResource(R.string.editor_common_layer_cancel))
+                }
+            }
+        )
+    }
 }

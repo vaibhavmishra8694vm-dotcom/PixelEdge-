@@ -225,6 +225,48 @@ class FullResExportEngine(
                 graph = preparedGraph,
                 scaleMode = cleanOptions.scaleMode
             )
+            val frameNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled }
+            val frameParams = if (frameNode != null && frameNode.clampedOpacity > 0.001f) {
+                FrameBorderParams.fromNode(frameNode)
+            } else {
+                FrameBorderParams()
+            }
+            val graphWithoutFrame = if (!frameParams.isNeutral()) {
+                preparedGraph.copy(nodes = preparedGraph.nodes.filterNot { it.kind == EditNodeKind.FRAME_BORDER })
+            } else {
+                preparedGraph
+            }
+            val rawPhotoDim = ExportPlanner.computeDimensionPlan(
+                sourceWidth = sourceInfo.orientedWidth,
+                sourceHeight = sourceInfo.orientedHeight,
+                graph = graphWithoutFrame,
+                scaleMode = ExportScaleMode.ORIGINAL
+            )
+            val unscaledLayout = FrameBorderLayoutEngine.computeLayout(
+                photoWidth = rawPhotoDim.outputWidth,
+                photoHeight = rawPhotoDim.outputHeight,
+                params = frameParams
+            )
+            val photoScale = if (unscaledLayout.isActive && unscaledLayout.canvasWidth > 0) {
+                dimPlan.outputWidth.toFloat() / unscaledLayout.canvasWidth.toFloat()
+            } else {
+                1f
+            }
+            val photoRenderW = if (unscaledLayout.isActive) {
+                (rawPhotoDim.outputWidth * photoScale).toInt().coerceAtLeast(16)
+            } else {
+                dimPlan.outputWidth
+            }
+            val photoRenderH = if (unscaledLayout.isActive) {
+                (rawPhotoDim.outputHeight * photoScale).toInt().coerceAtLeast(16)
+            } else {
+                dimPlan.outputHeight
+            }
+            val frameLayout = FrameBorderLayoutEngine.computeLayout(
+                photoWidth = photoRenderW,
+                photoHeight = photoRenderH,
+                params = frameParams
+            )
             val liveProfile = hardwareProfileInspector?.refreshMemorySnapshot() ?: hardwareProfile
             val liveTier = if (liveProfile.memory.isLowMemory) {
                 MemoryPressureTier.LOW_MEMORY
@@ -232,11 +274,20 @@ class FullResExportEngine(
                 MemoryPressureTier.NONE
             }
             val budget = TilePyramidScheduler.computeBudget(liveProfile, liveTier)
+            val lensNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.LENS_BLUR && it.isEnabled }
+            val motionNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.MOTION_BLUR && it.isEnabled }
+            val blurHaloPx = BlurEffectEngine.computeRequiredHaloPx(
+                width = photoRenderW,
+                height = photoRenderH,
+                lensBlur = lensNode?.let { LensBlurParams.fromNode(it) },
+                motionBlur = motionNode?.let { MotionBlurParams.fromNode(it) }
+            )
+            val effectiveHaloPx = max(budget.overlapHaloPx, blurHaloPx)
             val tileGrid = TilePyramidScheduler.buildTileGridPlan(
-                imageWidth = dimPlan.outputWidth,
-                imageHeight = dimPlan.outputHeight,
+                imageWidth = photoRenderW,
+                imageHeight = photoRenderH,
                 tileSizePx = budget.tileSizePx,
-                overlapHaloPx = budget.overlapHaloPx
+                overlapHaloPx = effectiveHaloPx
             )
             val colorTransform = ExportPlanner.buildExportColorTransform(
                 inputProfile = sourceInfo.inputProfile,
@@ -285,8 +336,8 @@ class FullResExportEngine(
             }
 
             outputBitmap = createExportOutputBitmap(
-                width = dimPlan.outputWidth,
-                height = dimPlan.outputHeight,
+                width = photoRenderW,
+                height = photoRenderH,
                 target = colorTransform.outputTarget
             )
 
@@ -324,16 +375,16 @@ class FullResExportEngine(
             val totalTiles = tileGrid.tileCount
             val renderResult = offscreenTileRenderer.withExportSession(budget = budget) { session ->
                 val compiledPlan = session.compileGraphPlan(
-                    editGraph = preparedGraph,
-                    fullImageWidth = dimPlan.outputWidth,
-                    fullImageHeight = dimPlan.outputHeight
+                    editGraph = graphWithoutFrame,
+                    fullImageWidth = photoRenderW,
+                    fullImageHeight = photoRenderH
                 )
 
                 for ((index, tile) in tileGrid.tiles.withIndex()) {
                     coroutineContext.ensureActive()
 
-                    val outW = dimPlan.outputWidth.toFloat()
-                    val outH = dimPlan.outputHeight.toFloat()
+                    val outW = photoRenderW.toFloat()
+                    val outH = photoRenderH.toFloat()
                     val outTileUvLeft = (tile.paddedRect.left / outW).coerceIn(0f, 1f)
                     val outTileUvTop = (tile.paddedRect.top / outH).coerceIn(0f, 1f)
                     val outTileUvW = (tile.paddedRect.width / outW).coerceIn(1e-4f, 1f)
@@ -342,8 +393,8 @@ class FullResExportEngine(
                     val tileMapping = computeSourceMapping(
                         sourceWidth = sourceInfo.orientedWidth,
                         sourceHeight = sourceInfo.orientedHeight,
-                        outWidth = dimPlan.outputWidth,
-                        outHeight = dimPlan.outputHeight,
+                        outWidth = photoRenderW,
+                        outHeight = photoRenderH,
                         paddedOutRect = tile.paddedRect,
                         outTileUvLeft = outTileUvLeft,
                         outTileUvTop = outTileUvTop,
@@ -385,10 +436,10 @@ class FullResExportEngine(
                                 tileSpec = tile,
                                 transform = colorTransform,
                                 preferHalfFloat16Bit = preferHalfFloat,
-                                editGraph = preparedGraph,
+                                editGraph = graphWithoutFrame,
                                 compiledPlanOverride = compiledPlan,
-                                fullOutputWidth = dimPlan.outputWidth,
-                                fullOutputHeight = dimPlan.outputHeight,
+                                fullOutputWidth = photoRenderW,
+                                fullOutputHeight = photoRenderH,
                                 geomSourceWindowUv = tileMapping.geomSourceWindow,
                                 sourceCropUv = tileMapping.sourceCropUv
                             )
@@ -398,10 +449,10 @@ class FullResExportEngine(
                                 tileSpec = tile,
                                 transform = colorTransform,
                                 preferHalfFloat16Bit = preferHalfFloat,
-                                editGraph = preparedGraph,
+                                editGraph = graphWithoutFrame,
                                 compiledPlanOverride = compiledPlan,
-                                fullOutputWidth = dimPlan.outputWidth,
-                                fullOutputHeight = dimPlan.outputHeight,
+                                fullOutputWidth = photoRenderW,
+                                fullOutputHeight = photoRenderH,
                                 geomSourceWindowUv = tileMapping.geomSourceWindow,
                                 sourceCropUv = tileMapping.sourceCropUv
                             )
@@ -448,6 +499,53 @@ class FullResExportEngine(
 
             if (renderResult is AppResult.Error) {
                 return renderResult
+            }
+
+            if (frameLayout.isActive && outputBitmap != null) {
+                val framedBitmap = createExportOutputBitmap(
+                    width = frameLayout.canvasWidth,
+                    height = frameLayout.canvasHeight,
+                    target = colorTransform.outputTarget
+                )
+                val blurredBg = if (frameParams.style.isBlurredBackground) {
+                    OverlayStageRenderer.buildBlurredBackdrop(outputBitmap, maxEdgePx = 112)
+                } else {
+                    null
+                }
+                try {
+                    OverlayStageRenderer.drawFrameCanvas(
+                        targetCanvas = Canvas(framedBitmap),
+                        photoBitmap = outputBitmap,
+                        layout = frameLayout,
+                        params = frameParams,
+                        blurredBackground = blurredBg,
+                        tileLeft = 0,
+                        tileTop = 0
+                    )
+                } finally {
+                    recycleSafely(blurredBg)
+                }
+                val oldPhoto = outputBitmap
+                outputBitmap = framedBitmap
+                recycleSafely(oldPhoto)
+            }
+
+            val textNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.TEXT_OVERLAY && it.isEnabled }
+            val textItems = if (textNode != null && textNode.clampedOpacity > 0.001f) {
+                TextOverlayCodec.itemsFromNode(textNode)
+            } else {
+                emptyList()
+            }
+            if (textItems.isNotEmpty() && outputBitmap != null) {
+                OverlayStageRenderer.drawTextOverlaysOnCanvas(
+                    targetCanvas = Canvas(outputBitmap),
+                    context = context,
+                    items = textItems,
+                    fullCanvasWidth = outputBitmap.width,
+                    fullCanvasHeight = outputBitmap.height,
+                    tileLeft = 0,
+                    tileTop = 0
+                )
             }
 
             coroutineContext.ensureActive()
@@ -540,7 +638,15 @@ class FullResExportEngine(
         val outH = dimPlan.outputHeight
         val rowsPerStrip = Tiff16Writer.recommendedRowsPerStrip(outW, outH)
         val tileWidth = budget.tileSizePx.coerceIn(256, 2048)
-        val haloPx = budget.overlapHaloPx.coerceAtLeast(8)
+        val tiffLensNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.LENS_BLUR && it.isEnabled }
+        val tiffMotionNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.MOTION_BLUR && it.isEnabled }
+        val tiffBlurHalo = BlurEffectEngine.computeRequiredHaloPx(
+            width = outW,
+            height = outH,
+            lensBlur = tiffLensNode?.let { LensBlurParams.fromNode(it) },
+            motionBlur = tiffMotionNode?.let { MotionBlurParams.fromNode(it) }
+        )
+        val haloPx = max(budget.overlapHaloPx.coerceAtLeast(8), tiffBlurHalo)
         val stripCount = ((outH + rowsPerStrip - 1) / rowsPerStrip).coerceAtLeast(1)
         val cols = ((outW + tileWidth - 1) / tileWidth).coerceAtLeast(1)
         val totalTiles = stripCount * cols

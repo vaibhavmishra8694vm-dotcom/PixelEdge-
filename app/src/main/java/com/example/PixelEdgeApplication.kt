@@ -13,6 +13,7 @@ class PixelEdgeApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        com.example.core.imaging.StudioLookCatalog.initialize(applicationContext)
         container = PixelEdgeContainer(applicationContext)
         container.appScope.launch {
             container.hardwareProfileInspector.ensureProbed()

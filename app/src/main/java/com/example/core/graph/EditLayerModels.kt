@@ -54,7 +54,9 @@ data class EditLayer(
             EditNodeKind.HEAL_RETOUCH,
             EditNodeKind.AI_RESTORE,
             EditNodeKind.SOURCE_INPUT,
-            EditNodeKind.ML_MASK_REFINEMENT
+            EditNodeKind.ML_MASK_REFINEMENT,
+            EditNodeKind.FRAME_BORDER,
+            EditNodeKind.TEXT_OVERLAY
         )
 
         fun isGlobalOnly(kind: EditNodeKind): Boolean = kind in GLOBAL_ONLY_NODE_KINDS

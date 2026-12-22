@@ -601,6 +601,20 @@ object EditorGestureEngine {
             ),
             opacitySpec()
         )
+        EditNodeKind.LENS_BLUR -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_LENS_BLUR_AMOUNT, "Blur", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_LENS_BLUR_RADIUS, "Focus", 0.05f, 0.85f, 0.28f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_LENS_BLUR_TRANSITION, "Falloff", 0.02f, 0.80f, 0.22f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_LENS_BLUR_BOKEH_BRIGHTNESS, "Bokeh", 0f, 1f, 0.20f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_LENS_BLUR_ANGLE, "Angle", 0f, 360f, 0f, ParamValueFormat.DEGREES),
+            opacitySpec()
+        )
+        EditNodeKind.MOTION_BLUR -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_MOTION_BLUR_STRENGTH, "Strength", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_MOTION_BLUR_DISTANCE, "Distance", 0f, 0.12f, 0.04f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_MOTION_BLUR_ANGLE, "Angle", 0f, 360f, 0f, ParamValueFormat.DEGREES),
+            opacitySpec()
+        )
         else -> listOf(opacitySpec())
     }
 

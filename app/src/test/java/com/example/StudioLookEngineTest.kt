@@ -30,10 +30,12 @@ class StudioLookEngineTest {
     @Test
     fun builtInLooksCatalogCoversAllPacksWithValidParameters() {
         val builtIns = StudioLookCatalog.builtInLooks
-        assertTrue(builtIns.size >= 12)
-        assertTrue(builtIns.any { it.category == LookPackCategory.FILM })
+        assertTrue(builtIns.size >= 150)
+        assertTrue(builtIns.any { it.category == LookPackCategory.FILM_COLOR })
+        assertTrue(builtIns.any { it.category == LookPackCategory.FILM_BW })
         assertTrue(builtIns.any { it.category == LookPackCategory.CINEMA })
-        assertTrue(builtIns.any { it.category == LookPackCategory.EDITORIAL })
+        assertTrue(builtIns.any { it.category == LookPackCategory.PORTRAIT })
+        assertTrue(builtIns.any { it.category == LookPackCategory.INDIA })
         assertTrue(builtIns.all { it.isBuiltIn && it.nodeRecipes.isNotEmpty() })
         assertEquals(builtIns.size, builtIns.map { it.id }.toSet().size)
     }

@@ -142,7 +142,7 @@ object StudioLookPackCodec {
                 }
             }
 
-            FORMAT_TAG -> decodePackMap(root)
+            FORMAT_TAG -> decodePackMap(root, preserveBuiltInCategory = false)
 
             else -> AppResult.Error(
                 message = "Unsupported preset pack format '${format ?: "missing"}'. Expected PixelEdge .look or .lookpack JSON.",
@@ -151,7 +151,42 @@ object StudioLookPackCodec {
         }
     }
 
-    private fun decodePackMap(root: Map<*, *>): AppResult<StudioLookPackDocument> {
+    /**
+     * Decodes a bundled offline built-in look pack from `assets/looks/`, preserving
+     * each preset's declared [LookPackCategory] and `isBuiltIn = true` flag.
+     */
+    fun decodeBuiltInPack(json: String): AppResult<StudioLookPackDocument> {
+        if (json.isBlank()) {
+            return AppResult.Error(
+                message = "Built-in look pack JSON is empty.",
+                reason = ErrorReason.CORRUPTED_IMAGE
+            )
+        }
+        val root = try {
+            JsonParser(json).parseRoot() as? Map<*, *>
+        } catch (t: Throwable) {
+            return AppResult.Error(
+                message = "Invalid JSON syntax in built-in look pack: ${t.message ?: "parse error"}",
+                cause = t,
+                reason = ErrorReason.CORRUPTED_IMAGE
+            )
+        } ?: return AppResult.Error(
+            message = "Built-in look pack root must be a JSON object.",
+            reason = ErrorReason.CORRUPTED_IMAGE
+        )
+        if ((root["format"] as? String) != FORMAT_TAG) {
+            return AppResult.Error(
+                message = "Unexpected built-in look pack format.",
+                reason = ErrorReason.UNSUPPORTED_MIME
+            )
+        }
+        return decodePackMap(root, preserveBuiltInCategory = true)
+    }
+
+    private fun decodePackMap(
+        root: Map<*, *>,
+        preserveBuiltInCategory: Boolean
+    ): AppResult<StudioLookPackDocument> {
         val packVersion = (root["packVersion"] as? Number)?.toInt()
             ?: return AppResult.Error("Style pack missing packVersion.", reason = ErrorReason.CORRUPTED_IMAGE)
         if (packVersion !in MIN_SUPPORTED_PACK_VERSION..CURRENT_PACK_VERSION) {
@@ -190,7 +225,11 @@ object StudioLookPackCodec {
                     reason = ErrorReason.CORRUPTED_IMAGE
                 )
             val decoded = when (val res = StudioLookCodec.decodeFromMap(itemMap, requireFormatHeader = false)) {
-                is AppResult.Success -> res.data.copy(isBuiltIn = false, category = LookPackCategory.CUSTOM)
+                is AppResult.Success -> if (preserveBuiltInCategory) {
+                    res.data.copy(isBuiltIn = true)
+                } else {
+                    res.data.copy(isBuiltIn = false, category = LookPackCategory.CUSTOM)
+                }
                 is AppResult.Error -> return AppResult.Error(
                     message = "Preset #${idx + 1} invalid: ${res.message}",
                     cause = res.cause,

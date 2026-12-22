@@ -96,7 +96,7 @@ class OpticsTileAndRecipeTest {
         )
         val graph = base.addNode(opticsNode)
         val json = PxeRecipeCodec.encode(graph, emptyList(), pretty = false)
-        assertTrue("Expected schemaVersion:4 in encoded JSON: $json", json.contains("\"schemaVersion\":4"))
+        assertTrue("Expected schemaVersion:5 in encoded JSON: $json", json.contains("\"schemaVersion\":5"))
 
         val decoded = PxeRecipeCodec.decode(json)
         assertTrue("Expected decode success, got $decoded", decoded is AppResult.Success)
@@ -127,11 +127,12 @@ class OpticsTileAndRecipeTest {
             emptyList(),
             pretty = false
         )
-        val legacyV1 = encodedV4.replace("\"schemaVersion\":4", "\"schemaVersion\":1")
-        val legacyV2 = encodedV4.replace("\"schemaVersion\":4", "\"schemaVersion\":2")
-        val legacyV3 = encodedV4.replace("\"schemaVersion\":4", "\"schemaVersion\":3")
+        val legacyV1 = encodedV4.replace("\"schemaVersion\":5", "\"schemaVersion\":1")
+        val legacyV2 = encodedV4.replace("\"schemaVersion\":5", "\"schemaVersion\":2")
+        val legacyV3 = encodedV4.replace("\"schemaVersion\":5", "\"schemaVersion\":3")
+        val legacyV4 = encodedV4.replace("\"schemaVersion\":5", "\"schemaVersion\":4")
 
-        for (raw in listOf(legacyV1, legacyV2, legacyV3)) {
+        for (raw in listOf(legacyV1, legacyV2, legacyV3, legacyV4)) {
             val res = PxeRecipeCodec.decode(raw)
             assertTrue("Expected legacy recipe to load, got $res", res is AppResult.Success)
             val node = (res as AppResult.Success).data.graph.findNode(EditNodeId("node_ca"))

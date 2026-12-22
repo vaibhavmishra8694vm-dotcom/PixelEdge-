@@ -204,6 +204,8 @@ data class EditorUiState(
     val customPresets: List<StudioLookPreset> = emptyList(),
     val isLooksMode: Boolean = false,
     val selectedLookCategory: LookPackCategory = LookPackCategory.ALL,
+    val favoriteLookIds: Set<String> = emptySet(),
+    val recentLookIds: List<String> = emptyList(),
     val isSavePresetDialogVisible: Boolean = false,
     val managingCustomPreset: StudioLookPreset? = null,
     val isPresetPackDialogVisible: Boolean = false,
@@ -226,7 +228,10 @@ data class EditorUiState(
     val isNewLayerMenuVisible: Boolean = false,
     val pendingDeleteLayerId: String? = null,
     val pendingRenameLayerId: String? = null,
-    val pendingOpacityLayerId: String? = null
+    val pendingOpacityLayerId: String? = null,
+    val selectedTextItemId: String? = null,
+    val editingTextItemId: String? = null,
+    val customTextStyles: List<com.example.core.imaging.TextStylePreset> = emptyList()
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->

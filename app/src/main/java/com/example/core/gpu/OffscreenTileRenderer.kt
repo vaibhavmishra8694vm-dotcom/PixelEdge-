@@ -763,7 +763,7 @@ class OffscreenTileRenderer(
                         nodePass.setVec4("uParams", node.p0, node.p1, node.p2, node.p3)
                         nodePass.setVec4("uGeomSourceWindow", 0f, 0f, 1f, 1f)
                     }
-                    nodePass.setVec4("uParams2", node.p4, node.p5, node.p6, 0f)
+                    nodePass.setVec4("uParams2", node.p4, node.p5, node.p6, node.p7)
                     nodePass.setVec4("uMaskParams", node.mask.maskType.toFloat(), node.mask.inverted, node.mask.feather, 0f)
 
                     val wheels = node.colorWheels

@@ -398,23 +398,35 @@ object ExportPlanner {
             Triple(croppedW, croppedH, 1f)
         }
 
+        val frameNode = graph?.nodes?.firstOrNull { it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled }
+        val (framedW, framedH) = if (frameNode != null && frameNode.clampedOpacity > 0.001f) {
+            val frameParams = FrameBorderParams.fromNode(frameNode)
+            FrameBorderLayoutEngine.computeOutputDimensions(
+                photoWidth = effectiveW,
+                photoHeight = effectiveH,
+                params = frameParams
+            )
+        } else {
+            effectiveW to effectiveH
+        }
+
         val maxEdgeCap = scaleMode.maxLongEdgePx
-        val longEdge = max(effectiveW, effectiveH)
+        val longEdge = max(framedW, framedH)
         if (maxEdgeCap == null || longEdge <= maxEdgeCap) {
             return ExportDimensionPlan(
                 sourceWidth = safeSrcW,
                 sourceHeight = safeSrcH,
                 croppedWidth = croppedW,
                 croppedHeight = croppedH,
-                outputWidth = effectiveW,
-                outputHeight = effectiveH,
+                outputWidth = framedW,
+                outputHeight = framedH,
                 scaleFactor = aiAppliedScale
             )
         }
 
         val scale = (maxEdgeCap.toDouble() / longEdge.toDouble()).coerceIn(0.01, 1.0)
-        val outW = (effectiveW * scale).roundToInt().coerceAtLeast(16)
-        val outH = (effectiveH * scale).roundToInt().coerceAtLeast(16)
+        val outW = (framedW * scale).roundToInt().coerceAtLeast(16)
+        val outH = (framedH * scale).roundToInt().coerceAtLeast(16)
         return ExportDimensionPlan(
             sourceWidth = safeSrcW,
             sourceHeight = safeSrcH,

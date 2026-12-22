@@ -6,17 +6,53 @@ import com.example.core.graph.NodeParamValue
 
 /**
  * Categorized creative Style Packs for PixelEdge Looks & Custom Presets.
+ * Built-in packs are stored offline under `assets/looks/<assetFileName>` and loaded lazily.
  */
-enum class LookPackCategory(val label: String) {
+enum class LookPackCategory(
+    val label: String,
+    val assetFileName: String? = null
+) {
     ALL("All"),
-    FILM("Film Stock"),
-    CINEMA("Cinema"),
-    EDITORIAL("Studio"),
-    CUSTOM("My Presets");
+    FAVORITES("Favorites"),
+    RECENT("Recent"),
+    CUSTOM("My Presets"),
+    FILM_COLOR("Film Color", "film_color.json"),
+    FILM_BW("Film B&W", "film_bw.json"),
+    CINEMA("Cinema", "cinema.json"),
+    PORTRAIT("Portrait", "portrait.json"),
+    LANDSCAPE("Landscape & Travel", "landscape.json"),
+    GOLDEN_HOUR("Golden Hour & Sunset", "golden_hour.json"),
+    STREET_URBAN("Street & Urban", "street_urban.json"),
+    FOOD("Food", "food.json"),
+    NIGHT_NEON("Night & Neon", "night_neon.json"),
+    VINTAGE_RETRO("Vintage & Retro", "vintage_retro.json"),
+    MATTE_FADE("Matte & Fade", "matte_fade.json"),
+    BRIGHT_AIRY("Bright & Airy", "bright_airy.json"),
+    MOODY_DARK("Moody & Dark", "moody_dark.json"),
+    PASTEL_DREAMY("Pastel & Dreamy", "pastel_dreamy.json"),
+    DUOTONE_SPLIT("Duotone & Split", "duotone_split.json"),
+    INDIA("India", "india.json");
+
+    val isBuiltInPack: Boolean
+        get() = assetFileName != null
 
     companion object {
-        fun fromStoredName(raw: String?): LookPackCategory =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ALL
+        val builtInPacks: List<LookPackCategory> = entries.filter { it.assetFileName != null }
+
+        val uiStripCategories: List<LookPackCategory> = listOf(
+            ALL,
+            FAVORITES,
+            RECENT
+        ) + builtInPacks + listOf(CUSTOM)
+
+        fun fromStoredName(raw: String?): LookPackCategory {
+            if (raw.isNullOrBlank()) return ALL
+            return when (raw.uppercase()) {
+                "FILM" -> FILM_COLOR
+                "EDITORIAL" -> PORTRAIT
+                else -> entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ALL
+            }
+        }
     }
 }
 

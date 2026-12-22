@@ -23,7 +23,9 @@ import com.example.core.imaging.HealStroke
 import com.example.core.imaging.HealingEngine
 import com.example.core.imaging.HealingNodeParams
 import com.example.core.imaging.LevelsParams
+import com.example.core.imaging.LensBlurParams
 import com.example.core.imaging.MaskEngine
+import com.example.core.imaging.MotionBlurParams
 import com.example.core.imaging.NodeMaskStack
 import com.example.core.imaging.NoiseReductionParams
 import com.example.core.imaging.SelectiveControlPointEngine
@@ -157,6 +159,7 @@ data class CompiledGpuNode(
     val p4: Float = 0f,
     val p5: Float = 0f,
     val p6: Float = 0f,
+    val p7: Float = 0f,
     val curveLut: CurveLutPayload? = null,
     val colorWheels: ColorWheelGpuPayload? = null,
     val geometry: CompiledGeometryPayload? = null,
@@ -196,6 +199,8 @@ object EditGraphGpuBridge {
     const val SHADER_KIND_HEAL_RETOUCH = 15
     const val SHADER_KIND_SELECTIVE_POINTS = 16
     const val SHADER_KIND_AI_RESTORE = 17
+    const val SHADER_KIND_LENS_BLUR = 18
+    const val SHADER_KIND_MOTION_BLUR = 19
 
     fun compile(
         graph: EditGraph?,
@@ -774,6 +779,50 @@ object EditGraphGpuBridge {
                     p3 = ai.mode.shaderModeId.toFloat(),
                     p4 = finiteClamp(ai.effectiveBlend(), 0f, 1f),
                     p5 = ai.effectiveScaleFactor().toFloat(),
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.LENS_BLUR -> {
+                val lb = LensBlurParams.fromNode(node)
+                if (lb.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                val packedBokeh = lb.bokehBrightness + if (lb.shape == com.example.core.imaging.BokehApertureShape.HEXAGON) 10f else 0f
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_LENS_BLUR,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = lb.amount,
+                    p1 = lb.mode.shaderId.toFloat(),
+                    p2 = lb.centerX,
+                    p3 = lb.centerY,
+                    p4 = lb.radius,
+                    p5 = lb.transition,
+                    p6 = lb.angleDeg,
+                    p7 = packedBokeh,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.MOTION_BLUR -> {
+                val mb = MotionBlurParams.fromNode(node)
+                if (mb.isNeutral() && node.blendMode.shaderId == 0) {
+                    return null
+                }
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_MOTION_BLUR,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = mb.strength,
+                    p1 = mb.mode.shaderId.toFloat(),
+                    p2 = mb.distancePct,
+                    p3 = mb.angleDeg,
+                    p4 = mb.centerX,
+                    p5 = mb.centerY,
+                    p6 = if (mb.keepSubject) 1f else 0f,
                     mask = mask,
                     cumulativeFingerprint = cumulativeFp
                 )

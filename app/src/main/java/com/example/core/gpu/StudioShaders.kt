@@ -608,6 +608,10 @@ ${StudioAiRestoreShaders.AI_RESTORE_FUNCTIONS_GLSL}
                 processed = applySelectivePoints(base);
             } else if (uNodeKind == 17) {
                 processed = applyAiRestore(base, uParams, uParams2);
+            } else if (uNodeKind == 18) {
+                processed = applyLensBlur(base, uParams, uParams2);
+            } else if (uNodeKind == 19) {
+                processed = applyMotionBlur(base, uParams, uParams2);
             }
 
             vec3 safeProcessed = sanitizeLinearRgb(processed, base);

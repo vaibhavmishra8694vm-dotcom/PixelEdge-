@@ -14,6 +14,9 @@ class SettingsRepository(
     val settings: Flow<AppSettings> = settingsDataStore.settingsFlow
     val exportPreferences: Flow<ExportPreferences> = settingsDataStore.exportPreferencesFlow
     val lastCacheCleanedMillis: Flow<Long> = settingsDataStore.lastCacheCleanedMillisFlow
+    val favoriteLookIds: Flow<Set<String>> = settingsDataStore.favoriteLookIdsFlow
+    val recentLookIds: Flow<List<String>> = settingsDataStore.recentLookIdsFlow
+    val customTextStyles: Flow<List<com.example.core.imaging.TextStylePreset>> = settingsDataStore.customTextStylesFlow
 
     suspend fun updateSortOrder(sortOrder: GallerySortOrder) {
         settingsDataStore.setSortOrder(sortOrder)
@@ -37,5 +40,21 @@ class SettingsRepository(
 
     suspend fun updateLastCacheCleanedMillis(timestampMillis: Long) {
         settingsDataStore.setLastCacheCleanedMillis(timestampMillis)
+    }
+
+    suspend fun toggleFavoriteLookId(lookId: String) {
+        settingsDataStore.toggleFavoriteLookId(lookId)
+    }
+
+    suspend fun recordRecentLookId(lookId: String) {
+        settingsDataStore.recordRecentLookId(lookId)
+    }
+
+    suspend fun saveCustomTextStyle(preset: com.example.core.imaging.TextStylePreset) {
+        settingsDataStore.saveCustomTextStyle(preset)
+    }
+
+    suspend fun deleteCustomTextStyle(presetId: String) {
+        settingsDataStore.deleteCustomTextStyle(presetId)
     }
 }

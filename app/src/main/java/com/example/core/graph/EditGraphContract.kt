@@ -27,7 +27,11 @@ enum class EditNodeKind(val displayName: String) {
     HEAL_RETOUCH("Heal & Clone"),
     SELECTIVE_POINTS("Selective U-Point"),
     AI_RESTORE("AI Restore"),
-    ML_MASK_REFINEMENT("Mask Refinement")
+    ML_MASK_REFINEMENT("Mask Refinement"),
+    FRAME_BORDER("Frames"),
+    TEXT_OVERLAY("Text"),
+    LENS_BLUR("Lens Blur"),
+    MOTION_BLUR("Motion Blur")
 }
 
 enum class BlendMode(val displayName: String, val shaderId: Int) {
@@ -428,7 +432,7 @@ data class EditGraph(
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 4
+        const val CURRENT_SCHEMA_VERSION = 5
 
         // Standard parameter keys
         const val PARAM_EXPOSURE_EV = "exposureEv"
@@ -534,6 +538,32 @@ data class EditGraph(
         const val PARAM_AI_RESTORE_BYPASS = "aiRestoreBypass"
         const val PARAM_AI_RESTORE_BLEND = "aiRestoreBlend"
         const val PARAM_AI_RESTORE_SCALE = "aiRestoreScale"
+        const val PARAM_FRAME_ENABLED = "frameEnabled"
+        const val PARAM_FRAME_STYLE = "frameStyle"
+        const val PARAM_FRAME_BORDER_PCT = "frameBorderPct"
+        const val PARAM_FRAME_PADDING_PCT = "framePaddingPct"
+        const val PARAM_FRAME_CORNER_PCT = "frameCornerPct"
+        const val PARAM_FRAME_PRIMARY_COLOR = "framePrimaryColor"
+        const val PARAM_FRAME_SECONDARY_COLOR = "frameSecondaryColor"
+        const val PARAM_FRAME_ASPECT_RATIO = "frameAspectRatio"
+        const val PARAM_TEXT_ITEMS_JSON = "textItemsJson"
+        const val PARAM_LENS_BLUR_AMOUNT = "lensBlurAmount"
+        const val PARAM_LENS_BLUR_MODE = "lensBlurMode"
+        const val PARAM_LENS_BLUR_CENTER_X = "lensBlurCenterX"
+        const val PARAM_LENS_BLUR_CENTER_Y = "lensBlurCenterY"
+        const val PARAM_LENS_BLUR_RADIUS = "lensBlurRadius"
+        const val PARAM_LENS_BLUR_TRANSITION = "lensBlurTransition"
+        const val PARAM_LENS_BLUR_ANGLE = "lensBlurAngle"
+        const val PARAM_LENS_BLUR_BOKEH_BRIGHTNESS = "lensBlurBokehBrightness"
+        const val PARAM_LENS_BLUR_SHAPE = "lensBlurShape"
+        const val PARAM_LENS_BLUR_EDGE_SOFTNESS = "lensBlurEdgeSoftness"
+        const val PARAM_MOTION_BLUR_MODE = "motionBlurMode"
+        const val PARAM_MOTION_BLUR_STRENGTH = "motionBlurStrength"
+        const val PARAM_MOTION_BLUR_DISTANCE = "motionBlurDistance"
+        const val PARAM_MOTION_BLUR_ANGLE = "motionBlurAngle"
+        const val PARAM_MOTION_BLUR_KEEP_SUBJECT = "motionBlurKeepSubject"
+        const val PARAM_MOTION_BLUR_CENTER_X = "motionBlurCenterX"
+        const val PARAM_MOTION_BLUR_CENTER_Y = "motionBlurCenterY"
 
         private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
             0.00f, 0.00f,
@@ -810,6 +840,72 @@ data class EditGraph(
                     PARAM_AI_RESTORE_BYPASS to NodeParamValue.BoolValue(false),
                     PARAM_AI_RESTORE_BLEND to NodeParamValue.FloatValue(1.0f),
                     PARAM_AI_RESTORE_SCALE to NodeParamValue.IntValue(1)
+                )
+            )
+            EditNodeKind.FRAME_BORDER -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_FRAME_ENABLED to NodeParamValue.BoolValue(false),
+                    PARAM_FRAME_STYLE to NodeParamValue.StringValue("SOLID_WHITE"),
+                    PARAM_FRAME_BORDER_PCT to NodeParamValue.FloatValue(0.06f),
+                    PARAM_FRAME_PADDING_PCT to NodeParamValue.FloatValue(0f),
+                    PARAM_FRAME_CORNER_PCT to NodeParamValue.FloatValue(0f),
+                    PARAM_FRAME_PRIMARY_COLOR to NodeParamValue.StringValue("#FFFFFFFF"),
+                    PARAM_FRAME_SECONDARY_COLOR to NodeParamValue.StringValue("#FFE6E6E6"),
+                    PARAM_FRAME_ASPECT_RATIO to NodeParamValue.StringValue("ORIGINAL")
+                )
+            )
+            EditNodeKind.TEXT_OVERLAY -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_TEXT_ITEMS_JSON to NodeParamValue.StringValue("[]")
+                )
+            )
+            EditNodeKind.LENS_BLUR -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_LENS_BLUR_AMOUNT to NodeParamValue.FloatValue(0f),
+                    PARAM_LENS_BLUR_MODE to NodeParamValue.StringValue("RADIAL"),
+                    PARAM_LENS_BLUR_CENTER_X to NodeParamValue.FloatValue(0.5f),
+                    PARAM_LENS_BLUR_CENTER_Y to NodeParamValue.FloatValue(0.5f),
+                    PARAM_LENS_BLUR_RADIUS to NodeParamValue.FloatValue(0.28f),
+                    PARAM_LENS_BLUR_TRANSITION to NodeParamValue.FloatValue(0.22f),
+                    PARAM_LENS_BLUR_ANGLE to NodeParamValue.FloatValue(0f),
+                    PARAM_LENS_BLUR_BOKEH_BRIGHTNESS to NodeParamValue.FloatValue(0.2f),
+                    PARAM_LENS_BLUR_SHAPE to NodeParamValue.StringValue("CIRCLE"),
+                    PARAM_LENS_BLUR_EDGE_SOFTNESS to NodeParamValue.FloatValue(0.5f)
+                )
+            )
+            EditNodeKind.MOTION_BLUR -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_MOTION_BLUR_MODE to NodeParamValue.StringValue("LINEAR"),
+                    PARAM_MOTION_BLUR_STRENGTH to NodeParamValue.FloatValue(0f),
+                    PARAM_MOTION_BLUR_DISTANCE to NodeParamValue.FloatValue(0.04f),
+                    PARAM_MOTION_BLUR_ANGLE to NodeParamValue.FloatValue(0f),
+                    PARAM_MOTION_BLUR_KEEP_SUBJECT to NodeParamValue.BoolValue(false),
+                    PARAM_MOTION_BLUR_CENTER_X to NodeParamValue.FloatValue(0.5f),
+                    PARAM_MOTION_BLUR_CENTER_Y to NodeParamValue.FloatValue(0.5f)
                 )
             )
             else -> EditNode(

@@ -61,10 +61,31 @@ import com.example.core.graph.EditGraph
 import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.example.core.imaging.ActiveLookMetadata
+import com.example.core.imaging.LookPackCategory
 import com.example.core.imaging.StudioLookCatalog
+import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.StudioLookPreset
 import com.example.ui.theme.LocalStudioColors
+import com.example.ui.theme.MonoSpecStyle
 import java.util.Locale
 
 /**
@@ -78,6 +99,9 @@ fun EditorBottomStrip(
     selectedNode: EditNode?,
     activeLook: ActiveLookMetadata?,
     customPresets: List<StudioLookPreset>,
+    favoriteIds: Set<String> = emptySet(),
+    recentIds: List<String> = emptyList(),
+    selectedLookCategory: LookPackCategory = LookPackCategory.ALL,
     hasAiModel: Boolean,
     activeLayerId: String? = null,
     photoBitmap: Bitmap? = null,
@@ -94,7 +118,11 @@ fun EditorBottomStrip(
     onGlobalOnlyBlocked: () -> Unit = {},
     onSelectTool: (EditNodeKind) -> Unit,
     onExpandToolGrid: () -> Unit,
+    onSelectLookCategory: (LookPackCategory) -> Unit = {},
     onApplyLook: (StudioLookPreset) -> Unit,
+    onToggleFavoriteLook: (String) -> Unit = {},
+    onLookStrengthChange: (Float) -> Unit = {},
+    onSaveCurrentLook: () -> Unit = {},
     onClearLook: () -> Unit,
     onOpenFullStyles: () -> Unit,
     onExportFullRes: () -> Unit,
@@ -154,8 +182,16 @@ fun EditorBottomStrip(
                     EditorBottomStripTab.STYLES -> {
                         StylesHorizontalStrip(
                             activeLook = activeLook,
+                            selectedCategory = selectedLookCategory,
                             customPresets = customPresets,
+                            favoriteIds = favoriteIds,
+                            recentIds = recentIds,
+                            photoBitmap = photoBitmap,
+                            onSelectCategory = onSelectLookCategory,
                             onApplyLook = onApplyLook,
+                            onToggleFavorite = onToggleFavoriteLook,
+                            onStrengthChange = onLookStrengthChange,
+                            onSaveCurrentLook = onSaveCurrentLook,
                             onClearLook = onClearLook,
                             onOpenFullStyles = onOpenFullStyles
                         )
@@ -308,152 +344,374 @@ private fun ToolsHorizontalStrip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StylesHorizontalStrip(
     activeLook: ActiveLookMetadata?,
+    selectedCategory: LookPackCategory,
     customPresets: List<StudioLookPreset>,
+    favoriteIds: Set<String>,
+    recentIds: List<String>,
+    photoBitmap: Bitmap?,
+    onSelectCategory: (LookPackCategory) -> Unit,
     onApplyLook: (StudioLookPreset) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onStrengthChange: (Float) -> Unit,
+    onSaveCurrentLook: () -> Unit,
     onClearLook: () -> Unit,
     onOpenFullStyles: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val colorScheme = MaterialTheme.colorScheme
-    val allLooks = remember(customPresets) {
-        StudioLookCatalog.filterLooks(customPresets = customPresets)
+    val studioColors = LocalStudioColors.current
+    val haptics = LocalHapticFeedback.current
+    val visibleLooks = remember(selectedCategory, customPresets, favoriteIds, recentIds) {
+        StudioLookCatalog.filterLooks(
+            customPresets = customPresets,
+            category = selectedCategory,
+            favoriteIds = favoriteIds,
+            recentIds = recentIds
+        )
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp)
             .testTag("editor_styles_strip"),
-        contentAlignment = Alignment.Center
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            item(key = "strip_look_original") {
-                val isSelected = activeLook == null
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
+        // Strength slider directly above strip when a look is active
+        if (activeLook != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = activeLook.lookName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 96.dp)
+                )
+                Slider(
+                    value = activeLook.strength.coerceIn(
+                        StudioLookEngine.MIN_LOOK_STRENGTH,
+                        StudioLookEngine.MAX_LOOK_STRENGTH
+                    ),
+                    onValueChange = onStrengthChange,
+                    valueRange = StudioLookEngine.MIN_LOOK_STRENGTH..StudioLookEngine.MAX_LOOK_STRENGTH,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = colorScheme.surfaceContainerHighest
+                    ),
                     modifier = Modifier
-                        .width(68.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onClearLook)
-                        .testTag("strip_look_original")
+                        .weight(1f)
+                        .testTag("strip_look_strength_slider")
+                )
+                Surface(
+                    onClick = { onStrengthChange(StudioLookEngine.DEFAULT_LOOK_STRENGTH) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Text(
+                        text = StudioLookEngine.formatStrengthPercent(activeLook.strength),
+                        style = MonoSpecStyle,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        // Category chips row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LookPackCategory.uiStripCategories.forEach { cat ->
+                val label = when {
+                    cat == LookPackCategory.CUSTOM && customPresets.isNotEmpty() ->
+                        "${cat.label} (${customPresets.size})"
+                    cat == LookPackCategory.FAVORITES && favoriteIds.isNotEmpty() ->
+                        "${cat.label} (${favoriteIds.size})"
+                    cat == LookPackCategory.RECENT && recentIds.isNotEmpty() ->
+                        "${cat.label} (${recentIds.size})"
+                    else -> cat.label
+                }
+                val selected = selectedCategory == cat
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectCategory(cat) },
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = accent.copy(alpha = 0.18f),
+                        selectedLabelColor = colorScheme.onSurface,
+                        containerColor = colorScheme.surfaceContainer,
+                        labelColor = colorScheme.onSurfaceVariant
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = colorScheme.outlineVariant,
+                        selectedBorderColor = accent.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("strip_look_cat_${cat.name.lowercase(Locale.US)}")
+                )
+            }
+        }
+
+        // Lazy horizontal filmstrip of photo-preview thumbnails
+        val emptyMsgRes = when {
+            selectedCategory == LookPackCategory.FAVORITES && visibleLooks.isEmpty() ->
+                R.string.editor_looks_empty_favorites
+            selectedCategory == LookPackCategory.RECENT && visibleLooks.isEmpty() ->
+                R.string.editor_looks_empty_recent
+            selectedCategory == LookPackCategory.CUSTOM && visibleLooks.isEmpty() ->
+                R.string.editor_looks_empty_custom
+            else -> null
+        }
+
+        if (emptyMsgRes != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(emptyMsgRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item(key = "strip_look_original") {
+                    val isSelected = activeLook == null
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .width(78.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onClearLook)
+                            .testTag("strip_look_original")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            colorScheme.outline,
-                                            colorScheme.onSurfaceVariant,
-                                            colorScheme.surfaceContainerHighest
+                        Column(
+                            modifier = Modifier.padding(5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                colorScheme.outline,
+                                                colorScheme.onSurfaceVariant,
+                                                colorScheme.surfaceContainerHighest
+                                            )
                                         )
                                     )
+                            ) {
+                                if (photoBitmap != null && !photoBitmap.isRecycled) {
+                                    Image(
+                                        bitmap = photoBitmap.asImageBitmap(),
+                                        contentDescription = stringResource(R.string.editor_looks_none),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.editor_looks_none),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (isSelected) accent else colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
+                            )
+                        }
+                    }
+                }
+
+                items(visibleLooks, key = { it.id }) { look ->
+                    val isSelected = activeLook?.lookId == look.id
+                    val isFavorite = favoriteIds.contains(look.id)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .width(88.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = { onApplyLook(look) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleFavorite(look.id)
+                                }
+                            )
+                            .testTag("strip_look_${look.id}")
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                LookThumbnailPreview(
+                                    look = look,
+                                    photoBitmap = photoBitmap,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
                                 )
-                        )
-                        Text(
-                            text = stringResource(R.string.editor_looks_none),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) accent else colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                Text(
+                                    text = look.name,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) accent else colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
+                            }
+                            if (isFavorite) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(studioColors.photoScrim.copy(alpha = 0.72f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = stringResource(R.string.editor_looks_favorite_remove),
+                                        tint = Color(0xFFFFC857),
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
 
-            items(allLooks, key = { it.id }) { look ->
-                val isSelected = activeLook?.lookId == look.id
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .width(74.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onApplyLook(look) }
-                        .testTag("strip_look_${look.id}")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                item(key = "strip_look_save_current") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .width(80.dp)
+                            .height(82.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onSaveCurrentLook)
+                            .testTag("strip_look_save_current")
                     ) {
-                        LookSwatchStrip(
-                            swatch = look.swatch,
-                            modifier = Modifier.height(38.dp)
-                        )
-                        Text(
-                            text = look.name,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) accent else colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
+                        Column(
+                            modifier = Modifier.padding(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.editor_looks_save_current),
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.editor_looks_save_current),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
+                            )
+                        }
                     }
                 }
-            }
 
-            item(key = "strip_look_more_packs") {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .width(76.dp)
-                        .height(72.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenFullStyles)
-                        .testTag("strip_look_more_packs")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                item(key = "strip_look_more_packs") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .width(76.dp)
+                            .height(82.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenFullStyles)
+                            .testTag("strip_look_more_packs")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = stringResource(R.string.editor_strip_styles_more),
-                            tint = accent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.editor_strip_styles_more),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2
-                        )
+                        Column(
+                            modifier = Modifier.padding(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = stringResource(R.string.editor_strip_styles_more),
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.editor_strip_styles_more),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
+                            )
+                        }
                     }
                 }
             }

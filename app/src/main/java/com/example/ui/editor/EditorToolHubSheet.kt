@@ -33,12 +33,15 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.FilterFrames
 import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.LensBlur
+import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vignette
 import androidx.compose.material.icons.rounded.WbCloudy
@@ -219,6 +222,34 @@ object StudioToolCatalog {
             subtitle = "Optical Falloff",
             keywords = "vignette optics edge darken spotlight frame midpoint roundness feather highlight",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.LENS_BLUR,
+            title = "Lens Blur",
+            subtitle = "Bokeh & Focus",
+            keywords = "lens blur bokeh depth of field dof tilt shift radial linear hexagon aperture portrait",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE, ToolHubCategory.REFINE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.MOTION_BLUR,
+            title = "Motion Blur",
+            subtitle = "Speed & Spin",
+            keywords = "motion blur speed pan spin zoom radial directional action movement",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.FRAME_BORDER,
+            title = "Frames",
+            subtitle = "Borders & Ratios",
+            keywords = "frame border polaroid instant film strip letterbox cinema stamp vintage mat aspect ratio rounded",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
+            kind = EditNodeKind.TEXT_OVERLAY,
+            title = "Text",
+            subtitle = "Fonts & Styles",
+            keywords = "text typography font caption watermark signature title hindi devanagari label overlay",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         )
     )
 
@@ -233,7 +264,11 @@ object StudioToolCatalog {
         EditNodeKind.HEAL_RETOUCH,
         EditNodeKind.CROP_TRANSFORM,
         EditNodeKind.CHROMATIC_ABERRATION,
-        EditNodeKind.AI_RESTORE
+        EditNodeKind.AI_RESTORE,
+        EditNodeKind.LENS_BLUR,
+        EditNodeKind.MOTION_BLUR,
+        EditNodeKind.FRAME_BORDER,
+        EditNodeKind.TEXT_OVERLAY
     )
 
     val stripTools: List<StudioToolDescriptor> by lazy {
@@ -264,6 +299,10 @@ object StudioToolCatalog {
         EditNodeKind.HALATION -> "Halation"
         EditNodeKind.VIGNETTE_OPTICS -> "Vignette"
         EditNodeKind.FILM_GRAIN -> "Film Grain"
+        EditNodeKind.LENS_BLUR -> "Lens Blur"
+        EditNodeKind.MOTION_BLUR -> "Motion Blur"
+        EditNodeKind.FRAME_BORDER -> "Frames"
+        EditNodeKind.TEXT_OVERLAY -> "Text"
         else -> tools.firstOrNull { it.kind == kind }?.title ?: kind.displayName
     }
 
@@ -298,6 +337,10 @@ internal fun iconForToolKind(kind: EditNodeKind): ImageVector = when (kind) {
     EditNodeKind.BLOOM_GLOW -> Icons.Rounded.Flare
     EditNodeKind.HALATION -> Icons.Rounded.Brightness7
     EditNodeKind.VIGNETTE_OPTICS -> Icons.Rounded.Vignette
+    EditNodeKind.LENS_BLUR -> Icons.Rounded.LensBlur
+    EditNodeKind.MOTION_BLUR -> Icons.Rounded.MotionPhotosOn
+    EditNodeKind.FRAME_BORDER -> Icons.Rounded.FilterFrames
+    EditNodeKind.TEXT_OVERLAY -> Icons.Rounded.TextFields
     else -> Icons.Rounded.Tune
 }
 

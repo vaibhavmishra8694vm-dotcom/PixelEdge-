@@ -11,6 +11,7 @@ import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.StudioLookPreset
 import com.example.core.storage.PresetDocumentStorage
 import com.example.data.repository.CustomPresetRepository
+import com.example.data.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ internal class EditorLookPresetController(
     private val historyManager: EditGraphHistoryManager,
     private val customPresetRepository: CustomPresetRepository,
     private val presetDocumentStorage: PresetDocumentStorage,
+    private val settingsRepository: SettingsRepository,
     private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit
 ) {
     private var lastAppliedLookPreset: StudioLookPreset? = null
@@ -52,6 +54,16 @@ internal class EditorLookPresetController(
                             ?: restoredManaged
                     )
                 }
+            }
+        }
+        scope.launch {
+            settingsRepository.favoriteLookIds.collectLatest { favs ->
+                uiState.update { it.copy(favoriteLookIds = favs) }
+            }
+        }
+        scope.launch {
+            settingsRepository.recentLookIds.collectLatest { recents ->
+                uiState.update { it.copy(recentLookIds = recents) }
             }
         }
         val pendingJson = stateStore.restorePendingPresetImportJson() ?: return
@@ -122,8 +134,15 @@ internal class EditorLookPresetController(
         )
         historyManager.commit(next, actionLabel = "Look: ${look.name}")
         syncHistoryToUiState(true)
+        scope.launch { settingsRepository.recordRecentLookId(look.id) }
         uiState.update {
             it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true))
+        }
+    }
+
+    fun toggleFavoriteLook(lookId: String) {
+        scope.launch {
+            settingsRepository.toggleFavoriteLookId(lookId)
         }
     }
 
@@ -133,7 +152,9 @@ internal class EditorLookPresetController(
         val resolvedLook = activeMeta?.let { resolveLookPreset(it.lookId) }
             ?: StudioLookCatalog.filterLooks(
                 category = uiState.value.selectedLookCategory,
-                customPresets = uiState.value.customPresets
+                customPresets = uiState.value.customPresets,
+                favoriteIds = uiState.value.favoriteLookIds,
+                recentIds = uiState.value.recentLookIds
             ).firstOrNull()
             ?: StudioLookCatalog.builtInLooks.firstOrNull()
             ?: return
@@ -164,7 +185,9 @@ internal class EditorLookPresetController(
         }
         val visibleLooks = StudioLookCatalog.filterLooks(
             category = uiState.value.selectedLookCategory,
-            customPresets = uiState.value.customPresets
+            customPresets = uiState.value.customPresets,
+            favoriteIds = uiState.value.favoriteLookIds,
+            recentIds = uiState.value.recentLookIds
         )
         val target = visibleLooks.getOrNull(menuIndex - 1) ?: return
         applyStudioLook(target, StudioLookEngine.DEFAULT_LOOK_STRENGTH)

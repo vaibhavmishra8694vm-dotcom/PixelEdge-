@@ -629,5 +629,82 @@ internal fun BoxScope.EditorFloatingBottomControls(
                 )
             }
         }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.FRAME_BORDER) {
+            val frameParams = com.example.core.imaging.FrameBorderParams.fromNode(selectedNode)
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorFrameQuickBar(
+                    params = frameParams,
+                    onUpdateParams = viewModel::updateFrameParams,
+                    onReset = viewModel::resetFrameParams
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.TEXT_OVERLAY) {
+            val textItems = remember(selectedNode) {
+                com.example.core.imaging.TextOverlayCodec.itemsFromNode(selectedNode)
+            }
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorTextQuickBar(
+                    items = textItems,
+                    selectedItemId = uiState.selectedTextItemId,
+                    customStyles = uiState.customTextStyles,
+                    onSelectItem = viewModel::selectTextItem,
+                    onAddItem = viewModel::addTextItem,
+                    onUpdateItem = viewModel::updateTextItem,
+                    onDuplicateItem = viewModel::duplicateTextItem,
+                    onDeleteItem = viewModel::deleteTextItem,
+                    onSaveStyle = viewModel::saveCustomTextStyle,
+                    onRequestEditText = viewModel::requestEditTextItem
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.LENS_BLUR) {
+            val lensBlurParams = remember(selectedNode) {
+                com.example.core.imaging.LensBlurParams.fromNode(selectedNode)
+            }
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorLensBlurQuickBar(
+                    params = lensBlurParams,
+                    onUpdateParams = viewModel::updateLensBlurParams,
+                    onReset = viewModel::resetLensBlurParams
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.MOTION_BLUR) {
+            val motionBlurParams = remember(selectedNode) {
+                com.example.core.imaging.MotionBlurParams.fromNode(selectedNode)
+            }
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorMotionBlurQuickBar(
+                    params = motionBlurParams,
+                    onUpdateParams = viewModel::updateMotionBlurParams,
+                    onReset = viewModel::resetMotionBlurParams
+                )
+            }
+        }
     }
 }

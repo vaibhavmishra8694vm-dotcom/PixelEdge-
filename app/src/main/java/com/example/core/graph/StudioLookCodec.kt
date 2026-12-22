@@ -148,6 +148,7 @@ object StudioLookCodec {
                 ?: return AppResult.Error("Invalid blend mode '$blendStr'.", reason = ErrorReason.CORRUPTED_IMAGE)
             val rawParams = recipeMap["parameters"] as? Map<*, *> ?: emptyMap<Any?, Any?>()
             val params = PxeRecipeCodec.decodeParameterMap(rawParams)
+                ?: decodeCompactParameterMap(rawParams)
                 ?: return AppResult.Error("Corrupted parameters in '$kindStr'.", reason = ErrorReason.CORRUPTED_IMAGE)
 
             parsedRecipes[kind] = LookNodeRecipe(
@@ -185,5 +186,40 @@ object StudioLookCodec {
                 )
             )
         )
+    }
+
+    private val intParamKeys = setOf(
+        EditGraph.PARAM_GRAIN_SEED
+    )
+
+    private fun decodeCompactParameterMap(rawParams: Map<*, *>): Map<String, NodeParamValue>? {
+        val params = LinkedHashMap<String, NodeParamValue>(rawParams.size)
+        for ((kAny, vAny) in rawParams) {
+            val key = kAny as? String ?: return null
+            val parsedVal: NodeParamValue = when (vAny) {
+                is Boolean -> NodeParamValue.BoolValue(vAny)
+                is String -> NodeParamValue.StringValue(vAny)
+                is Number -> {
+                    if (key in intParamKeys) {
+                        NodeParamValue.IntValue(vAny.toInt())
+                    } else {
+                        val f = vAny.toFloat()
+                        if (!f.isFinite()) return null
+                        NodeParamValue.FloatValue(f)
+                    }
+                }
+                is List<*> -> {
+                    val floats = vAny.map { elem ->
+                        val f = (elem as? Number)?.toFloat() ?: return null
+                        if (!f.isFinite()) return null
+                        f
+                    }
+                    NodeParamValue.FloatListValue(floats)
+                }
+                else -> return null
+            }
+            params[key] = parsedVal
+        }
+        return params
     }
 }

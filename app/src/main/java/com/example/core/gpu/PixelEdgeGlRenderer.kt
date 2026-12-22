@@ -827,7 +827,7 @@ class PixelEdgeGlRenderer(
         program.setInt("uBlendMode", node.blendModeId)
         program.setFloat("uOpacity", node.opacity)
         program.setVec4("uParams", node.p0, node.p1, node.p2, node.p3)
-        program.setVec4("uParams2", node.p4, node.p5, node.p6, 0f)
+        program.setVec4("uParams2", node.p4, node.p5, node.p6, node.p7)
         program.setVec4(
             "uMaskParams",
             node.mask.maskType.toFloat(),

@@ -19,6 +19,8 @@ import com.example.core.imaging.ExportNamingTemplate
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPreferences
 import com.example.core.imaging.ExportPresetProfile
+import com.example.core.imaging.TextOverlayCodec
+import com.example.core.imaging.TextStylePreset
 import com.example.core.imaging.ExportScaleMode
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AppThemeMode
@@ -54,6 +56,9 @@ class SettingsDataStore(
         val EXPORT_NAMING_INCLUDE_SEQ = booleanPreferencesKey("export_naming_include_seq")
         val EXPORT_OUTPUT_SUBFOLDER = stringPreferencesKey("export_output_subfolder")
         val LAST_CACHE_CLEANED_MILLIS = longPreferencesKey("last_cache_cleaned_millis")
+        val FAVORITE_LOOK_IDS = stringPreferencesKey("favorite_look_ids")
+        val RECENT_LOOK_IDS = stringPreferencesKey("recent_look_ids")
+        val CUSTOM_TEXT_STYLES_JSON = stringPreferencesKey("custom_text_styles_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -180,6 +185,79 @@ class SettingsDataStore(
             prefs[Keys.EXPORT_NAMING_SUFFIX] = naming.suffix
             prefs[Keys.EXPORT_NAMING_INCLUDE_SEQ] = naming.includeSequence
             prefs[Keys.EXPORT_OUTPUT_SUBFOLDER] = naming.outputSubfolder
+        }
+    }
+
+    val favoriteLookIdsFlow: Flow<Set<String>> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs ->
+            prefs[Keys.FAVORITE_LOOK_IDS]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet()
+        }
+
+    val recentLookIdsFlow: Flow<List<String>> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs ->
+            prefs[Keys.RECENT_LOOK_IDS]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+        }
+
+    suspend fun toggleFavoriteLookId(lookId: String) {
+        val cleanId = lookId.trim()
+        if (cleanId.isEmpty()) return
+        context.pixelEdgeDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_LOOK_IDS]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: LinkedHashSet()
+            if (!current.add(cleanId)) current.remove(cleanId)
+            prefs[Keys.FAVORITE_LOOK_IDS] = current.joinToString(",")
+        }
+    }
+
+    suspend fun recordRecentLookId(lookId: String, maxItems: Int = 20) {
+        val cleanId = lookId.trim()
+        if (cleanId.isEmpty()) return
+        context.pixelEdgeDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_LOOK_IDS]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && it != cleanId }
+                ?.toMutableList()
+                ?: mutableListOf()
+            current.add(0, cleanId)
+            prefs[Keys.RECENT_LOOK_IDS] = current.take(maxItems).joinToString(",")
+        }
+    }
+
+    val customTextStylesFlow: Flow<List<TextStylePreset>> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs -> TextOverlayCodec.decodeStylePresets(prefs[Keys.CUSTOM_TEXT_STYLES_JSON]) }
+
+    suspend fun saveCustomTextStyle(preset: TextStylePreset) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            val current = TextOverlayCodec.decodeStylePresets(prefs[Keys.CUSTOM_TEXT_STYLES_JSON]).toMutableList()
+            val clean = preset.copy(isCustom = true)
+            val idx = current.indexOfFirst { it.id == clean.id }
+            if (idx >= 0) current[idx] = clean else current.add(0, clean)
+            prefs[Keys.CUSTOM_TEXT_STYLES_JSON] = TextOverlayCodec.encodeStylePresets(current.take(24))
+        }
+    }
+
+    suspend fun deleteCustomTextStyle(presetId: String) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            val current = TextOverlayCodec.decodeStylePresets(prefs[Keys.CUSTOM_TEXT_STYLES_JSON])
+                .filterNot { it.id == presetId }
+            prefs[Keys.CUSTOM_TEXT_STYLES_JSON] = TextOverlayCodec.encodeStylePresets(current)
         }
     }
 

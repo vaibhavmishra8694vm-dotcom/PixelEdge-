@@ -37,9 +37,14 @@ import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.NormalizedCropRect
 import com.example.core.imaging.PyramidProxyGenerator
 import com.example.core.imaging.StudioLookEngine
+import com.example.core.imaging.FrameBorderParams
 import com.example.core.imaging.StudioLookPreset
 import com.example.core.imaging.StudioMaskPreset
 import com.example.core.imaging.SubjectMaskTarget
+import com.example.core.imaging.TextOverlayCodec
+import com.example.core.imaging.TextOverlayItem
+import com.example.core.imaging.TextStylePreset
+import java.util.UUID
 import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.PresetDocumentStorage
 import com.example.data.repository.CustomPresetRepository
@@ -70,7 +75,7 @@ class EditorViewModel(
     batchExportEngine: BatchExportEngine,
     mediaRepository: MediaRepository,
     projectDraftRepository: ProjectDraftRepository,
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     exportHistoryRepository: ExportHistoryRepository,
     customPresetRepository: CustomPresetRepository,
     presetDocumentStorage: PresetDocumentStorage,
@@ -202,6 +207,7 @@ class EditorViewModel(
         historyManager = historyManager,
         customPresetRepository = customPresetRepository,
         presetDocumentStorage = presetDocumentStorage,
+        settingsRepository = settingsRepository,
         syncHistoryToUiState = ::syncHistoryToUiState
     )
 
@@ -306,6 +312,11 @@ class EditorViewModel(
         projectController.observeDraftStatus()
         exportController.startObserving()
         lookPresetController.startObserving()
+        viewModelScope.launch {
+            settingsRepository.customTextStyles.collectLatest { styles ->
+                _uiState.update { it.copy(customTextStyles = styles) }
+            }
+        }
         aiRestoreController.startObserving()
         viewModelScope.launch {
             settingsRepository.settings.collectLatest { appSettings ->
@@ -506,6 +517,7 @@ class EditorViewModel(
         look: StudioLookPreset,
         strength: Float = StudioLookEngine.DEFAULT_LOOK_STRENGTH
     ) = lookPresetController.applyStudioLook(look, strength)
+    fun toggleFavoriteLook(lookId: String) = lookPresetController.toggleFavoriteLook(lookId)
     fun adjustActiveLookStrength(strength: Float) = lookPresetController.adjustActiveLookStrength(strength)
     fun stepLookFromCanvasGesture(menuIndex: Int) = lookPresetController.stepLookFromCanvasGesture(menuIndex)
     fun clearActiveLook(emitMessage: Boolean = true) = lookPresetController.clearActiveLook(emitMessage)
@@ -545,6 +557,161 @@ class EditorViewModel(
     fun flushPendingDraftSave(): Unit = projectController.flushPendingDraftSave()
     fun togglePinDraft() = projectController.togglePinDraft()
     fun openExifInspector() = projectController.openExifInspector()
+
+    // --- Overlay Stage: Frames & Borders ---
+
+    fun updateFrameParams(params: FrameBorderParams) {
+        val current = historyManager.state().currentGraph
+        val existing = current.nodes.firstOrNull { it.kind == EditNodeKind.FRAME_BORDER }
+        val node = (existing ?: EditGraph.defaultNodeForKind(EditNodeKind.FRAME_BORDER, EditNodeId("node_frame"))).copy(
+            isEnabled = params.enabled,
+            parameters = params.toParameters()
+        )
+        val next = if (existing != null) {
+            current.updateNode(node.id) { node }
+        } else {
+            current.addNode(node)
+        }
+        historyManager.commit(next, actionLabel = "Frame: ${params.style.displayName}", coalesceSameAction = true)
+        syncHistoryToUiState(true)
+    }
+
+    fun resetFrameParams() {
+        updateFrameParams(FrameBorderParams(enabled = false))
+    }
+
+    // --- Overlay Stage: Text Overlays & Saved Text Styles ---
+
+    private fun commitTextItems(items: List<TextOverlayItem>, actionLabel: String, coalesce: Boolean = true) {
+        val current = historyManager.state().currentGraph
+        val existing = current.nodes.firstOrNull { it.kind == EditNodeKind.TEXT_OVERLAY }
+        val sanitized = items.map { it.sanitized() }
+        val node = (existing ?: EditGraph.defaultNodeForKind(EditNodeKind.TEXT_OVERLAY, EditNodeId("node_text"))).copy(
+            isEnabled = sanitized.isNotEmpty(),
+            parameters = TextOverlayCodec.toNodeParameters(sanitized)
+        )
+        val next = if (existing != null) {
+            current.updateNode(node.id) { node }
+        } else {
+            current.addNode(node)
+        }
+        historyManager.commit(next, actionLabel = actionLabel, coalesceSameAction = coalesce)
+        syncHistoryToUiState(true)
+    }
+
+    private fun currentTextItems(): List<TextOverlayItem> {
+        val node = historyManager.state().currentGraph.nodes.firstOrNull { it.kind == EditNodeKind.TEXT_OVERLAY }
+        return if (node != null) TextOverlayCodec.decodeItems(node.stringParam(EditGraph.PARAM_TEXT_ITEMS_JSON, "[]")) else emptyList()
+    }
+
+    fun selectTextItem(itemId: String?) {
+        _uiState.update { it.copy(selectedTextItemId = itemId) }
+    }
+
+    fun addTextItem(item: TextOverlayItem) {
+        val fresh = item.copy(id = "txt_${UUID.randomUUID().toString().take(8)}").sanitized()
+        val updated = currentTextItems() + fresh
+        commitTextItems(updated, actionLabel = "Add Text", coalesce = false)
+        _uiState.update { it.copy(selectedTextItemId = fresh.id) }
+    }
+
+    fun updateTextItem(item: TextOverlayItem) {
+        val clean = item.sanitized()
+        val existing = currentTextItems()
+        val updated = if (existing.any { it.id == clean.id }) {
+            existing.map { if (it.id == clean.id) clean else it }
+        } else {
+            existing + clean
+        }
+        commitTextItems(updated, actionLabel = "Edit Text", coalesce = true)
+        _uiState.update { it.copy(selectedTextItemId = clean.id) }
+    }
+
+    fun duplicateTextItem(itemId: String) {
+        val existing = currentTextItems()
+        val source = existing.firstOrNull { it.id == itemId } ?: return
+        val copy = source.copy(
+            id = "txt_${UUID.randomUUID().toString().take(8)}",
+            posX = (source.posX + 0.04f).coerceIn(0.02f, 0.98f),
+            posY = (source.posY + 0.04f).coerceIn(0.02f, 0.98f)
+        ).sanitized()
+        commitTextItems(existing + copy, actionLabel = "Duplicate Text", coalesce = false)
+        _uiState.update { it.copy(selectedTextItemId = copy.id) }
+    }
+
+    fun deleteTextItem(itemId: String) {
+        val remaining = currentTextItems().filterNot { it.id == itemId }
+        commitTextItems(remaining, actionLabel = "Delete Text", coalesce = false)
+        _uiState.update {
+            it.copy(
+                selectedTextItemId = remaining.lastOrNull()?.id,
+                editingTextItemId = if (it.editingTextItemId == itemId) null else it.editingTextItemId
+            )
+        }
+    }
+
+    fun requestEditTextItem(item: TextOverlayItem) {
+        _uiState.update { it.copy(selectedTextItemId = item.id, editingTextItemId = item.id) }
+    }
+
+    fun dismissEditTextItem() {
+        _uiState.update { it.copy(editingTextItemId = null) }
+    }
+
+    fun saveCustomTextStyle(preset: TextStylePreset) {
+        viewModelScope.launch {
+            settingsRepository.saveCustomTextStyle(preset)
+            _effects.tryEmit(EditorEffect.ShowMessage("Saved style \"${preset.name}\""))
+        }
+    }
+
+    fun deleteCustomTextStyle(presetId: String) {
+        viewModelScope.launch {
+            settingsRepository.deleteCustomTextStyle(presetId)
+        }
+    }
+
+    // --- Optical Blur Nodes: Lens Blur & Motion Blur ---
+
+    fun updateLensBlurParams(params: com.example.core.imaging.LensBlurParams) {
+        val current = historyManager.state().currentGraph
+        val existing = current.nodes.firstOrNull { it.kind == EditNodeKind.LENS_BLUR }
+        val node = (existing ?: EditGraph.defaultNodeForKind(EditNodeKind.LENS_BLUR, EditNodeId("node_lens_blur"))).copy(
+            isEnabled = !params.isNeutral(),
+            parameters = params.toParameters()
+        )
+        val next = if (existing != null) {
+            current.updateNode(node.id) { node }
+        } else {
+            current.addNode(node)
+        }
+        historyManager.commit(next, actionLabel = "Lens Blur", coalesceSameAction = true)
+        syncHistoryToUiState(true)
+    }
+
+    fun resetLensBlurParams() {
+        updateLensBlurParams(com.example.core.imaging.LensBlurParams())
+    }
+
+    fun updateMotionBlurParams(params: com.example.core.imaging.MotionBlurParams) {
+        val current = historyManager.state().currentGraph
+        val existing = current.nodes.firstOrNull { it.kind == EditNodeKind.MOTION_BLUR }
+        val node = (existing ?: EditGraph.defaultNodeForKind(EditNodeKind.MOTION_BLUR, EditNodeId("node_motion_blur"))).copy(
+            isEnabled = !params.isNeutral(),
+            parameters = params.toParameters()
+        )
+        val next = if (existing != null) {
+            current.updateNode(node.id) { node }
+        } else {
+            current.addNode(node)
+        }
+        historyManager.commit(next, actionLabel = "Motion Blur", coalesceSameAction = true)
+        syncHistoryToUiState(true)
+    }
+
+    fun resetMotionBlurParams() {
+        updateMotionBlurParams(com.example.core.imaging.MotionBlurParams())
+    }
 
     // --- Delegated Single/Batch Export & History Operations ---
 

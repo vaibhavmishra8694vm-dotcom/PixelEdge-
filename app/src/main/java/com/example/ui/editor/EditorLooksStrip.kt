@@ -1,8 +1,12 @@
 package com.example.ui.editor
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,11 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ImportExport
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -41,18 +48,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.imaging.ActiveLookMetadata
 import com.example.core.imaging.LookPackCategory
@@ -60,9 +76,12 @@ import com.example.core.imaging.LookPreviewSwatch
 import com.example.core.imaging.StudioLookCatalog
 import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.StudioLookPreset
+import com.example.core.imaging.StudioLookThumbnailEngine
 import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -75,9 +94,13 @@ fun EditorLooksStrip(
     activeLook: ActiveLookMetadata?,
     selectedCategory: LookPackCategory,
     customPresets: List<StudioLookPreset>,
+    favoriteIds: Set<String> = emptySet(),
+    recentIds: List<String> = emptyList(),
+    photoBitmap: Bitmap? = null,
     canSaveCustomPreset: Boolean,
     onSelectCategory: (LookPackCategory) -> Unit,
     onApplyLook: (StudioLookPreset) -> Unit,
+    onToggleFavorite: (String) -> Unit = {},
     onStrengthChange: (Float) -> Unit,
     onClearLook: () -> Unit,
     onOpenSavePreset: () -> Unit,
@@ -88,8 +111,13 @@ fun EditorLooksStrip(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val accent = colorScheme.primary
-    val visibleLooks = remember(selectedCategory, customPresets) {
-        StudioLookCatalog.filterLooks(customPresets = customPresets, category = selectedCategory)
+    val visibleLooks = remember(selectedCategory, customPresets, favoriteIds, recentIds) {
+        StudioLookCatalog.filterLooks(
+            customPresets = customPresets,
+            category = selectedCategory,
+            favoriteIds = favoriteIds,
+            recentIds = recentIds
+        )
     }
 
     Surface(
@@ -160,7 +188,7 @@ fun EditorLooksStrip(
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = stringResource(R.string.editor_looks_save_preset),
+                            text = stringResource(R.string.editor_looks_save_current),
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -227,11 +255,15 @@ fun EditorLooksStrip(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LookPackCategory.entries.forEach { cat ->
-                    val label = if (cat == LookPackCategory.CUSTOM && customPresets.isNotEmpty()) {
-                        "${cat.label} (${customPresets.size})"
-                    } else {
-                        cat.label
+                LookPackCategory.uiStripCategories.forEach { cat ->
+                    val label = when {
+                        cat == LookPackCategory.CUSTOM && customPresets.isNotEmpty() ->
+                            "${cat.label} (${customPresets.size})"
+                        cat == LookPackCategory.FAVORITES && favoriteIds.isNotEmpty() ->
+                            "${cat.label} (${favoriteIds.size})"
+                        cat == LookPackCategory.RECENT && recentIds.isNotEmpty() ->
+                            "${cat.label} (${recentIds.size})"
+                        else -> cat.label
                     }
                     val selected = selectedCategory == cat
                     FilterChip(
@@ -308,7 +340,16 @@ fun EditorLooksStrip(
             }
 
             // Filmstrip of looks & custom presets
-            if (selectedCategory == LookPackCategory.CUSTOM && visibleLooks.isEmpty()) {
+            val emptyMessageRes = when {
+                selectedCategory == LookPackCategory.CUSTOM && visibleLooks.isEmpty() ->
+                    R.string.editor_looks_empty_custom
+                selectedCategory == LookPackCategory.FAVORITES && visibleLooks.isEmpty() ->
+                    R.string.editor_looks_empty_favorites
+                selectedCategory == LookPackCategory.RECENT && visibleLooks.isEmpty() ->
+                    R.string.editor_looks_empty_recent
+                else -> null
+            }
+            if (emptyMessageRes != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -316,7 +357,7 @@ fun EditorLooksStrip(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = stringResource(R.string.editor_looks_empty_custom),
+                        text = stringResource(emptyMessageRes),
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -333,6 +374,7 @@ fun EditorLooksStrip(
                     item(key = "look_neutral") {
                         LookNeutralCard(
                             isSelected = activeLook == null,
+                            photoBitmap = photoBitmap,
                             onClick = onClearLook
                         )
                     }
@@ -340,7 +382,10 @@ fun EditorLooksStrip(
                         LookPresetCard(
                             look = look,
                             isSelected = activeLook?.lookId == look.id,
+                            isFavorite = favoriteIds.contains(look.id),
+                            photoBitmap = photoBitmap,
                             onClick = { onApplyLook(look) },
+                            onToggleFavorite = { onToggleFavorite(look.id) },
                             onManageCustom = if (!look.isBuiltIn) {
                                 { onManageCustomPreset(look) }
                             } else {
@@ -357,6 +402,7 @@ fun EditorLooksStrip(
 @Composable
 private fun LookNeutralCard(
     isSelected: Boolean,
+    photoBitmap: Bitmap? = null,
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -366,21 +412,21 @@ private fun LookNeutralCard(
         color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
         modifier = Modifier
-            .width(84.dp)
+            .width(88.dp)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("look_card_neutral")
     ) {
         Column(
-            modifier = Modifier.padding(8.dp),
+            modifier = Modifier.padding(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
+                    .height(54.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         Brush.linearGradient(
@@ -391,17 +437,29 @@ private fun LookNeutralCard(
                             )
                         )
                     )
-            )
+            ) {
+                if (photoBitmap != null && !photoBitmap.isRecycled) {
+                    Image(
+                        bitmap = photoBitmap.asImageBitmap(),
+                        contentDescription = stringResource(R.string.editor_looks_none),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
             Text(
                 text = stringResource(R.string.editor_looks_none),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    lineHeight = 13.sp
+                ),
                 color = if (isSelected) accent else colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                textAlign = TextAlign.Center,
+                maxLines = 2
             )
             Text(
                 text = stringResource(R.string.editor_look_raw_tag),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                 color = colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
@@ -409,43 +467,82 @@ private fun LookNeutralCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LookPresetCard(
     look: StudioLookPreset,
     isSelected: Boolean,
+    isFavorite: Boolean,
+    photoBitmap: Bitmap?,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onManageCustom: (() -> Unit)?
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val studioColors = LocalStudioColors.current
     val accent = colorScheme.primary
+    val haptics = LocalHapticFeedback.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
         modifier = Modifier
-            .width(106.dp)
+            .width(108.dp)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleFavorite()
+                }
+            )
             .testTag("look_card_${look.id}")
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                LookSwatchStrip(swatch = look.swatch)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    LookThumbnailPreview(
+                        look = look,
+                        photoBitmap = photoBitmap,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    )
+                    if (isFavorite && onManageCustom != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(studioColors.photoScrim),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = stringResource(R.string.editor_looks_favorite_remove),
+                                tint = Color(0xFFFFC857),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = look.name,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        lineHeight = 13.sp
                     ),
                     color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
                 )
                 Text(
                     text = if (look.isBuiltIn) {
@@ -453,9 +550,10 @@ private fun LookPresetCard(
                     } else {
                         stringResource(R.string.editor_look_custom_tag)
                     },
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                     color = if (!look.isBuiltIn) studioColors.maskCyan else colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (onManageCustom != null) {
@@ -480,7 +578,78 @@ private fun LookPresetCard(
                         )
                     }
                 }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = onToggleFavorite)
+                        .padding(6.dp)
+                        .testTag("look_fav_${look.id}"),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(studioColors.photoScrim.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                            contentDescription = stringResource(
+                                if (isFavorite) R.string.editor_looks_favorite_remove
+                                else R.string.editor_looks_favorite_add
+                            ),
+                            tint = if (isFavorite) Color(0xFFFFC857) else studioColors.photoOnScrim,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+fun LookThumbnailPreview(
+    look: StudioLookPreset,
+    photoBitmap: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    var rendered by remember(photoBitmap, look.id) {
+        mutableStateOf(photoBitmap?.let { StudioLookThumbnailEngine.getCachedThumbnail(it, look.id) })
+    }
+    LaunchedEffect(photoBitmap, look.id) {
+        val src = photoBitmap ?: return@LaunchedEffect
+        if (src.isRecycled || rendered != null) return@LaunchedEffect
+        val bmp = withContext(Dispatchers.Default) {
+            StudioLookThumbnailEngine.renderThumbnail(src, look)
+        }
+        rendered = bmp
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(look.swatch.shadowArgb),
+                        Color(look.swatch.midtoneArgb),
+                        Color(look.swatch.highlightArgb)
+                    )
+                )
+            )
+    ) {
+        val bmp = rendered
+        if (bmp != null && !bmp.isRecycled) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = look.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

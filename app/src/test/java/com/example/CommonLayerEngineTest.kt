@@ -248,12 +248,12 @@ class CommonLayerEngineTest {
         assertTrue(stateWithLayer.canUndo)
 
         val encoded = PxeRecipeCodec.encode(edited, snapState.snapshots, pretty = false)
-        assertTrue(encoded.contains("\"schemaVersion\":4"))
+        assertTrue(encoded.contains("\"schemaVersion\":5"))
 
         val decodedRes = PxeRecipeCodec.decode(encoded)
         assertTrue("Decode failed: $decodedRes", decodedRes is AppResult.Success)
         val doc = (decodedRes as AppResult.Success).data
-        assertEquals(4, doc.schemaVersion)
+        assertEquals(5, doc.schemaVersion)
         assertEquals(1, doc.graph.layers.size)
         val dLayer = doc.graph.layers.first()
         assertEquals("Sky", dLayer.name)
@@ -281,8 +281,8 @@ class CommonLayerEngineTest {
 
         // Legacy v1-v3 recipes (without layers / layerId) decode with all nodes on base layer
         val legacyBase = PxeRecipeCodec.encode(EditGraph.defaultStudioGraph("content://old/6.jpg"), pretty = false)
-        for (v in listOf(1, 2, 3)) {
-            val vJson = legacyBase.replace("\"schemaVersion\":4", "\"schemaVersion\":$v")
+        for (v in listOf(1, 2, 3, 4)) {
+            val vJson = legacyBase.replace("\"schemaVersion\":5", "\"schemaVersion\":$v")
             val res = PxeRecipeCodec.decode(vJson)
             assertTrue("Expected v$v recipe to decode", res is AppResult.Success)
             val g = (res as AppResult.Success).data.graph
