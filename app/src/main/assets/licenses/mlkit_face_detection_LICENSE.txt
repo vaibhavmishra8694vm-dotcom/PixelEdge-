@@ -1,0 +1,38 @@
+Google ML Kit Face Detection (com.google.mlkit:face-detection:16.1.7)
+=====================================================================
+
+Artifact: com.google.mlkit:face-detection:16.1.7 (bundled on-device model)
+Terms:    Google ML Kit Terms of Service / Google APIs Terms of Service
+          https://developers.google.com/ml-kit/terms
+          https://developers.google.com/terms
+
+Summary of Applicable Terms
+---------------------------
+1. Proprietary License:
+   Google ML Kit is proprietary software provided under the ML Kit Terms
+   of Service, which incorporate the Google APIs Terms of Service. It is
+   not distributed under an open-source license.
+
+2. Restrictions:
+   Reverse engineering, decompiling, or attempting to extract source code
+   or model weights from the APIs or related software is prohibited except
+   as expressly permitted by applicable law.
+
+3. On-Device Image Processing:
+   The bundled ML Kit Face Detection SDK performs all face detection,
+   landmark detection, and contour extraction completely on-device and
+   offline. Photo pixels and detected face data are not uploaded to
+   Google servers.
+
+4. SDK Communication & Metrics Notice:
+   Per the Google ML Kit Terms of Service, ML Kit SDKs may transmit
+   technical performance and usage metrics (and may check for updates
+   or device compatibility information) when network access is available.
+   This application requests no additional permissions for ML Kit and
+   uses the statically bundled offline model so Portrait works without
+   an internet connection.
+
+For the complete, binding legal text, please review:
+  - ML Kit Terms of Service: https://developers.google.com/ml-kit/terms
+  - Google APIs Terms of Service: https://developers.google.com/terms
+  - Google Privacy Policy: https://policies.google.com/privacy

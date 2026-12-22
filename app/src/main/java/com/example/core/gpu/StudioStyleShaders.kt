@@ -233,5 +233,59 @@ object StudioStyleShaders {
             float gain = clamp(pow(targetP / max(centerP, 0.0001), 2.2222), 0.25, 3.0);
             return max(safe * gain, vec3(0.0));
         }
+
+        float hdrSkinLikelihood(vec3 rgb) {
+            float maxC = max(rgb.r, max(rgb.g, rgb.b));
+            float minC = min(rgb.r, min(rgb.g, rgb.b));
+            if (maxC < 0.01) return 0.0;
+            float chroma = (maxC - minC) / maxC;
+            float rgOrder = smoothstep(-0.02, 0.08, rgb.r - rgb.g);
+            float gbOrder = smoothstep(-0.02, 0.08, rgb.g - rgb.b);
+            float rbSpread = smoothstep(0.03, 0.22, rgb.r - rgb.b);
+            float chromaLow = smoothstep(0.08, 0.24, chroma);
+            float chromaHigh = 1.0 - smoothstep(0.62, 0.85, chroma);
+            return clamp(rgOrder * gbOrder * rbSpread * chromaLow * chromaHigh, 0.0, 1.0);
+        }
+
+        vec3 applyHdrScape(vec3 rgb, vec2 uv, vec4 p, vec4 p2, vec4 wSh) {
+            // p: x=strength, y=brightness, z=saturation, w=compress
+            // p2: x=shadowLift, y=highlightPull, z=presetSat, w=presetBri
+            // wSh: x=fineDetail, y=midDetail, z=edgeProtect, w=skinProtect
+            if (p.x < 0.0005 && abs(p.y) < 0.0005 && abs(p.z) < 0.0005) return rgb;
+            vec3 safe = max(rgb, vec3(0.0));
+            float s = clamp(p.x, 0.0, 1.0);
+            float centerLinL = max(luma(safe), 1e-6);
+            float centerP = pow(centerLinL, 0.45);
+            // Halo-safe multi-ring base/detail decomposition equivalent to downscaled base pyramid
+            float fineP = sampleRing8(uv, uTexelSize * 1.5);
+            float medP = sampleRing8(uv, uTexelSize * 4.5);
+            float coarseP = sampleRing8(uv, uTexelSize * 10.5);
+
+            float pivot = 0.72;
+            float effComp = (p.w * 0.30 + p2.y * 0.14) * s;
+            float gamma = clamp(1.0 - effComp, 0.58, 1.0);
+            float compressedBase = pivot * pow(max(coarseP, 1e-6) / pivot, gamma)
+                + p2.x * s * 0.06 * (1.0 - exp(-coarseP * 4.5));
+
+            float dFine = centerP - fineP;
+            float dMed = fineP - medP;
+            float edgeMag = abs(dFine) + abs(dMed) * 0.65;
+            float edgeW = exp(-edgeMag * (2.5 + wSh.z * 11.0));
+            float skinW = hdrSkinLikelihood(safe);
+            float skinAtten = 1.0 - skinW * wSh.w * 0.72;
+            float detailDelta = clamp((dFine * wSh.x + dMed * wSh.y) * edgeW * s * skinAtten, -0.08, 0.08);
+
+            float compressedCenter = pivot * pow(max(centerP, 1e-6) / pivot, gamma)
+                + p2.x * s * 0.06 * (1.0 - exp(-centerP * 4.5));
+            float baseEdgeW = exp(-abs(coarseP - centerP) * (3.0 + wSh.z * 10.0));
+            float baseShift = (compressedBase - coarseP) * baseEdgeW + (compressedCenter - centerP) * (1.0 - baseEdgeW);
+            float targetP = max(centerP + baseShift + detailDelta, 1e-5);
+            float toneGain = clamp(pow(targetP / max(centerP, 0.0001), 2.2222), 0.20, 4.0);
+            float expGain = exp2(p.y * 0.85 + p2.w * s);
+            vec3 outRgb = safe * (toneGain * expGain);
+            float satAmt = max(0.0, 1.0 + p.z + p2.z * s * (1.0 - skinW * wSh.w * 0.5));
+            float outL = luma(outRgb);
+            return max(vec3(outL) + (outRgb - vec3(outL)) * satAmt, vec3(0.0));
+        }
     """.trimIndent()
 }

@@ -173,6 +173,24 @@ fun EditorScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) viewModel.relinkCurrentProjectUri(uri) }
 
+    val doubleExposurePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val appCtx = context.applicationContext
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val res = com.example.core.storage.OverlayAssetStore.importFromUri(appCtx, uri)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    when (res) {
+                        is com.example.core.common.AppResult.Success -> viewModel.attachDoubleExposureAsset(res.data)
+                        is com.example.core.common.AppResult.Error -> viewModel.showEditorMessage(res.message)
+                        com.example.core.common.AppResult.Loading -> Unit
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
@@ -510,6 +528,74 @@ fun EditorScreen(
             }
             is EditorCanvasState.Ready -> {
                 val supportsGlEs3 = (uiState.hardwareProfile?.gpu?.glEsMajorVersion ?: 3) >= 3
+                val activeExpandParams = remember(currentGraph) {
+                    com.example.core.imaging.CanvasExpandEngine.activeExpandParams(currentGraph)
+                }
+                var expandedPreviewBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                var expandFillProgress by remember { mutableStateOf(0f) }
+                var isComputingExpandFill by remember { mutableStateOf(false) }
+                val expandCancelRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+                LaunchedEffect(state.bitmap, activeExpandParams, selectedNode?.kind) {
+                    val showHandles = selectedNode?.kind == EditNodeKind.CANVAS_EXPAND
+                    if (activeExpandParams == null || showHandles) {
+                        expandedPreviewBmp = null
+                        isComputingExpandFill = false
+                        expandFillProgress = 0f
+                        return@LaunchedEffect
+                    }
+                    expandCancelRef.set(false)
+                    isComputingExpandFill = true
+                    expandFillProgress = 0.05f
+                    val rendered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        com.example.core.imaging.CanvasExpandEngine.expandBitmap(
+                            source = state.bitmap,
+                            params = activeExpandParams,
+                            maxPixels = 4_000_000L,
+                            isCancelled = { expandCancelRef.get() },
+                            onProgress = { p -> expandFillProgress = p }
+                        )
+                    }
+                    if (!expandCancelRef.get() && rendered != null) {
+                        expandedPreviewBmp = rendered
+                    }
+                    isComputingExpandFill = false
+                }
+
+                var isDetectingFaces by remember { mutableStateOf(false) }
+                var hasScannedFaces by remember { mutableStateOf(false) }
+                var faceScanTrigger by remember { mutableStateOf(0) }
+                var faceDetectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                LaunchedEffect(state.bitmap, selectedNode?.id, selectedNode?.kind, faceScanTrigger) {
+                    val isPortraitSelected = selectedNode?.kind == EditNodeKind.PORTRAIT_RETOUCH
+                    if (!isPortraitSelected || selectedNode == null) {
+                        isDetectingFaces = false
+                        return@LaunchedEffect
+                    }
+                    val curParams = com.example.core.imaging.PortraitRetouchParams.fromNode(selectedNode)
+                    if (curParams.faces.isNotEmpty() && faceScanTrigger == 0) {
+                        hasScannedFaces = true
+                        isDetectingFaces = false
+                        return@LaunchedEffect
+                    }
+                    isDetectingFaces = true
+                    val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                    faceDetectJob = job
+                    val photoKey = currentGraph.sourceUri
+                    if (faceScanTrigger > 0) {
+                        com.example.core.imaging.MlKitFaceDetector.clearCache()
+                    }
+                    val found = try {
+                        com.example.core.imaging.MlKitFaceDetector.detectFaces(state.bitmap, photoKey)
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        isDetectingFaces = false
+                        return@LaunchedEffect
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    viewModel.setPortraitFaces(found)
+                    hasScannedFaces = true
+                    isDetectingFaces = false
+                }
 
                 Box(
                     modifier = Modifier
@@ -550,8 +636,9 @@ fun EditorScreen(
                     val effectiveShowMaskOverlay = !uiState.historyState.showBeforeOriginal &&
                         !uiState.isComparingSnapshot &&
                         ((uiState.isMaskEditingMode && uiState.showMaskOverlay) || showCommonLayerOverlay)
+                    val effectiveGlBitmap = expandedPreviewBmp?.takeIf { !it.isRecycled } ?: state.bitmap
                     EditorGlCanvas(
-                        bitmap = state.bitmap,
+                        bitmap = effectiveGlBitmap,
                         displayName = state.displayName,
                         colorTransform = state.colorTransform,
                         editGraph = uiState.activeCanvasGraph,
@@ -566,7 +653,7 @@ fun EditorScreen(
                         offset = Offset(uiState.viewport.panX, uiState.viewport.panY),
                         memoryPressureEvents = viewModel.memoryPressureEvents,
                         onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
-                        linearRgba16F = state.linearRgba16F,
+                        linearRgba16F = if (effectiveGlBitmap === state.bitmap) state.linearRgba16F else null,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -667,6 +754,57 @@ fun EditorScreen(
                             },
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
+                        selectedNode?.kind == EditNodeKind.DOUBLE_EXPOSURE &&
+                        selectedNode.isEnabled &&
+                        !uiState.historyState.showBeforeOriginal
+                    ) {
+                        val dblParams = com.example.core.imaging.DoubleExposureParams.fromNode(selectedNode)
+                        if (dblParams.hasAsset) {
+                            EditorDoubleExposureOverlay(
+                                params = dblParams,
+                                displayedImageAspect = displayedAspect,
+                                onUpdateParams = { viewModel.updateDoubleExposureParams(it, coalesce = true) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
+                        selectedNode?.kind == EditNodeKind.CANVAS_EXPAND &&
+                        selectedNode.isEnabled &&
+                        !uiState.historyState.showBeforeOriginal
+                    ) {
+                        val expParams = com.example.core.imaging.ExpandParams.fromNode(selectedNode)
+                        EditorExpandOverlay(
+                            params = expParams,
+                            displayedImageAspect = displayedAspect,
+                            onUpdateParams = { viewModel.updateExpandParams(it, coalesce = true) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
+                        selectedNode?.kind == EditNodeKind.PORTRAIT_RETOUCH &&
+                        selectedNode.isEnabled &&
+                        !uiState.historyState.showBeforeOriginal
+                    ) {
+                        val portraitParams = com.example.core.imaging.PortraitRetouchParams.fromNode(selectedNode)
+                        if (portraitParams.useManualRegion) {
+                            EditorPortraitManualOverlay(
+                                region = portraitParams.manualRegion,
+                                displayedImageAspect = displayedAspect,
+                                onUpdateRegion = { reg ->
+                                    viewModel.updatePortraitParams(
+                                        portraitParams.copy(manualRegion = reg),
+                                        coalesce = true
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
 
                     if (showInteractiveHealOverlay && selectedNode != null) {
@@ -776,7 +914,27 @@ fun EditorScreen(
                     isCurveNodeSelected = isCurveNodeSelected,
                     isHealNodeSelected = isHealNodeSelected,
                     isSelectiveNodeSelected = isSelectiveNodeSelected,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    onPickDoubleExposurePhoto = {
+                        doubleExposurePhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    isComputingExpandFill = isComputingExpandFill,
+                    expandFillProgress = expandFillProgress,
+                    onCancelExpandFill = {
+                        expandCancelRef.set(true)
+                        isComputingExpandFill = false
+                    },
+                    isDetectingFaces = isDetectingFaces,
+                    hasScannedFaces = hasScannedFaces,
+                    onCancelFaceDetect = {
+                        faceDetectJob?.cancel()
+                        isDetectingFaces = false
+                    },
+                    onRescanFaces = {
+                        faceScanTrigger++
+                    }
                 )
             }
                 }

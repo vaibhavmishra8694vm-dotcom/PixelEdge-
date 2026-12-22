@@ -64,11 +64,19 @@ fun EditorGlCanvas(
     modifier: Modifier = Modifier,
     linearRgba16F: LinearRgba16FBuffer? = null
 ) {
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val canvasBg = LocalStudioColors.current.canvasBg
     val renderer = remember(budget.useHalfFloat16Bit) {
         PixelEdgeGlRenderer(
             preferHalfFloat16Bit = budget.useHalfFloat16Bit,
-            maxCachedFbos = budget.maxCachedFbos
+            maxCachedFbos = budget.maxCachedFbos,
+            overlayBitmapProvider = { assetId ->
+                com.example.core.storage.OverlayAssetStore.loadBitmap(
+                    appContext,
+                    assetId,
+                    maxLongEdgePx = 2048
+                )
+            }
         ).apply {
             updateMemoryBudget(budget)
             setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)

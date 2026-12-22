@@ -48,7 +48,8 @@ data class GpuRenderTelemetry(
  */
 class PixelEdgeGlRenderer(
     private val preferHalfFloat16Bit: Boolean,
-    private val maxCachedFbos: Int
+    private val maxCachedFbos: Int,
+    private val overlayBitmapProvider: ((String) -> Bitmap?)? = null
 ) : GLSurfaceView.Renderer, GpuContextLifecycleContract {
 
     private val lock = Any()
@@ -107,6 +108,7 @@ class PixelEdgeGlRenderer(
     )
     private val maskComposer = GlMaskComposer(maxCachedMaskFbos = 6)
     private val curveLutTexture = GlCurveLutTexture()
+    private val overlayTexture = GlOverlayTexture()
     private var activeBaseSceneTarget: GlFramebufferTarget? = null
     private var activeBaseTargetKey: String = SCENE_FBO_KEY
     private var activeFinalSceneTarget: GlFramebufferTarget? = null
@@ -599,6 +601,7 @@ class PixelEdgeGlRenderer(
                     uploadedBitmapVersion = -1L
                 }
                 curveLutTexture.release()
+                overlayTexture.release()
             }
             MemoryPressureTier.LOW_MEMORY -> {
                 fboPool.releaseAll()
@@ -634,6 +637,7 @@ class PixelEdgeGlRenderer(
             sourceTextureId = 0
         }
         curveLutTexture.release()
+        overlayTexture.release()
         maskComposer.releaseAll()
         fboPool.releaseAll()
         activeBaseSceneTarget = null
@@ -823,6 +827,37 @@ class PixelEdgeGlRenderer(
         program.setInt("uNodeMaskTex", 2)
         program.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
 
+        val hasOverlayTex = if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_PORTRAIT_RETOUCH) {
+            val pp = node.portraitParams
+            if (pp != null) {
+                val asp = (target.width.coerceAtLeast(1).toFloat() / target.height.coerceAtLeast(1).toFloat())
+                val maskW = if (asp >= 1f) 256 else (256f * asp).toInt().coerceAtLeast(64)
+                val maskH = if (asp >= 1f) (256f / asp).toInt().coerceAtLeast(64) else 256
+                overlayTexture.bindAndSyncRgbaBytes(
+                    cacheKey = "${node.overlayAssetId}:${maskW}x$maskH",
+                    width = maskW,
+                    height = maskH,
+                    textureUnit = GLES30.GL_TEXTURE3
+                ) {
+                    val regions = pp.activeRegions()
+                    if (regions.isEmpty()) null
+                    else com.example.core.imaging.PortraitRetouchEngine
+                        .rasterizeMasks(regions, maskW, maskH, guideLuma = null)
+                        .toRgbaBytes()
+                }
+            } else {
+                overlayTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+            }
+        } else {
+            overlayTexture.bindAndSync(
+                assetId = if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_DOUBLE_EXPOSURE) node.overlayAssetId else null,
+                textureUnit = GLES30.GL_TEXTURE3,
+                bitmapProvider = overlayBitmapProvider
+            )
+        }
+        program.setInt("uOverlayTex", 3)
+        program.setInt("uHasOverlayTex", if (hasOverlayTex) 1 else 0)
+
         program.setInt("uNodeKind", node.shaderKindId)
         program.setInt("uBlendMode", node.blendModeId)
         program.setFloat("uOpacity", node.opacity)
@@ -877,6 +912,8 @@ class PixelEdgeGlRenderer(
 
         drawQuad(fboQuadBuffer)
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)

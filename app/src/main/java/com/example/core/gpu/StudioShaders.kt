@@ -190,7 +190,9 @@ object StudioShaders {
         uniform sampler2D uNodeMaskTex;
         uniform int uHasNodeMaskTex;
         uniform int uNodeKind;   // 1=Exposure/Tone, 2=WhiteBalance, 3=ColorGrade, 4=Vignette, 5=Detail/Structure/Sharpen, 6=Curves/Levels, 7=HSLMixer, 8=FilmGrain, 9=GeometryTransform, 10=NoiseReduction, 11=Dehaze, 12=BloomGlow, 13=Halation, 14=ChromaticAberration, 15=HealRetouch, 16=SelectivePoints, 17=AiRestore
-        uniform int uBlendMode;  // 0=Normal, 1=Multiply, 2=Screen, 3=Overlay, 4=SoftLight, 5=Luminosity, 6=Color
+        uniform int uBlendMode;  // 0..11 (Normal..Difference)
+        uniform sampler2D uOverlayTex;
+        uniform int uHasOverlayTex;
         uniform float uOpacity;
         uniform vec4 uParams;
         uniform vec4 uParams2;
@@ -572,7 +574,168 @@ ${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
                 float ratio = clamp(baseL / topL, 0.0, 8.0);
                 return top * ratio;
             }
+            if (mode == 7) return max(base, top);
+            if (mode == 8) return min(base, top);
+            if (mode == 9) return max(base + top, vec3(0.0));
+            if (mode == 10) return max(base - top, vec3(0.0));
+            if (mode == 11) return abs(base - top);
             return top;
+        }
+
+        vec3 overlaySrgbToLinear(vec3 c) {
+            vec3 lo = c / 12.92;
+            vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+            return mix(lo, hi, step(vec3(0.04045), c));
+        }
+
+        vec3 applyDoubleExposure(vec3 base, vec2 fullUv, vec4 p, vec4 p2, vec4 wSh) {
+            // p: x=centerX, y=centerY, z=scale, w=rotRad
+            // p2: x=flipH, y=fitMode(0=fill,1=fit), z=overlayAspect, w=unused
+            // wSh: x=brightness, y=contrast, z=saturation
+            if (uHasOverlayTex == 0) return base;
+            float bAsp = max(uFullImageAspect, 0.05);
+            float oAsp = max(p2.z, 0.05);
+            vec2 d = vec2((fullUv.x - p.x) * bAsp, fullUv.y - p.y);
+            float cr = cos(-p.w);
+            float sr = sin(-p.w);
+            vec2 r = vec2(d.x * cr - d.y * sr, d.x * sr + d.y * cr);
+            float fitScale = (p2.y > 0.5) ? min(bAsp / oAsp, 1.0) : max(bAsp / oAsp, 1.0);
+            float halfH = 0.5 * fitScale * max(p.z, 0.05);
+            float halfW = halfH * oAsp;
+            vec2 ouv = vec2(r.x / (2.0 * halfW) + 0.5, r.y / (2.0 * halfH) + 0.5);
+            if (p2.x > 0.5) ouv.x = 1.0 - ouv.x;
+            if (ouv.x < 0.0 || ouv.x > 1.0 || ouv.y < 0.0 || ouv.y > 1.0) return base;
+            vec4 sampled = texture(uOverlayTex, ouv);
+            vec3 top = overlaySrgbToLinear(clamp(sampled.rgb, vec3(0.0), vec3(1.0))) * exp2(wSh.x * 1.25);
+            if (abs(wSh.y) > 0.0005) {
+                float conPow = pow(2.0, wSh.y * 0.75);
+                top = vec3(0.18) * pow(max(top, vec3(1e-5)) / vec3(0.18), vec3(conPow));
+            }
+            float l = luma(top);
+            top = max(vec3(l) + (top - vec3(l)) * max(0.0, 1.0 + wSh.z), vec3(0.0));
+            vec3 blended = applyBlend(base, top, uBlendMode);
+            return mix(base, blended, clamp(sampled.a, 0.0, 1.0));
+        }
+
+        float portraitSkinLikelihood(vec3 c) {
+            float maxC = max(c.r, max(c.g, c.b));
+            float minC = min(c.r, min(c.g, c.b));
+            if (maxC < 0.01) return 0.0;
+            float chroma = (maxC - minC) / maxC;
+            float rg = smoothstep(-0.02, 0.08, c.r - c.g);
+            float gb = smoothstep(-0.02, 0.09, c.g - c.b);
+            float rb = smoothstep(0.02, 0.24, c.r - c.b);
+            float cLo = smoothstep(0.05, 0.20, chroma);
+            float cHi = 1.0 - smoothstep(0.66, 0.90, chroma);
+            return clamp(rg * gb * rb * cLo * cHi, 0.0, 1.0);
+        }
+
+        float portraitTeethLikelihood(vec3 c) {
+            float lum = luma(c);
+            float maxC = max(c.r, max(c.g, c.b));
+            float minC = min(c.r, min(c.g, c.b));
+            float sat = (maxC > 0.0001) ? (maxC - minC) / maxC : 0.0;
+            float brightW = smoothstep(0.06, 0.26, lum);
+            float lowSatW = 1.0 - smoothstep(0.24, 0.56, sat);
+            float notLipRed = 1.0 - smoothstep(0.14, 0.34, c.r - c.g);
+            return clamp(brightW * lowSatW * notLipRed, 0.0, 1.0);
+        }
+
+        vec3 applyPortraitRetouch(vec3 base, vec2 fullUv, vec4 p, vec4 p2) {
+            // p:  x=skinSmoothing, y=textureKeep, z=faceLight, w=skinTone
+            // p2: x=eyeClarity, y=eyeBrighten, z=teethWhitening
+            if (uHasOverlayTex == 0) return base;
+            vec4 masks = texture(uOverlayTex, clamp(fullUv, vec2(0.0), vec2(1.0)));
+            float mSkin = clamp(masks.r, 0.0, 1.0);
+            float mEye = clamp(masks.g, 0.0, 1.0);
+            float mTeeth = clamp(masks.b, 0.0, 1.0);
+            float mLight = clamp(masks.a, 0.0, 1.0);
+            if (mSkin + mEye + mTeeth + mLight < 0.001) return base;
+
+            vec3 outRgb = max(base, vec3(0.0));
+            float centerL = luma(outRgb);
+
+            // 1) Halo-safe edge-preserving bilateral frequency separation strictly inside skin mask
+            if (p.x > 0.0005 && mSkin > 0.001) {
+                float inv2Sig2 = 1.0 / (2.0 * 0.085 * 0.085);
+                vec3 rSum = outRgb;
+                float wSum = 1.0;
+                vec2 s0 = uTexelSize;
+                vec2 s1 = uTexelSize * 2.0;
+                vec2 offs[12];
+                offs[0] = vec2(-s0.x, 0.0); offs[1] = vec2(s0.x, 0.0);
+                offs[2] = vec2(0.0, -s0.y); offs[3] = vec2(0.0, s0.y);
+                offs[4] = vec2(-s0.x, -s0.y); offs[5] = vec2(s0.x, -s0.y);
+                offs[6] = vec2(-s0.x, s0.y); offs[7] = vec2(s0.x, s0.y);
+                offs[8] = vec2(-s1.x, 0.0); offs[9] = vec2(s1.x, 0.0);
+                offs[10] = vec2(0.0, -s1.y); offs[11] = vec2(0.0, s1.y);
+                for (int i = 0; i < 12; i++) {
+                    vec3 n = max(texture(uInputTex, clamp(vTexCoord + offs[i], vec2(0.0), vec2(1.0))).rgb, vec3(0.0));
+                    float dL = luma(n) - centerL;
+                    float w = exp(-dL * dL * inv2Sig2);
+                    rSum += n * w;
+                    wSum += w;
+                }
+                vec3 low = rSum / max(wSum, 0.0001);
+                vec3 high = outRgb - low;
+                vec3 smoothed = max(low + high * clamp(p.y, 0.0, 1.0), vec3(0.0));
+                float gate = mSkin * (0.35 + 0.65 * portraitSkinLikelihood(outRgb));
+                outRgb = mix(outRgb, smoothed, clamp(p.x * 0.85 * gate, 0.0, 1.0));
+            }
+
+            // 2) Skin tone warmth/coolness
+            if (abs(p.w) > 0.0005 && mSkin > 0.001) {
+                float t = p.w * 0.16 * mSkin;
+                outRgb.r *= exp2(t);
+                outRgb.g *= exp2(t * 0.18);
+                outRgb.b *= exp2(-t * 0.90);
+            }
+
+            // 3) Soft radial face light (clamped with highlight rolloff)
+            if (abs(p.z) > 0.0005 && mLight > 0.001) {
+                float ev = clamp(p.z * 0.55 * mLight, -0.4, 0.55);
+                float gain = exp2(ev);
+                float rolloff = 1.0 - smoothstep(0.65, 1.0, luma(outRgb)) * 0.55;
+                outRgb *= (1.0 + (gain - 1.0) * rolloff);
+            }
+
+            // 4) Eye clarity + clamped eye brighten
+            if ((p2.x > 0.0005 || p2.y > 0.0005) && mEye > 0.001) {
+                float baseL = max(luma(outRgb), 0.00001);
+                if (p2.x > 0.0005) {
+                    float baseP = pow(baseL, 0.45);
+                    float blurP = sampleRing8(vTexCoord, uTexelSize * 2.0);
+                    float detail = baseP - blurP;
+                    float soft = clamp(detail / (1.0 + abs(detail) * 2.5), -0.08, 0.08);
+                    float targetP = max(baseP + soft * p2.x * 1.15 * mEye, 0.00001);
+                    float cGain = clamp(pow(targetP / baseP, 2.2222), 0.65, 1.65);
+                    outRgb *= cGain;
+                }
+                if (p2.y > 0.0005) {
+                    float curL = luma(outRgb);
+                    float hp = 1.0 - smoothstep(0.58, 0.96, curL) * 0.78;
+                    float bGain = min(1.0 + p2.y * 0.42 * mEye * hp, 1.48);
+                    outRgb = min(outRgb * bGain, vec3(0.98));
+                }
+            }
+
+            // 5) Clamped teeth whitening strictly inside bright low-saturation mouth cavity
+            if (p2.z > 0.0005 && mTeeth > 0.001) {
+                float tGate = mTeeth * portraitTeethLikelihood(outRgb);
+                if (tGate > 0.001) {
+                    float amt = clamp(p2.z * tGate, 0.0, 1.0);
+                    float lum = luma(outRgb);
+                    float desat = clamp(0.48 * amt, 0.0, 0.6);
+                    outRgb = mix(outRgb, vec3(lum), desat);
+                    float hp = 1.0 - smoothstep(0.62, 0.96, lum) * 0.80;
+                    float gain = min(1.0 + 0.30 * amt * hp, 1.38);
+                    outRgb.r = min(outRgb.r * gain, 0.97);
+                    outRgb.g = min(outRgb.g * gain, 0.97);
+                    outRgb.b = min(outRgb.b * gain * (1.0 + 0.04 * amt * hp), 0.97);
+                }
+            }
+
+            return max(outRgb, vec3(0.0));
         }
 
         vec3 sanitizeLinearRgb(vec3 rawRgb, vec3 fallbackRgb) {
@@ -649,10 +812,18 @@ ${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
                 processed = applyBlackWhiteStyle(base, fullUv, uParams, uParams2);
             } else if (uNodeKind == 28) {
                 processed = applyTonalContrast(base, vTexCoord, uParams, uParams2);
+            } else if (uNodeKind == 30) {
+                processed = applyHdrScape(base, vTexCoord, uParams, uParams2, uWheelShadows);
+            } else if (uNodeKind == 31) {
+                processed = applyDoubleExposure(base, fullUv, uParams, uParams2, uWheelShadows);
+            } else if (uNodeKind == 32) {
+                processed = applyPortraitRetouch(base, fullUv, uParams, uParams2);
             }
 
             vec3 safeProcessed = sanitizeLinearRgb(processed, base);
-            vec3 blended = sanitizeLinearRgb(applyBlend(base, safeProcessed, uBlendMode), base);
+            vec3 blended = (uNodeKind == 31)
+                ? safeProcessed
+                : sanitizeLinearRgb(applyBlend(base, safeProcessed, uBlendMode), base);
             float rawMask = (uHasNodeMaskTex == 1)
                 ? texture(uNodeMaskTex, vTexCoord).r
                 : computeMaskWeight(base, fullUv, uMaskParams);

@@ -398,16 +398,24 @@ object ExportPlanner {
             Triple(croppedW, croppedH, 1f)
         }
 
+        val expandParams = CanvasExpandEngine.activeExpandParams(graph)
+        val (expandedW, expandedH) = if (expandParams != null) {
+            val expLayout = CanvasExpandEngine.computeExpandedSize(effectiveW, effectiveH, expandParams)
+            expLayout.newW to expLayout.newH
+        } else {
+            effectiveW to effectiveH
+        }
+
         val frameNode = graph?.nodes?.firstOrNull { it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled }
         val (framedW, framedH) = if (frameNode != null && frameNode.clampedOpacity > 0.001f) {
             val frameParams = FrameBorderParams.fromNode(frameNode)
             FrameBorderLayoutEngine.computeOutputDimensions(
-                photoWidth = effectiveW,
-                photoHeight = effectiveH,
+                photoWidth = expandedW,
+                photoHeight = expandedH,
                 params = frameParams
             )
         } else {
-            effectiveW to effectiveH
+            expandedW to expandedH
         }
 
         val maxEdgeCap = scaleMode.maxLongEdgePx

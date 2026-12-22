@@ -353,7 +353,7 @@ class Phase10SuperResAndFaceRestoreTest {
         val specs = EditorGestureEngine.paramsForNode(modifiedBlend.findNode(nodeId)!!)
         assertTrue(specs.any { it.key == EditGraph.PARAM_AI_RESTORE_BLEND })
         assertTrue(specs.any { it.key == EditGraph.PARAM_AI_RESTORE_STRENGTH })
-        assertEquals(33, StudioToolCatalog.tools.size)
+        assertEquals(37, StudioToolCatalog.tools.size)
         assertNull(legacyAiGraph.activeLook)
     }
 }

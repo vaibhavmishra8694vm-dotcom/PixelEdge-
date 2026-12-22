@@ -197,9 +197,13 @@ internal class EditorProjectController(
 
     fun exportPxeRecipe(destinationUri: Uri) {
         val state = historyManager.state()
+        val hasDbl = com.example.core.imaging.DoubleExposureEngine.hasDoubleExposureAsset(state.currentGraph)
         scope.launch {
             when (val res = projectDraftRepository.exportPxeRecipeToUri(destinationUri, state.currentGraph, state.snapshots)) {
-                is AppResult.Success -> effects.emit(EditorEffect.ShowMessage("Exported .pxe recipe (${res.data} bytes)"))
+                is AppResult.Success -> {
+                    val suffix = if (hasDbl) ". Note: second photo is not included in .pxe recipe." else ""
+                    effects.emit(EditorEffect.ShowMessage("Exported .pxe recipe (${res.data} bytes)$suffix"))
+                }
                 is AppResult.Error -> effects.emit(EditorEffect.ShowMessage(res.message))
                 AppResult.Loading -> Unit
             }

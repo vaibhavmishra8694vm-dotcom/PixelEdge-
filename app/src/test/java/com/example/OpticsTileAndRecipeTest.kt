@@ -96,7 +96,7 @@ class OpticsTileAndRecipeTest {
         )
         val graph = base.addNode(opticsNode)
         val json = PxeRecipeCodec.encode(graph, emptyList(), pretty = false)
-        assertTrue("Expected schemaVersion:6 in encoded JSON: $json", json.contains("\"schemaVersion\":6"))
+        assertTrue("Expected schemaVersion:7 in encoded JSON: $json", json.contains("\"schemaVersion\":7"))
 
         val decoded = PxeRecipeCodec.decode(json)
         assertTrue("Expected decode success, got $decoded", decoded is AppResult.Success)

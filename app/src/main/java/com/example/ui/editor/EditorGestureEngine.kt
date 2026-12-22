@@ -106,7 +106,9 @@ object EditorGestureEngine {
                 EditNodeKind.CROP_TRANSFORM,
                 EditNodeKind.HEAL_RETOUCH,
                 EditNodeKind.SELECTIVE_POINTS,
-                EditNodeKind.BRUSH_ADJUST -> return false
+                EditNodeKind.BRUSH_ADJUST,
+                EditNodeKind.DOUBLE_EXPOSURE,
+                EditNodeKind.CANVAS_EXPAND -> return false
                 else -> Unit
             }
         }
@@ -746,6 +748,28 @@ object EditorGestureEngine {
             AdjustableParamSpec(EditGraph.PARAM_BRUSH_RADIUS, "Brush Size", 0.01f, 0.25f, 0.06f, ParamValueFormat.UNSIGNED_PERCENT),
             AdjustableParamSpec(EditGraph.PARAM_BRUSH_SOFTNESS, "Softness", 0f, 1f, 0.5f, ParamValueFormat.UNSIGNED_PERCENT),
             AdjustableParamSpec(EditGraph.PARAM_BRUSH_FLOW, "Flow", 0.05f, 1f, 0.85f, ParamValueFormat.UNSIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.HDR_SCAPE -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_STRENGTH, "Filter strength", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_STYLE_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.DOUBLE_EXPOSURE -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_DBL_BRIGHTNESS, "Brightness", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_DBL_CONTRAST, "Contrast", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_DBL_SATURATION, "Saturation", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            opacitySpec()
+        )
+        EditNodeKind.PORTRAIT_RETOUCH -> listOf(
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_SKIN_SMOOTH, "Skin smoothing", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_TEXTURE_KEEP, "Texture keep", 0f, 1f, 0.5f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_FACE_LIGHT, "Face light", -0.5f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_SKIN_TONE, "Skin tone", -1f, 1f, 0f, ParamValueFormat.SIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_EYE_CLARITY, "Eye clarity", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_EYE_BRIGHTEN, "Eye brighten", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
+            AdjustableParamSpec(EditGraph.PARAM_PORTRAIT_TEETH_WHITE, "Teeth whitening", 0f, 1f, 0f, ParamValueFormat.UNSIGNED_PERCENT),
             opacitySpec()
         )
         else -> listOf(opacitySpec())

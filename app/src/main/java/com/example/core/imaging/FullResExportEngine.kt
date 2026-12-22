@@ -501,6 +501,21 @@ class FullResExportEngine(
                 return renderResult
             }
 
+            val expandParams = CanvasExpandEngine.activeExpandParams(preparedGraph)
+            if (expandParams != null && outputBitmap != null) {
+                val exportJob = coroutineContext[kotlinx.coroutines.Job]
+                val expandedBmp = CanvasExpandEngine.expandBitmap(
+                    source = outputBitmap,
+                    params = expandParams,
+                    isCancelled = { exportJob?.isActive == false }
+                )
+                if (expandedBmp != null && expandedBmp !== outputBitmap) {
+                    val oldPhoto = outputBitmap
+                    outputBitmap = expandedBmp
+                    recycleSafely(oldPhoto)
+                }
+            }
+
             if (frameLayout.isActive && outputBitmap != null) {
                 val framedBitmap = createExportOutputBitmap(
                     width = frameLayout.canvasWidth,

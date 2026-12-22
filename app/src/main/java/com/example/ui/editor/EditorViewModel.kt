@@ -349,6 +349,24 @@ class EditorViewModel(
         val nodeId = state.selectedNodeId ?: return
         val graph = historyManager.state().currentGraph
         val node = graph.findNode(nodeId) ?: return
+        if (node.kind == EditNodeKind.HDR_SCAPE) {
+            val currentStrength = node.floatParam(EditGraph.PARAM_STYLE_STRENGTH, 0f)
+            var next = graph.updateParameter(
+                nodeId,
+                EditGraph.PARAM_STYLE_ID,
+                com.example.core.graph.NodeParamValue.StringValue(styleId)
+            )
+            if (currentStrength < 0.005f) {
+                next = next.updateParameter(
+                    nodeId,
+                    EditGraph.PARAM_STYLE_STRENGTH,
+                    com.example.core.graph.NodeParamValue.FloatValue(0.55f)
+                )
+            }
+            historyManager.commit(next, actionLabel = "${node.label}: $styleId")
+            syncHistoryToUiState(scheduleAutoSave = true)
+            return
+        }
         if (!com.example.core.imaging.StyleToolEngine.isStyleToolKind(node.kind)) return
         val next = graph.updateParameter(
             nodeId,
@@ -395,6 +413,167 @@ class EditorViewModel(
         if (node.kind != EditNodeKind.BRUSH_ADJUST) return
         val current = com.example.core.imaging.BrushAdjustParams.fromNode(node)
         updateBrushAdjustParams(com.example.core.imaging.BrushAdjustEngine.undoLastStroke(current))
+    }
+
+    fun attachDoubleExposureAsset(asset: com.example.core.storage.ImportedOverlayAsset) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.DOUBLE_EXPOSURE) return
+        val current = com.example.core.imaging.DoubleExposureParams.fromNode(node)
+        val updated = current.copy(
+            assetId = asset.assetId,
+            overlayAspect = asset.aspectRatio,
+            centerX = 0.5f,
+            centerY = 0.5f,
+            scale = 1.0f,
+            rotationDeg = 0f
+        )
+        val nextNodes = graph.nodes.map {
+            if (it.id == nodeId) it.copy(parameters = updated.toNodeParameters()) else it
+        }
+        historyManager.commit(graph.copy(nodes = nextNodes), actionLabel = "Double Exposure: photo")
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun updateDoubleExposureParams(
+        params: com.example.core.imaging.DoubleExposureParams,
+        coalesce: Boolean = true
+    ) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.DOUBLE_EXPOSURE) return
+        val nextNodes = graph.nodes.map {
+            if (it.id == nodeId) it.copy(parameters = params.sanitized().toNodeParameters()) else it
+        }
+        historyManager.commit(
+            graph.copy(nodes = nextNodes),
+            actionLabel = "Double Exposure",
+            coalesceSameAction = coalesce
+        )
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun setDoubleExposureBlendMode(mode: BlendMode) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.DOUBLE_EXPOSURE) return
+        setNodeBlendMode(nodeId, mode)
+    }
+
+    fun showEditorMessage(message: String) {
+        viewModelScope.launch {
+            _effects.emit(EditorEffect.ShowMessage(message))
+        }
+    }
+
+    fun updateExpandParams(
+        params: com.example.core.imaging.ExpandParams,
+        coalesce: Boolean = true
+    ) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.CANVAS_EXPAND) return
+        val nextNodes = graph.nodes.map {
+            if (it.id == nodeId) it.copy(parameters = params.sanitized().toNodeParameters()) else it
+        }
+        historyManager.commit(
+            graph.copy(nodes = nextNodes),
+            actionLabel = "Expand",
+            coalesceSameAction = coalesce
+        )
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun resetExpandParams() {
+        updateExpandParams(com.example.core.imaging.ExpandParams(), coalesce = false)
+    }
+
+    fun applyExpandWithRemap(srcWidth: Int, srcHeight: Int) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.CANVAS_EXPAND) return
+        val params = com.example.core.imaging.ExpandParams.fromNode(node)
+        if (params.isNeutral) return
+        val layout = com.example.core.imaging.CanvasExpandEngine.computeExpandedSize(srcWidth, srcHeight, params)
+        val remapped = com.example.core.imaging.CanvasExpandEngine.remapGraphForCanvasExpand(graph, layout)
+        historyManager.commit(remapped, actionLabel = "Apply Expand")
+        syncHistoryToUiState(scheduleAutoSave = true)
+        showEditorMessage("Expanded to ${layout.newW} × ${layout.newH} px")
+    }
+
+    fun updatePortraitParams(
+        params: com.example.core.imaging.PortraitRetouchParams,
+        coalesce: Boolean = true,
+        actionLabel: String = "Portrait"
+    ) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val graph = historyManager.state().currentGraph
+        val node = graph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.PORTRAIT_RETOUCH) return
+        val nextNodes = graph.nodes.map {
+            if (it.id == nodeId) it.copy(parameters = params.sanitized().toNodeParameters()) else it
+        }
+        historyManager.commit(
+            graph.copy(nodes = nextNodes),
+            actionLabel = actionLabel,
+            coalesceSameAction = coalesce
+        )
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun selectPortraitStyle(preset: com.example.core.imaging.PortraitStylePreset) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val node = historyManager.state().currentGraph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.PORTRAIT_RETOUCH) return
+        val cur = com.example.core.imaging.PortraitRetouchParams.fromNode(node)
+        updatePortraitParams(cur.withStyle(preset), coalesce = false, actionLabel = "Portrait: ${preset.label}")
+    }
+
+    fun setPortraitFaces(faces: List<com.example.core.imaging.PortraitFaceRegion>) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val node = historyManager.state().currentGraph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.PORTRAIT_RETOUCH) return
+        val cur = com.example.core.imaging.PortraitRetouchParams.fromNode(node)
+        val nextIdx = if (faces.isEmpty()) com.example.core.imaging.PortraitRetouchParams.ALL_FACES
+        else cur.selectedFaceIndex.coerceIn(-1, faces.lastIndex)
+        // Updating detected contours should not pollute undo history unnecessarily when unchanged.
+        if (cur.faces == faces) return
+        val nextNodes = historyManager.state().currentGraph.nodes.map {
+            if (it.id == nodeId) it.copy(
+                parameters = cur.copy(
+                    faces = faces,
+                    selectedFaceIndex = nextIdx,
+                    useManualRegion = if (faces.isNotEmpty()) false else cur.useManualRegion
+                ).sanitized().toNodeParameters()
+            ) else it
+        }
+        historyManager.commit(
+            historyManager.state().currentGraph.copy(nodes = nextNodes),
+            actionLabel = "Portrait Detect",
+            coalesceSameAction = true
+        )
+        syncHistoryToUiState(scheduleAutoSave = true)
+    }
+
+    fun selectPortraitFaceIndex(index: Int) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val node = historyManager.state().currentGraph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.PORTRAIT_RETOUCH) return
+        val cur = com.example.core.imaging.PortraitRetouchParams.fromNode(node)
+        updatePortraitParams(cur.copy(selectedFaceIndex = index), coalesce = false, actionLabel = "Portrait Face")
+    }
+
+    fun setPortraitUseManualRegion(useManual: Boolean) {
+        val nodeId = _uiState.value.selectedNodeId ?: return
+        val node = historyManager.state().currentGraph.findNode(nodeId) ?: return
+        if (node.kind != EditNodeKind.PORTRAIT_RETOUCH) return
+        val cur = com.example.core.imaging.PortraitRetouchParams.fromNode(node)
+        updatePortraitParams(cur.copy(useManualRegion = useManual), coalesce = false, actionLabel = "Portrait Region")
     }
 
     fun selectGrainyFilmStyle(style: com.example.core.imaging.GrainyFilmStyle) {

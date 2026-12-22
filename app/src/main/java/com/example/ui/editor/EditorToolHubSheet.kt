@@ -41,13 +41,16 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FilterFrames
+import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.HdrStrong
 import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.InvertColors
 import androidx.compose.material.icons.rounded.LensBlur
 import androidx.compose.material.icons.rounded.MotionPhotosOn
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TextFields
@@ -121,7 +124,7 @@ enum class StudioToolId(val defaultNodeKind: EditNodeKind) {
     SELECTIVE(EditNodeKind.SELECTIVE_POINTS),
     BRUSH(EditNodeKind.BRUSH_ADJUST),
     HEALING(EditNodeKind.HEAL_RETOUCH),
-    PORTRAIT(EditNodeKind.EXPOSURE_TONE), // Placeholder hidden until Part 2
+    PORTRAIT(EditNodeKind.PORTRAIT_RETOUCH),
     CROP(EditNodeKind.CROP_TRANSFORM),
     PERSPECTIVE(EditNodeKind.CROP_TRANSFORM),
     DENOISE(EditNodeKind.NOISE_REDUCTION),
@@ -140,6 +143,9 @@ enum class StudioToolId(val defaultNodeKind: EditNodeKind) {
     DRAMA(EditNodeKind.DRAMA),
     NOIR(EditNodeKind.NOIR),
     GRUNGE(EditNodeKind.GRUNGE),
+    HDR_SCAPE(EditNodeKind.HDR_SCAPE),
+    DOUBLE_EXPOSURE(EditNodeKind.DOUBLE_EXPOSURE),
+    EXPAND(EditNodeKind.CANVAS_EXPAND),
     RESTORE(EditNodeKind.AI_RESTORE)
 }
 
@@ -289,13 +295,13 @@ object StudioToolCatalog {
         ),
         StudioToolDescriptor(
             id = StudioToolId.PORTRAIT,
-            kind = EditNodeKind.EXPOSURE_TONE,
+            kind = EditNodeKind.PORTRAIT_RETOUCH,
             labelRes = R.string.tool_label_portrait,
             title = "Portrait",
-            subtitle = "Coming in Part 2",
-            keywords = "portrait face skin smooth eyes",
-            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE),
-            isHidden = true
+            subtitle = "Skin, Eyes, Teeth & Light",
+            keywords = "portrait face skin smooth eyes brighten teeth whiten light glow tone",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE, ToolHubCategory.REFINE),
+            isHidden = false
         ),
         StudioToolDescriptor(
             id = StudioToolId.CROP,
@@ -460,6 +466,33 @@ object StudioToolCatalog {
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         ),
         StudioToolDescriptor(
+            id = StudioToolId.HDR_SCAPE,
+            kind = EditNodeKind.HDR_SCAPE,
+            labelRes = R.string.tool_label_hdr_scape,
+            title = "HDR Scape",
+            subtitle = "Multi-Scale Tone Map",
+            keywords = "hdr scape tone map local contrast shadows highlights dramatic natural people fine strong",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE, ToolHubCategory.REFINE)
+        ),
+        StudioToolDescriptor(
+            id = StudioToolId.DOUBLE_EXPOSURE,
+            kind = EditNodeKind.DOUBLE_EXPOSURE,
+            labelRes = R.string.tool_label_double_exposure,
+            title = "Double Exposure",
+            subtitle = "Blend Two Photos",
+            keywords = "double exposure blend overlay layer second photo screen multiply lighten darken add subtract difference",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
+        ),
+        StudioToolDescriptor(
+            id = StudioToolId.EXPAND,
+            kind = EditNodeKind.CANVAS_EXPAND,
+            labelRes = R.string.tool_label_expand,
+            title = "Expand",
+            subtitle = "Extend Canvas Borders",
+            keywords = "expand outpaint extend canvas border smart fill mirror blur color aspect ratio 1:1 4:5 16:9 9:16",
+            categories = setOf(ToolHubCategory.ALL, ToolHubCategory.FIX)
+        ),
+        StudioToolDescriptor(
             id = StudioToolId.RESTORE,
             kind = EditNodeKind.AI_RESTORE,
             labelRes = R.string.tool_label_restore,
@@ -588,6 +621,9 @@ internal fun iconForToolId(id: StudioToolId): ImageVector = when (id) {
     StudioToolId.DRAMA -> Icons.Rounded.TheaterComedy
     StudioToolId.NOIR -> Icons.Rounded.DarkMode
     StudioToolId.GRUNGE -> Icons.Rounded.Texture
+    StudioToolId.HDR_SCAPE -> Icons.Rounded.HdrStrong
+    StudioToolId.DOUBLE_EXPOSURE -> Icons.Rounded.FilterNone
+    StudioToolId.EXPAND -> Icons.Rounded.OpenInFull
     StudioToolId.RESTORE -> Icons.Rounded.AutoFixHigh
 }
 

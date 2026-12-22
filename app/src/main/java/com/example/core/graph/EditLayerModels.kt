@@ -56,7 +56,8 @@ data class EditLayer(
             EditNodeKind.SOURCE_INPUT,
             EditNodeKind.ML_MASK_REFINEMENT,
             EditNodeKind.FRAME_BORDER,
-            EditNodeKind.TEXT_OVERLAY
+            EditNodeKind.TEXT_OVERLAY,
+            EditNodeKind.CANVAS_EXPAND
         )
 
         fun isGlobalOnly(kind: EditNodeKind): Boolean = kind in GLOBAL_ONLY_NODE_KINDS

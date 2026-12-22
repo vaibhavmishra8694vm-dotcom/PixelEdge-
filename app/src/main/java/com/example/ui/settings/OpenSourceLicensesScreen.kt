@@ -154,6 +154,13 @@ object OpenSourceLicenseCatalog {
             assetPath = "licenses/mediapipe_selfie_segmenter_LICENSE.txt"
         ),
         OpenSourceLicenseEntry(
+            id = "mlkit_face_detection",
+            title = "Google ML Kit Face Detection (16.1.7)",
+            licenseBadge = "ML Kit Terms",
+            category = LicenseCategory.ML_MODEL,
+            assetPath = "licenses/mlkit_face_detection_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
             id = "litert",
             title = "LiteRT (TensorFlow Lite Runtime)",
             licenseBadge = "Apache 2.0",

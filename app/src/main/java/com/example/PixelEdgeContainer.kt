@@ -109,7 +109,16 @@ class PixelEdgeContainer(appContext: Context) {
 
     val fullResImageDecoder: ImageDecoderContract = FullResImageDecoder(appContext, dispatchers)
     val pyramidProxyGenerator = PyramidProxyGenerator(appContext, fullResImageDecoder, dispatchers)
-    val offscreenTileRenderer = OffscreenTileRenderer(dispatchers)
+    val offscreenTileRenderer = OffscreenTileRenderer(
+        dispatchers = dispatchers,
+        overlayBitmapProvider = { assetId ->
+            com.example.core.storage.OverlayAssetStore.loadBitmap(
+                appContext,
+                assetId,
+                maxLongEdgePx = com.example.core.storage.OverlayAssetStore.MAX_LONG_EDGE_PX
+            )
+        }
+    )
     val exportFileWriter = ExportFileWriter(appContext, dispatchers)
     private val thermalStatusProvider = AndroidThermalStatusProvider(appContext)
     val fullResExportEngine = FullResExportEngine(

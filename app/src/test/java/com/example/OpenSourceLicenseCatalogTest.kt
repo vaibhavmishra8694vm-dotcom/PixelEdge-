@@ -21,12 +21,12 @@ class OpenSourceLicenseCatalogTest {
     @Test
     fun catalogHasExpectedCountsAndUniqueIds() {
         val entries = OpenSourceLicenseCatalog.entries
-        assertEquals(12, entries.size)
-        assertEquals(12, entries.map { it.id }.toSet().size)
-        assertEquals(12, entries.map { it.assetPath }.toSet().size)
+        assertEquals(13, entries.size)
+        assertEquals(13, entries.map { it.id }.toSet().size)
+        assertEquals(13, entries.map { it.assetPath }.toSet().size)
 
         assertEquals(10, entries.count { it.category == LicenseCategory.FONTS })
-        assertEquals(1, entries.count { it.category == LicenseCategory.ML_MODEL })
+        assertEquals(2, entries.count { it.category == LicenseCategory.ML_MODEL })
         assertEquals(1, entries.count { it.category == LicenseCategory.LIBRARIES })
     }
 
@@ -51,9 +51,11 @@ class OpenSourceLicenseCatalogTest {
                     )
                 }
                 LicenseCategory.ML_MODEL, LicenseCategory.LIBRARIES -> {
+                    val validNotice = content.contains("Apache License", ignoreCase = true) ||
+                        content.contains("Terms of Service", ignoreCase = true)
                     assertTrue(
-                        "Expected Apache License in ${entry.assetPath}",
-                        content.contains("Apache License", ignoreCase = true)
+                        "Expected Apache License or Terms of Service in ${entry.assetPath}",
+                        validNotice
                     )
                 }
             }

@@ -41,7 +41,11 @@ enum class EditNodeKind(val displayName: String) {
     GRUNGE("Grunge"),
     NOIR("Noir"),
     GLAMOUR_GLOW("Glamour Glow"),
-    BLACK_WHITE("Black and White")
+    BLACK_WHITE("Black and White"),
+    HDR_SCAPE("HDR Scape"),
+    DOUBLE_EXPOSURE("Double Exposure"),
+    CANVAS_EXPAND("Expand"),
+    PORTRAIT_RETOUCH("Portrait")
 }
 
 enum class BlendMode(val displayName: String, val shaderId: Int) {
@@ -51,7 +55,12 @@ enum class BlendMode(val displayName: String, val shaderId: Int) {
     OVERLAY("Overlay", 3),
     SOFT_LIGHT("Soft Light", 4),
     LUMINOSITY("Luminosity", 5),
-    COLOR("Color", 6)
+    COLOR("Color", 6),
+    LIGHTEN("Lighten", 7),
+    DARKEN("Darken", 8),
+    ADD("Add", 9),
+    SUBTRACT("Subtract", 10),
+    DIFFERENCE("Difference", 11)
 }
 
 data class MaskReference(
@@ -442,7 +451,7 @@ data class EditGraph(
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 6
+        const val CURRENT_SCHEMA_VERSION = 7
 
         // Standard parameter keys
         const val PARAM_EXPOSURE_EV = "exposureEv"
@@ -606,6 +615,36 @@ data class EditGraph(
         const val PARAM_BRUSH_STROKES_JSON = "brushAdjustStrokesJson"
         const val PARAM_GRAIN_FILM_STYLE_ID = "grainFilmStyleId"
         const val PARAM_GRAIN_STYLE_STRENGTH = "grainStyleStrength"
+        const val PARAM_DBL_ASSET_ID = "dblAssetId"
+        const val PARAM_DBL_CENTER_X = "dblCenterX"
+        const val PARAM_DBL_CENTER_Y = "dblCenterY"
+        const val PARAM_DBL_SCALE = "dblScale"
+        const val PARAM_DBL_ROTATION_DEG = "dblRotationDeg"
+        const val PARAM_DBL_FLIP_H = "dblFlipH"
+        const val PARAM_DBL_FIT_MODE = "dblFitMode"
+        const val PARAM_DBL_BRIGHTNESS = "dblBrightness"
+        const val PARAM_DBL_CONTRAST = "dblContrast"
+        const val PARAM_DBL_SATURATION = "dblSaturation"
+        const val PARAM_DBL_ASPECT = "dblAspect"
+        const val PARAM_EXPAND_LEFT = "expandLeft"
+        const val PARAM_EXPAND_TOP = "expandTop"
+        const val PARAM_EXPAND_RIGHT = "expandRight"
+        const val PARAM_EXPAND_BOTTOM = "expandBottom"
+        const val PARAM_EXPAND_FILL_MODE = "expandFillMode"
+        const val PARAM_EXPAND_USE_AVG_COLOR = "expandUseAvgColor"
+        const val PARAM_EXPAND_COLOR_ARGB = "expandColorArgb"
+        const val PARAM_EXPAND_SEED = "expandSeed"
+        const val PARAM_PORTRAIT_SKIN_SMOOTH = "portraitSkinSmooth"
+        const val PARAM_PORTRAIT_TEXTURE_KEEP = "portraitTextureKeep"
+        const val PARAM_PORTRAIT_FACE_LIGHT = "portraitFaceLight"
+        const val PARAM_PORTRAIT_SKIN_TONE = "portraitSkinTone"
+        const val PARAM_PORTRAIT_EYE_CLARITY = "portraitEyeClarity"
+        const val PARAM_PORTRAIT_EYE_BRIGHTEN = "portraitEyeBrighten"
+        const val PARAM_PORTRAIT_TEETH_WHITE = "portraitTeethWhite"
+        const val PARAM_PORTRAIT_SELECTED_FACE = "portraitSelectedFace"
+        const val PARAM_PORTRAIT_FACES_DATA = "portraitFacesData"
+        const val PARAM_PORTRAIT_USE_MANUAL = "portraitUseManual"
+        const val PARAM_PORTRAIT_MANUAL_DATA = "portraitManualData"
 
         private val DEFAULT_CURVE_POINTS_FLAT: List<Float> = listOf(
             0.00f, 0.00f,
@@ -1104,6 +1143,78 @@ data class EditGraph(
                     PARAM_BRUSH_SHOW_OVERLAY to NodeParamValue.BoolValue(false),
                     PARAM_BRUSH_INVERTED to NodeParamValue.BoolValue(false),
                     PARAM_BRUSH_STROKES_JSON to NodeParamValue.StringValue("[]")
+                )
+            )
+            EditNodeKind.HDR_SCAPE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("hdr_natural"),
+                    PARAM_STYLE_STRENGTH to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_STYLE_SATURATION to NodeParamValue.FloatValue(0f)
+                )
+            )
+            EditNodeKind.DOUBLE_EXPOSURE -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 0.7f,
+                blendMode = BlendMode.SCREEN,
+                parameters = mapOf(
+                    PARAM_DBL_ASSET_ID to NodeParamValue.StringValue(""),
+                    PARAM_DBL_CENTER_X to NodeParamValue.FloatValue(0.5f),
+                    PARAM_DBL_CENTER_Y to NodeParamValue.FloatValue(0.5f),
+                    PARAM_DBL_SCALE to NodeParamValue.FloatValue(1.0f),
+                    PARAM_DBL_ROTATION_DEG to NodeParamValue.FloatValue(0f),
+                    PARAM_DBL_FLIP_H to NodeParamValue.BoolValue(false),
+                    PARAM_DBL_FIT_MODE to NodeParamValue.StringValue("fill"),
+                    PARAM_DBL_BRIGHTNESS to NodeParamValue.FloatValue(0f),
+                    PARAM_DBL_CONTRAST to NodeParamValue.FloatValue(0f),
+                    PARAM_DBL_SATURATION to NodeParamValue.FloatValue(0f),
+                    PARAM_DBL_ASPECT to NodeParamValue.FloatValue(1f)
+                )
+            )
+            EditNodeKind.CANVAS_EXPAND -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                parameters = mapOf(
+                    PARAM_EXPAND_LEFT to NodeParamValue.FloatValue(0f),
+                    PARAM_EXPAND_TOP to NodeParamValue.FloatValue(0f),
+                    PARAM_EXPAND_RIGHT to NodeParamValue.FloatValue(0f),
+                    PARAM_EXPAND_BOTTOM to NodeParamValue.FloatValue(0f),
+                    PARAM_EXPAND_FILL_MODE to NodeParamValue.StringValue("smart"),
+                    PARAM_EXPAND_USE_AVG_COLOR to NodeParamValue.BoolValue(true),
+                    PARAM_EXPAND_COLOR_ARGB to NodeParamValue.IntValue(0xFF141418.toInt()),
+                    PARAM_EXPAND_SEED to NodeParamValue.IntValue(42071)
+                )
+            )
+            EditNodeKind.PORTRAIT_RETOUCH -> EditNode(
+                id = id,
+                kind = kind,
+                label = kind.displayName,
+                isEnabled = true,
+                opacity = 1f,
+                blendMode = BlendMode.NORMAL,
+                parameters = mapOf(
+                    PARAM_STYLE_ID to NodeParamValue.StringValue("portrait_natural"),
+                    PARAM_PORTRAIT_SKIN_SMOOTH to NodeParamValue.FloatValue(0f),
+                    PARAM_PORTRAIT_TEXTURE_KEEP to NodeParamValue.FloatValue(0.5f),
+                    PARAM_PORTRAIT_FACE_LIGHT to NodeParamValue.FloatValue(0f),
+                    PARAM_PORTRAIT_SKIN_TONE to NodeParamValue.FloatValue(0f),
+                    PARAM_PORTRAIT_EYE_CLARITY to NodeParamValue.FloatValue(0f),
+                    PARAM_PORTRAIT_EYE_BRIGHTEN to NodeParamValue.FloatValue(0f),
+                    PARAM_PORTRAIT_TEETH_WHITE to NodeParamValue.FloatValue(0f),
+                    PARAM_PORTRAIT_SELECTED_FACE to NodeParamValue.IntValue(-1),
+                    PARAM_PORTRAIT_FACES_DATA to NodeParamValue.StringValue(""),
+                    PARAM_PORTRAIT_USE_MANUAL to NodeParamValue.BoolValue(false),
+                    PARAM_PORTRAIT_MANUAL_DATA to NodeParamValue.StringValue("")
                 )
             )
             else -> EditNode(

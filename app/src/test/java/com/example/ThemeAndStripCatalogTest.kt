@@ -63,8 +63,8 @@ class ThemeAndStripCatalogTest {
 
     @Test
     fun studioToolCatalog_preserves33VisibleToolsAndOrdersDefaultStripCorrectly() {
-        assertEquals(33, StudioToolCatalog.tools.size)
-        assertEquals(34, StudioToolCatalog.allCatalogEntries.size)
+        assertEquals(37, StudioToolCatalog.tools.size)
+        assertEquals(37, StudioToolCatalog.allCatalogEntries.size)
         val strip = StudioToolCatalog.stripTools
         assertEquals(StudioToolCatalog.defaultPinnedToolIds.size, strip.size)
         assertEquals(strip.size, strip.map { it.id }.toSet().size)

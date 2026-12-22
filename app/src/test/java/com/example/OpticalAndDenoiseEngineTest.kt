@@ -256,7 +256,7 @@ class OpticalAndDenoiseEngineTest {
 
     @Test
     fun toolHubSearchGestureSpecsAndAutoPresetsCoverAllNewTools() {
-        assertEquals(33, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
+        assertEquals(37, StudioToolCatalog.filter(ToolHubCategory.ALL, "").size)
         assertEquals(
             listOf(EditNodeKind.NOISE_REDUCTION, EditNodeKind.AI_RESTORE),
             StudioToolCatalog.filter(ToolHubCategory.ALL, "denoise").map { it.kind }

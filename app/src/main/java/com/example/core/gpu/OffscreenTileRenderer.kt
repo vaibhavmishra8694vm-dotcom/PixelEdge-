@@ -50,7 +50,8 @@ data class GeometrySourceWindowUv(
  * scene-referred EditGraph pipeline with zero tile seams and zero OOM spikes.
  */
 class OffscreenTileRenderer(
-    private val dispatchers: DispatcherProvider
+    private val dispatchers: DispatcherProvider,
+    private val overlayBitmapProvider: ((String) -> Bitmap?)? = null
 ) {
 
     /**
@@ -251,6 +252,7 @@ class OffscreenTileRenderer(
             maxTextureEdgePx = budget?.maxMaskTexEdgePx ?: 512
         )
         private val curveLutTex = GlCurveLutTexture()
+        private val overlayTex = GlOverlayTexture()
         private val dirtyTracker = EditGraphDirtyTracker<Unit>(maxCacheEntries = 8)
         private val quad: FloatBuffer = createIdentityQuad()
         private var readbackPixelBuffer: ByteBuffer? = null
@@ -742,6 +744,37 @@ class OffscreenTileRenderer(
                     nodePass.setInt("uNodeMaskTex", 2)
                     nodePass.setInt("uHasNodeMaskTex", if (hasMaskTex) 1 else 0)
 
+                    val hasOverlayTex = if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_PORTRAIT_RETOUCH) {
+                        val pp = node.portraitParams
+                        if (pp != null) {
+                            val asp = (fullOutputWidth.coerceAtLeast(1).toFloat() / fullOutputHeight.coerceAtLeast(1).toFloat())
+                            val maskW = if (asp >= 1f) 256 else (256f * asp).toInt().coerceAtLeast(64)
+                            val maskH = if (asp >= 1f) (256f / asp).toInt().coerceAtLeast(64) else 256
+                            overlayTex.bindAndSyncRgbaBytes(
+                                cacheKey = "${node.overlayAssetId}:${maskW}x$maskH",
+                                width = maskW,
+                                height = maskH,
+                                textureUnit = GLES30.GL_TEXTURE3
+                            ) {
+                                val regions = pp.activeRegions()
+                                if (regions.isEmpty()) null
+                                else com.example.core.imaging.PortraitRetouchEngine
+                                    .rasterizeMasks(regions, maskW, maskH, guideLuma = null)
+                                    .toRgbaBytes()
+                            }
+                        } else {
+                            overlayTex.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+                        }
+                    } else {
+                        overlayTex.bindAndSync(
+                            assetId = if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_DOUBLE_EXPOSURE) node.overlayAssetId else null,
+                            textureUnit = GLES30.GL_TEXTURE3,
+                            bitmapProvider = overlayBitmapProvider
+                        )
+                    }
+                    nodePass.setInt("uOverlayTex", 3)
+                    nodePass.setInt("uHasOverlayTex", if (hasOverlayTex) 1 else 0)
+
                     nodePass.setInt("uNodeKind", node.shaderKindId)
                     nodePass.setInt("uBlendMode", node.blendModeId)
                     nodePass.setFloat("uOpacity", node.opacity)
@@ -830,6 +863,7 @@ class OffscreenTileRenderer(
             runCatching {
                 EGL14.eglMakeCurrent(display, surface, surface, eglContext)
                 curveLutTex.release()
+                overlayTex.release()
                 maskComposer.releaseAll()
                 fboPool.releaseAll()
                 pass1.release()

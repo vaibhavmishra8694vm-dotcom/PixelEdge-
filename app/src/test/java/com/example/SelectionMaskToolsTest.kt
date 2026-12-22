@@ -288,7 +288,7 @@ class SelectionMaskToolsTest {
         assertTrue("Expected v2 decode success, got $decodedRes", decodedRes is AppResult.Success)
 
         val doc = (decodedRes as AppResult.Success).data
-        assertEquals(6, doc.schemaVersion)
+        assertEquals(7, doc.schemaVersion)
         assertEquals(EditGraph.CURRENT_SCHEMA_VERSION, doc.schemaVersion)
 
         val decodedStack = doc.graph.findNode(targetNodeId)!!.effectiveMaskStack()!!

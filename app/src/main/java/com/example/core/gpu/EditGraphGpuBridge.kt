@@ -168,7 +168,9 @@ data class CompiledGpuNode(
     val mask: MaskGpuPayload = MaskGpuPayload(),
     val cumulativeFingerprint: Long,
     val layerId: String? = null,
-    val layerMask: MaskGpuPayload? = null
+    val layerMask: MaskGpuPayload? = null,
+    val overlayAssetId: String? = null,
+    val portraitParams: com.example.core.imaging.PortraitRetouchParams? = null
 )
 
 data class CompiledGpuGraphPlan(
@@ -211,6 +213,9 @@ object EditGraphGpuBridge {
     const val SHADER_KIND_BLACK_WHITE = 27
     const val SHADER_KIND_TONAL_CONTRAST = 28
     const val SHADER_KIND_BRUSH_ADJUST = 29
+    const val SHADER_KIND_HDR_SCAPE = 30
+    const val SHADER_KIND_DOUBLE_EXPOSURE = 31
+    const val SHADER_KIND_PORTRAIT_RETOUCH = 32
 
     fun compile(
         graph: EditGraph?,
@@ -897,6 +902,82 @@ object EditGraphGpuBridge {
                     p5 = bp.activeMode.ordinal.toFloat(),
                     mask = mask,
                     cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.HDR_SCAPE -> {
+                val hp = com.example.core.imaging.HdrScapeParams.fromNode(node)
+                if (hp.isNeutral() && node.blendMode.shaderId == 0) return null
+                val st = com.example.core.imaging.HdrScapeCatalog.styleById(hp.styleId)
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_HDR_SCAPE,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = hp.strength,
+                    p1 = hp.brightness,
+                    p2 = hp.saturation,
+                    p3 = st.compress,
+                    p4 = st.shadowLift,
+                    p5 = st.highlightPull,
+                    p6 = st.saturation,
+                    p7 = st.brightness,
+                    colorWheels = ColorWheelGpuPayload(
+                        shadowsRgba = floatArrayOf(st.fineDetail, st.midDetail, st.edgeProtect, st.skinProtect),
+                        midtonesRgba = floatArrayOf(0f, 0f, 0f, 0f),
+                        highlightsRgba = floatArrayOf(0f, 0f, 0f, 0f)
+                    ),
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp
+                )
+            }
+            EditNodeKind.DOUBLE_EXPOSURE -> {
+                val dp = com.example.core.imaging.DoubleExposureParams.fromNode(node)
+                if (!dp.hasAsset) return null
+                val rotRad = (dp.rotationDeg * Math.PI / 180.0).toFloat()
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_DOUBLE_EXPOSURE,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = dp.centerX,
+                    p1 = dp.centerY,
+                    p2 = dp.scale,
+                    p3 = rotRad,
+                    p4 = if (dp.flipHorizontal) 1f else 0f,
+                    p5 = if (dp.fitMode == com.example.core.imaging.DoubleExposureFitMode.FIT) 1f else 0f,
+                    p6 = dp.overlayAspect,
+                    p7 = 0f,
+                    colorWheels = ColorWheelGpuPayload(
+                        shadowsRgba = floatArrayOf(dp.brightness, dp.contrast, dp.saturation, 0f),
+                        midtonesRgba = floatArrayOf(0f, 0f, 0f, 0f),
+                        highlightsRgba = floatArrayOf(0f, 0f, 0f, 0f)
+                    ),
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp,
+                    overlayAssetId = dp.assetId
+                )
+            }
+            EditNodeKind.PORTRAIT_RETOUCH -> {
+                val pp = com.example.core.imaging.PortraitRetouchParams.fromNode(node)
+                if (pp.isNeutral()) return null
+                val fpKey = com.example.core.imaging.PortraitRetouchParams.maskKey(pp.maskGeometryFingerprint())
+                CompiledGpuNode(
+                    nodeId = node.id,
+                    shaderKindId = SHADER_KIND_PORTRAIT_RETOUCH,
+                    opacity = node.clampedOpacity,
+                    blendModeId = node.blendMode.shaderId,
+                    p0 = pp.skinSmoothing,
+                    p1 = pp.textureKeep,
+                    p2 = pp.faceLight,
+                    p3 = pp.skinTone,
+                    p4 = pp.eyeClarity,
+                    p5 = pp.eyeBrighten,
+                    p6 = pp.teethWhitening,
+                    p7 = 0f,
+                    mask = mask,
+                    cumulativeFingerprint = cumulativeFp,
+                    overlayAssetId = fpKey,
+                    portraitParams = pp
                 )
             }
             else -> null

@@ -26,13 +26,13 @@ class Phase1ToolsRestructureTest {
 
     @Test
     fun catalogHasExact33VisibleToolsAndPortraitHidden() {
-        assertEquals(34, StudioToolCatalog.allCatalogEntries.size)
-        assertEquals(33, StudioToolCatalog.tools.size)
+        assertEquals(37, StudioToolCatalog.allCatalogEntries.size)
+        assertEquals(37, StudioToolCatalog.tools.size)
 
         val portrait = StudioToolCatalog.descriptorForId(StudioToolId.PORTRAIT)
         assertNotNull(portrait)
-        assertTrue(portrait!!.isHidden)
-        assertFalse(StudioToolCatalog.tools.any { it.id == StudioToolId.PORTRAIT })
+        assertFalse(portrait!!.isHidden)
+        assertTrue(StudioToolCatalog.tools.any { it.id == StudioToolId.PORTRAIT })
 
         // No duplicate IDs or duplicate visible labels
         val ids = StudioToolCatalog.allCatalogEntries.map { it.id }
@@ -56,6 +56,7 @@ class Phase1ToolsRestructureTest {
             StudioToolId.SELECTIVE,
             StudioToolId.BRUSH,
             StudioToolId.HEALING,
+            StudioToolId.PORTRAIT,
             StudioToolId.CROP,
             StudioToolId.PERSPECTIVE,
             StudioToolId.DENOISE,
@@ -74,6 +75,9 @@ class Phase1ToolsRestructureTest {
             StudioToolId.DRAMA,
             StudioToolId.NOIR,
             StudioToolId.GRUNGE,
+            StudioToolId.HDR_SCAPE,
+            StudioToolId.DOUBLE_EXPOSURE,
+            StudioToolId.EXPAND,
             StudioToolId.RESTORE
         )
         assertEquals(expectedOrder, StudioToolCatalog.tools.map { it.id })
@@ -82,7 +86,7 @@ class Phase1ToolsRestructureTest {
     @Test
     fun filtersCoverAllVisibleToolsAndEveryTileMapsToValidNodeKind() {
         val all = StudioToolCatalog.filter(ToolHubCategory.ALL, "")
-        assertEquals(33, all.size)
+        assertEquals(37, all.size)
 
         val categorized = (
             StudioToolCatalog.filter(ToolHubCategory.REFINE, "") +
@@ -164,12 +168,12 @@ class Phase1ToolsRestructureTest {
 
     @Test
     fun schemaVersionBumpedTo6AndOldV5RecipeStillLoads() {
-        assertEquals(6, EditGraph.CURRENT_SCHEMA_VERSION)
+        assertEquals(7, EditGraph.CURRENT_SCHEMA_VERSION)
 
         val base = EditGraph.defaultStudioGraph("content://photo/legacy_v5")
         val encoded = PxeRecipeCodec.encode(base)
-        val v5Json = encoded.replace("\"schemaVersion\":6", "\"schemaVersion\":5")
-            .replace("\"schemaVersion\": 6", "\"schemaVersion\": 5")
+        val v5Json = encoded.replace("\"schemaVersion\":7", "\"schemaVersion\":5")
+            .replace("\"schemaVersion\": 7", "\"schemaVersion\": 5")
 
         val decoded = PxeRecipeCodec.decode(v5Json)
         assertTrue("Expected v5 recipe to decode cleanly: $decoded", decoded is AppResult.Success)

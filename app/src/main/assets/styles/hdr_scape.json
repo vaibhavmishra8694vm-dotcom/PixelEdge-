@@ -1,0 +1,58 @@
+{
+  "tool": "hdr_scape",
+  "version": 1,
+  "styles": [
+    {
+      "id": "hdr_natural",
+      "name": "Natural",
+      "compress": 0.42,
+      "shadowLift": 0.34,
+      "highlightPull": 0.30,
+      "midDetail": 0.28,
+      "fineDetail": 0.22,
+      "edgeProtect": 0.68,
+      "skinProtect": 0.40,
+      "saturation": 0.08,
+      "brightness": 0.0
+    },
+    {
+      "id": "hdr_people",
+      "name": "People",
+      "compress": 0.36,
+      "shadowLift": 0.32,
+      "highlightPull": 0.24,
+      "midDetail": 0.16,
+      "fineDetail": 0.10,
+      "edgeProtect": 0.80,
+      "skinProtect": 0.92,
+      "saturation": 0.04,
+      "brightness": 0.03
+    },
+    {
+      "id": "hdr_fine",
+      "name": "Fine",
+      "compress": 0.50,
+      "shadowLift": 0.38,
+      "highlightPull": 0.36,
+      "midDetail": 0.30,
+      "fineDetail": 0.52,
+      "edgeProtect": 0.72,
+      "skinProtect": 0.35,
+      "saturation": 0.10,
+      "brightness": 0.0
+    },
+    {
+      "id": "hdr_strong",
+      "name": "Strong",
+      "compress": 0.76,
+      "shadowLift": 0.58,
+      "highlightPull": 0.54,
+      "midDetail": 0.64,
+      "fineDetail": 0.48,
+      "edgeProtect": 0.65,
+      "skinProtect": 0.20,
+      "saturation": 0.22,
+      "brightness": 0.02
+    }
+  ]
+}

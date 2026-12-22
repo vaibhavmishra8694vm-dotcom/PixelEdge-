@@ -454,7 +454,15 @@ internal fun BoxScope.EditorFloatingBottomControls(
     isCurveNodeSelected: Boolean,
     isHealNodeSelected: Boolean,
     isSelectiveNodeSelected: Boolean,
-    viewModel: EditorViewModel
+    viewModel: EditorViewModel,
+    onPickDoubleExposurePhoto: () -> Unit = {},
+    isComputingExpandFill: Boolean = false,
+    expandFillProgress: Float = 0f,
+    onCancelExpandFill: () -> Unit = {},
+    isDetectingFaces: Boolean = false,
+    hasScannedFaces: Boolean = false,
+    onCancelFaceDetect: () -> Unit = {},
+    onRescanFaces: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -727,6 +735,94 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     sourceBitmap = readyState.bitmap,
                     onSelectStyle = viewModel::selectStylePreset,
                     onRandomizeSeed = viewModel::randomizeStyleSeed
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.HDR_SCAPE
+        ) {
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorHdrScapeBar(
+                    node = selectedNode,
+                    sourceBitmap = readyState.bitmap,
+                    onSelectStyle = viewModel::selectStylePreset
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.DOUBLE_EXPOSURE
+        ) {
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorDoubleExposureBar(
+                    node = selectedNode,
+                    onPickPhoto = onPickDoubleExposurePhoto,
+                    onSelectBlendMode = viewModel::setDoubleExposureBlendMode,
+                    onUpdateParams = { viewModel.updateDoubleExposureParams(it, coalesce = false) }
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.CANVAS_EXPAND
+        ) {
+            val expParams = remember(selectedNode) {
+                com.example.core.imaging.ExpandParams.fromNode(selectedNode)
+            }
+            val srcW = readyState.descriptor.width.takeIf { it > 0 } ?: readyState.bitmap.width
+            val srcH = readyState.descriptor.height.takeIf { it > 0 } ?: readyState.bitmap.height
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorExpandBar(
+                    params = expParams,
+                    sourceWidth = srcW,
+                    sourceHeight = srcH,
+                    isComputingSmartFill = isComputingExpandFill,
+                    smartFillProgress = expandFillProgress,
+                    onUpdateParams = { viewModel.updateExpandParams(it, coalesce = false) },
+                    onCancelSmartFill = onCancelExpandFill,
+                    onReset = viewModel::resetExpandParams,
+                    onApply = { viewModel.applyExpandWithRemap(srcW, srcH) }
+                )
+            }
+        }
+
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.PORTRAIT_RETOUCH
+        ) {
+            val portraitParams = remember(selectedNode) {
+                com.example.core.imaging.PortraitRetouchParams.fromNode(selectedNode)
+            }
+            AnimatedVisibility(
+                visible = !uiState.gestureOverlay.isDragging,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                EditorPortraitBar(
+                    params = portraitParams,
+                    isDetecting = isDetectingFaces,
+                    hasScannedOnce = hasScannedFaces,
+                    onSelectStyle = viewModel::selectPortraitStyle,
+                    onSelectFaceIndex = viewModel::selectPortraitFaceIndex,
+                    onToggleManualRegion = viewModel::setPortraitUseManualRegion,
+                    onCancelDetect = onCancelFaceDetect,
+                    onRescanFaces = onRescanFaces
                 )
             }
         }

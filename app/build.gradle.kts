@@ -141,6 +141,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.litert)
   implementation(libs.litert.gpu)
+  implementation(libs.mlkit.face.detection)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

@@ -27,13 +27,14 @@ class Phase6ToolStripCustomizationTest {
         )
 
         val encoded = StudioToolCatalog.encodePinnedToolIds(custom)
-        assertEquals("BRUSH,TONAL_CONTRAST,GRAINY_FILM,OPTICS", encoded)
+        assertEquals("BRUSH,TONAL_CONTRAST,PORTRAIT,GRAINY_FILM,OPTICS", encoded)
 
         val decoded = StudioToolCatalog.decodePinnedToolIds(encoded)
         assertEquals(
             listOf(
                 StudioToolId.BRUSH,
                 StudioToolId.TONAL_CONTRAST,
+                StudioToolId.PORTRAIT,
                 StudioToolId.GRAINY_FILM,
                 StudioToolId.OPTICS
             ),
@@ -47,13 +48,13 @@ class Phase6ToolStripCustomizationTest {
         assertEquals(defaults, StudioToolCatalog.decodePinnedToolIds(null))
         assertEquals(defaults, StudioToolCatalog.decodePinnedToolIds(""))
         assertEquals(defaults, StudioToolCatalog.decodePinnedToolIds("   , ,  "))
-        assertEquals(defaults, StudioToolCatalog.decodePinnedToolIds("UNKNOWN_TOOL,PORTRAIT"))
+        assertEquals(defaults, StudioToolCatalog.decodePinnedToolIds("UNKNOWN_TOOL,ALSO_UNKNOWN"))
     }
 
     @Test
     fun decodeSkipsUnknownIdsWhileKeepingValidOnes() {
         val decoded = StudioToolCatalog.decodePinnedToolIds("NOPE, DRAMA, , PORTRAIT, RETRO_FAKE, VINTAGE")
-        assertEquals(listOf(StudioToolId.DRAMA, StudioToolId.VINTAGE), decoded)
+        assertEquals(listOf(StudioToolId.DRAMA, StudioToolId.PORTRAIT, StudioToolId.VINTAGE), decoded)
     }
 
     @Test
@@ -78,8 +79,8 @@ class Phase6ToolStripCustomizationTest {
         val added = ToolStripEditorLogic.togglePin(start, StudioToolId.DRAMA)
         assertEquals(listOf(StudioToolId.TUNE_IMAGE, StudioToolId.BRUSH, StudioToolId.DRAMA), added)
 
-        val hiddenIgnored = ToolStripEditorLogic.togglePin(start, StudioToolId.PORTRAIT)
-        assertEquals(start, hiddenIgnored)
+        val portraitToggled = ToolStripEditorLogic.togglePin(start, StudioToolId.PORTRAIT)
+        assertEquals(start + StudioToolId.PORTRAIT, portraitToggled)
 
         val removed = ToolStripEditorLogic.togglePin(start, StudioToolId.TUNE_IMAGE)
         assertEquals(listOf(StudioToolId.BRUSH), removed)
