@@ -304,7 +304,7 @@ class AiManifestAndLiteRtPipelineTest {
         assertEquals(AiRuntimeManager.CLASSIC_FALLBACK_LABEL, handle.engineDisplayName)
         val ready = manager.state.value.status as AiRuntimeStatus.Ready
         assertFalse(ready.isMlModel)
-        assertEquals(AiRuntimeManager.CLASSIC_FALLBACK_LABEL, ready.fallbackNotice)
+        assertEquals(AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED, ready.fallbackNotice)
     }
 
     @Test

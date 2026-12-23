@@ -69,6 +69,25 @@ class AndroidAiInferenceBackend(
         return inspectAssetBytes(entry.assetPath)
     }
 
+    override fun inspectInstalledModels(): List<InstalledAiModelInfo> {
+        val manifest = loadedManifest() ?: return emptyList()
+        return manifest.models.map { entry ->
+            val bytes = inspectAssetBytes(entry.assetPath)
+            val validSize = bytes != null && bytes >= TFLITE_MIN_HEADER_BYTES && bytes <= entry.maxBytes
+            InstalledAiModelInfo(
+                id = entry.id,
+                role = entry.role,
+                displayName = entry.displayName,
+                fileName = entry.fileName,
+                byteSize = bytes,
+                isInstalled = validSize && entry.hasConfiguredChecksum && hasValidTfliteMagic(entry.assetPath),
+                gpuOnly = entry.requiresGpuOnly,
+                scale = entry.scale,
+                modelNote = entry.modelNote
+            )
+        }
+    }
+
     override suspend fun loadWithDelegate(
         spec: AiModelSpec,
         delegate: AiDelegateType
@@ -78,10 +97,13 @@ class AndroidAiInferenceBackend(
         }
         val entry = manifestEntryForModelId(spec.id)
             ?: return AiBackendLoadResult.Unavailable(
-                reason = if (spec.id == AiModelId.FACE_DETAIL_RESTORE_FP16) {
-                    "Face Restore ML model is excluded; using classic filter"
-                } else {
-                    "Model not configured in models.json"
+                reason = when (spec.id) {
+                    AiModelId.FACE_DETAIL_RESTORE_FP16 ->
+                        "Face Restore ML model is excluded; using classic filter"
+                    AiModelId.DENOISE_ONLY_FP16 ->
+                        AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED
+                    else ->
+                        AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED
                 },
                 isAssetMissing = true
             )
@@ -94,6 +116,7 @@ class AndroidAiInferenceBackend(
     ): AiBackendLoadResult {
         val placeholderId = when (role) {
             AiModelRole.DEBLUR_DENOISE -> AiModelId.RESTORE_DEBLUR_DENOISE_FP16
+            AiModelRole.DENOISE -> AiModelId.DENOISE_ONLY_FP16
             AiModelRole.SUPER_RES_2X -> AiModelId.SUPER_RES_UPSCALE_FP16
             AiModelRole.SUBJECT_SEGMENTATION -> AiModelId.RESTORE_DEBLUR_DENOISE_FP16
         }
@@ -102,7 +125,7 @@ class AndroidAiInferenceBackend(
         }
         val entry = manifestEntryForRole(role)
             ?: return AiBackendLoadResult.Unavailable(
-                reason = "Model role ${role.id} not configured in models.json",
+                reason = AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED,
                 isAssetMissing = true
             )
         return loadEntryWithDelegate(placeholderId, entry, delegate)
@@ -118,6 +141,11 @@ class AndroidAiInferenceBackend(
         }
         if (delegate == AiDelegateType.GPU && !entry.supportsGpu) {
             return AiBackendLoadResult.Unavailable(reason = "${entry.displayName} disables GPU delegate")
+        }
+        if (delegate == AiDelegateType.CPU && entry.requiresGpuOnly) {
+            return AiBackendLoadResult.Unavailable(
+                reason = AiRuntimeManager.CLASSIC_MODEL_UNAVAILABLE_ON_PHONE
+            )
         }
 
         val byteSize = inspectAssetBytes(entry.assetPath)

@@ -9,18 +9,23 @@ import com.example.core.common.ErrorReason
  */
 enum class AiModelId(val assetKey: String, val displayName: String, val shortLabel: String) {
     RESTORE_DEBLUR_DENOISE_FP16(
-        assetKey = "models/pixeledge_restore_deblur_denoise_fp16.tflite",
-        displayName = "Deblur & Denoise FP16",
-        shortLabel = "NR/Deblur"
+        assetKey = "models/nafnet_fp16.tflite",
+        displayName = "Motion deblur (NAFNet-GoPro)",
+        shortLabel = "Motion deblur"
+    ),
+    DENOISE_ONLY_FP16(
+        assetKey = "models/denoise_not_installed.tflite",
+        displayName = "Denoise (Classic filter)",
+        shortLabel = "Denoise"
     ),
     SUPER_RES_UPSCALE_FP16(
-        assetKey = "models/pixeledge_superres_2x4x_fp16.tflite",
-        displayName = "Super-Resolution 2x/4x FP16",
+        assetKey = "models/realesr_general_x4v3.tflite",
+        displayName = "Super-Res (Real-ESRGAN x4v3)",
         shortLabel = "SR 2x/4x"
     ),
     FACE_DETAIL_RESTORE_FP16(
         assetKey = "models/pixeledge_face_detail_fp16.tflite",
-        displayName = "Face & Detail Restore FP16",
+        displayName = "Face & Detail Restore",
         shortLabel = "Face"
     )
 }
@@ -49,8 +54,8 @@ enum class AiRestoreMode(
     ),
     DEBLUR(
         id = "DEBLUR",
-        displayName = "Deblur",
-        shortLabel = "Deblur",
+        displayName = "Motion deblur",
+        shortLabel = "Motion deblur",
         modelId = AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
         scaleFactor = 1,
         shaderModeId = 1
@@ -59,7 +64,7 @@ enum class AiRestoreMode(
         id = "DENOISE",
         displayName = "Denoise",
         shortLabel = "Denoise",
-        modelId = AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
+        modelId = AiModelId.DENOISE_ONLY_FP16,
         scaleFactor = 1,
         shaderModeId = 2
     ),
@@ -124,6 +129,8 @@ data class AiModelSpec(
     val tileHaloPx: Int = 24,
     val supportsGpuDelegate: Boolean = true,
     val supportsNpuDelegate: Boolean = true,
+    val supportsCpuDelegate: Boolean = true,
+    val gpuOnly: Boolean = false,
     val sha256Prefix: String = ""
 ) {
     init {
@@ -131,6 +138,25 @@ data class AiModelSpec(
         require(tileSizePx >= 64) { "tileSizePx must be >= 64" }
         require(tileHaloPx in 4..(tileSizePx / 4)) { "tileHaloPx out of safe overlap bounds" }
     }
+}
+
+data class InstalledAiModelInfo(
+    val id: String,
+    val role: AiModelRole,
+    val displayName: String,
+    val fileName: String,
+    val byteSize: Long?,
+    val isInstalled: Boolean,
+    val gpuOnly: Boolean,
+    val scale: Int,
+    val modelNote: String = ""
+) {
+    val sizeMbLabel: String
+        get() {
+            val bytes = byteSize ?: return ""
+            val mb = bytes.toDouble() / (1024.0 * 1024.0)
+            return String.format(java.util.Locale.US, "%.1f MB", mb)
+        }
 }
 
 data class AiModelBudgetSnapshot(
@@ -303,30 +329,48 @@ class AiModelBudgetTracker(
  * Cumulative = 92 MB / 100 MB budget (8 MB safety headroom).
  */
 object AiModelRegistry {
-    const val PRIMARY_RESTORE_SLOT_BYTES: Long = 28L * AiModelBudgetTracker.BYTES_PER_MB
-    const val SUPER_RES_SLOT_BYTES: Long = 36L * AiModelBudgetTracker.BYTES_PER_MB
+    const val PRIMARY_RESTORE_SLOT_BYTES: Long = 40L * AiModelBudgetTracker.BYTES_PER_MB
+    const val DENOISE_SLOT_BYTES: Long = 8L * AiModelBudgetTracker.BYTES_PER_MB
+    const val SUPER_RES_SLOT_BYTES: Long = 12L * AiModelBudgetTracker.BYTES_PER_MB
     const val FACE_RESTORE_SLOT_BYTES: Long = 28L * AiModelBudgetTracker.BYTES_PER_MB
 
     val PRIMARY_RESTORE_SPEC = AiModelSpec(
         id = AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
-        version = 1,
+        version = 2,
         format = AiModelFormat.FP16_TFLITE,
         declaredMaxBytes = PRIMARY_RESTORE_SLOT_BYTES,
         tileSizePx = 256,
-        tileHaloPx = 24,
+        tileHaloPx = 32,
         supportsGpuDelegate = true,
-        supportsNpuDelegate = true
+        supportsNpuDelegate = false,
+        supportsCpuDelegate = false,
+        gpuOnly = true
+    )
+
+    val DENOISE_SPEC = AiModelSpec(
+        id = AiModelId.DENOISE_ONLY_FP16,
+        version = 1,
+        format = AiModelFormat.FP16_TFLITE,
+        declaredMaxBytes = DENOISE_SLOT_BYTES,
+        tileSizePx = 256,
+        tileHaloPx = 24,
+        supportsGpuDelegate = false,
+        supportsNpuDelegate = false,
+        supportsCpuDelegate = false,
+        gpuOnly = false
     )
 
     val SUPER_RES_SPEC = AiModelSpec(
         id = AiModelId.SUPER_RES_UPSCALE_FP16,
-        version = 1,
+        version = 2,
         format = AiModelFormat.FP16_TFLITE,
         declaredMaxBytes = SUPER_RES_SLOT_BYTES,
-        tileSizePx = 192,
-        tileHaloPx = 24,
+        tileSizePx = 128,
+        tileHaloPx = 16,
         supportsGpuDelegate = true,
-        supportsNpuDelegate = true
+        supportsNpuDelegate = false,
+        supportsCpuDelegate = true,
+        gpuOnly = false
     )
 
     val FACE_RESTORE_SPEC = AiModelSpec(
@@ -342,6 +386,7 @@ object AiModelRegistry {
 
     fun createDefaultBudgetTracker(): AiModelBudgetTracker = AiModelBudgetTracker().apply {
         registerSpec(PRIMARY_RESTORE_SPEC)
+        registerSpec(DENOISE_SPEC)
         registerSpec(SUPER_RES_SPEC)
         registerSpec(FACE_RESTORE_SPEC)
     }

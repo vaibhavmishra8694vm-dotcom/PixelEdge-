@@ -55,9 +55,9 @@ object ModelTensorCodec {
                 val v1 = ((norm.min + c1 * range) - norm.mean[1]) / norm.std[1]
                 val v2 = ((norm.min + c2 * range) - norm.mean[2]) / norm.std[2]
 
-                writeChannel(out, entry.layout, dstW, dstH, cCount, x, y, 0, sanitize(v0))
-                writeChannel(out, entry.layout, dstW, dstH, cCount, x, y, 1, sanitize(v1))
-                writeChannel(out, entry.layout, dstW, dstH, cCount, x, y, 2, sanitize(v2))
+                writeChannel(out, entry.inputLayout, dstW, dstH, cCount, x, y, 0, sanitize(v0))
+                writeChannel(out, entry.inputLayout, dstW, dstH, cCount, x, y, 1, sanitize(v1))
+                writeChannel(out, entry.inputLayout, dstW, dstH, cCount, x, y, 2, sanitize(v2))
             }
         }
         return out
@@ -135,17 +135,17 @@ object ModelTensorCodec {
                     val sx = x.coerceIn(0, outW - 1)
                     val sy = y.coerceIn(0, outH - 1)
                     Triple(
-                        readChannel(tensor, entry.layout, outW, outH, cCount, sx, sy, 0),
-                        readChannel(tensor, entry.layout, outW, outH, cCount, sx, sy, 1),
-                        readChannel(tensor, entry.layout, outW, outH, cCount, sx, sy, 2)
+                        readChannel(tensor, entry.outputLayout, outW, outH, cCount, sx, sy, 0),
+                        readChannel(tensor, entry.outputLayout, outW, outH, cCount, sx, sy, 1),
+                        readChannel(tensor, entry.outputLayout, outW, outH, cCount, sx, sy, 2)
                     )
                 } else {
                     val fx = if (targetWidth <= 1) 0f else (x.toFloat() / (targetWidth - 1)) * (outW - 1)
                     val fy = if (targetHeight <= 1) 0f else (y.toFloat() / (targetHeight - 1)) * (outH - 1)
                     Triple(
-                        sampleChannelBilinear(tensor, entry.layout, outW, outH, cCount, fx, fy, 0),
-                        sampleChannelBilinear(tensor, entry.layout, outW, outH, cCount, fx, fy, 1),
-                        sampleChannelBilinear(tensor, entry.layout, outW, outH, cCount, fx, fy, 2)
+                        sampleChannelBilinear(tensor, entry.outputLayout, outW, outH, cCount, fx, fy, 0),
+                        sampleChannelBilinear(tensor, entry.outputLayout, outW, outH, cCount, fx, fy, 1),
+                        sampleChannelBilinear(tensor, entry.outputLayout, outW, outH, cCount, fx, fy, 2)
                     )
                 }
 
@@ -184,7 +184,7 @@ object ModelTensorCodec {
         if (cCount == 1) {
             for (y in 0 until outH) {
                 for (x in 0 until outW) {
-                    val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0))
+                    val v = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, 0))
                     rawMap[y * outW + x] = v
                     if (v < minVal) minVal = v
                     if (v > maxVal) maxVal = v
@@ -204,8 +204,8 @@ object ModelTensorCodec {
             // 2-channel: treat channel 0 as background, channel 1 as foreground (2-class softmax)
             for (y in 0 until outH) {
                 for (x in 0 until outW) {
-                    val bg = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0))
-                    val fg = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 1))
+                    val bg = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, 0))
+                    val fg = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, 1))
                     rawMap[y * outW + x] = sigmoid(fg - bg)
                 }
             }
@@ -217,7 +217,7 @@ object ModelTensorCodec {
                 for (x in 0 until outW) {
                     var sum = 0f
                     for (c in 0 until cCount) {
-                        val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, c))
+                        val v = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, c))
                         if (v < -0.05f || v > 1.05f) {
                             looksLikeLogits = true
                             break
@@ -236,19 +236,19 @@ object ModelTensorCodec {
                     val bgProb = if (looksLikeLogits) {
                         var maxLogit = Float.NEGATIVE_INFINITY
                         for (c in 0 until cCount) {
-                            val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, c))
+                            val v = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, c))
                             if (v > maxLogit) maxLogit = v
                         }
                         var expSum = 0.0
                         for (c in 0 until cCount) {
-                            val v = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, c))
+                            val v = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, c))
                             expSum += exp((v - maxLogit).coerceIn(-30f, 0f).toDouble())
                         }
-                        val bgLogit = sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0))
+                        val bgLogit = sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, 0))
                         val bgExp = exp((bgLogit - maxLogit).coerceIn(-30f, 0f).toDouble())
                         (bgExp / expSum.coerceAtLeast(1e-9)).toFloat()
                     } else {
-                        sanitize(readChannel(tensor, entry.layout, outW, outH, cCount, x, y, 0)).coerceIn(0f, 1f)
+                        sanitize(readChannel(tensor, entry.outputLayout, outW, outH, cCount, x, y, 0)).coerceIn(0f, 1f)
                     }
                     rawMap[y * outW + x] = (1f - bgProb).coerceIn(0f, 1f)
                 }

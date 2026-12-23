@@ -168,7 +168,7 @@ class Phase1ToolsRestructureTest {
 
     @Test
     fun schemaVersionBumpedTo6AndOldV5RecipeStillLoads() {
-        assertEquals(7, EditGraph.CURRENT_SCHEMA_VERSION)
+        assertEquals(8, EditGraph.CURRENT_SCHEMA_VERSION)
 
         val base = EditGraph.defaultStudioGraph("content://photo/legacy_v5")
         val encoded = PxeRecipeCodec.encode(base)

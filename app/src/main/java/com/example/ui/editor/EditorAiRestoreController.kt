@@ -1,13 +1,17 @@
 package com.example.ui.editor
 
 import android.graphics.Bitmap
-import com.example.core.ai.AiDelegateType
-import com.example.core.ai.AiModelId
 import com.example.core.ai.AiRestorationParams
 import com.example.core.ai.AiRestoreMode
 import com.example.core.ai.AiRuntimeManager
 import com.example.core.ai.AiRuntimeStatus
 import com.example.core.ai.FloatRgbImage
+import com.example.core.ai.InstalledAiModelInfo
+import com.example.core.ai.RestoreBenchmarkEstimator
+import com.example.core.ai.RestoreCacheKey
+import com.example.core.ai.RestoreDerivedAssetStore
+import com.example.core.ai.RestoreMaskTileFilter
+import com.example.core.ai.RestoreUpscalePolicy
 import com.example.core.ai.TiledAiInferenceEngine
 import com.example.core.common.AppResult
 import com.example.core.common.MonotonicGeneration
@@ -15,7 +19,6 @@ import com.example.core.common.ResourceLeaseManager
 import com.example.core.graph.EditGraphHistoryManager
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
-import com.example.core.graph.NodeParamValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +33,8 @@ import java.util.Locale
 import kotlin.math.max
 
 /**
- * Manages lazy offline AI model lifecycle, tiled background restoration validation passes,
- * immediate unload on tool exit/cancellation, and fallback/budget UI state synchronization.
+ * Manages lazy offline AI model lifecycle, benchmark ETA confirmation, active-mask tile filtering,
+ * thermal safety pausing, derived asset caching, and honest engine labels.
  */
 internal class EditorAiRestoreController(
     private val scope: CoroutineScope,
@@ -41,35 +44,49 @@ internal class EditorAiRestoreController(
     private val historyManager: EditGraphHistoryManager,
     private val proxyBitmapLeases: ResourceLeaseManager<Bitmap>,
     private val aiRuntimeManager: AiRuntimeManager,
-    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit
+    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit,
+    private val restoreAssetStore: RestoreDerivedAssetStore? = null
 ) {
     private var runJob: Job? = null
     private var lifecycleJob: Job? = null
     private val runGeneration = MonotonicGeneration()
+    private var pendingRunSkipBenchmark: Boolean = false
 
     fun startObserving() {
+        refreshInstalledModels()
         scope.launch {
             aiRuntimeManager.state.collectLatest { snap ->
                 val badge = when (val st = snap.status) {
                     is AiRuntimeStatus.Ready -> if (st.isMlModel) st.activeDelegate.shortBadge else "CLASSIC"
                     is AiRuntimeStatus.Loading -> st.delegate.shortBadge
                     is AiRuntimeStatus.Error -> "ERR"
-                    AiRuntimeStatus.Idle -> stateStore.restoreAiRestoreEngineBadge()
+                    AiRuntimeStatus.Idle -> stateStore.restoreAiRestoreEngineBadge().takeIf { it != "DSP" } ?: "CLASSIC"
                 }
+                val usedMl = (snap.status as? AiRuntimeStatus.Ready)?.isMlModel == true
                 val notice = when (val st = snap.status) {
-                    is AiRuntimeStatus.Ready -> st.fallbackNotice ?: st.engineLabel
+                    is AiRuntimeStatus.Ready -> st.fallbackNotice ?: if (st.isMlModel) {
+                        "AI model: ${st.engineLabel}"
+                    } else {
+                        st.engineLabel
+                    }
                     is AiRuntimeStatus.Error -> st.message
                     else -> null
                 }
-                val budgetLabel = snap.budget.compactLabel()
-                val slotLabel = snap.budget.activeSlotLabel()
+                val installed = uiState.value.aiRestoreState.installedModels
+                val installedSummary = formatInstalledSummary(installed)
                 uiState.update { state ->
                     state.copy(
                         aiRestoreState = state.aiRestoreState.copy(
                             activeDelegateBadge = badge,
-                            budgetLabel = budgetLabel,
-                            activeModelSlotLabel = slotLabel,
-                            fallbackOrErrorMessage = if (stShowsError(snap.status)) notice else notice ?: state.aiRestoreState.fallbackOrErrorMessage,
+                            usedMlModel = usedMl,
+                            budgetLabel = installedSummary,
+                            activeModelSlotLabel = installedSummary,
+                            engineDisplayLabel = if (usedMl) (snap.status as AiRuntimeStatus.Ready).engineLabel else "",
+                            fallbackOrErrorMessage = if (snap.status is AiRuntimeStatus.Error) {
+                                notice
+                            } else {
+                                notice ?: state.aiRestoreState.fallbackOrErrorMessage
+                            },
                             isError = snap.status is AiRuntimeStatus.Error,
                             isModelLoaded = snap.status is AiRuntimeStatus.Ready
                         )
@@ -79,16 +96,47 @@ internal class EditorAiRestoreController(
         }
     }
 
-    private fun stShowsError(status: AiRuntimeStatus): Boolean = status is AiRuntimeStatus.Error
+    private fun refreshInstalledModels() {
+        scope.launch(Dispatchers.IO) {
+            val models = runCatching { aiRuntimeManager.inspectInstalledModels() }.getOrDefault(emptyList())
+            val summary = formatInstalledSummary(models)
+            val missingCache = checkCacheMissingForActiveNode()
+            uiState.update { state ->
+                state.copy(
+                    aiRestoreState = state.aiRestoreState.copy(
+                        installedModels = models,
+                        budgetLabel = summary,
+                        activeModelSlotLabel = summary,
+                        isCacheMissing = missingCache
+                    )
+                )
+            }
+        }
+    }
 
     fun onAiRestoreToolEntered() {
-        val targetMode = findOrNullAiNode()
-            ?.let { AiRestorationParams.fromNode(it).mode }
+        refreshInstalledModels()
+        val node = findOrNullAiNode()
+        val targetMode = node?.let { AiRestorationParams.fromNode(it).mode }
             ?: stateStore.restoreAiRestoreMode()
+        val missingCache = node?.let { isCacheMissingForNode(it) } ?: false
+        uiState.update { state ->
+            state.copy(
+                aiRestoreState = state.aiRestoreState.copy(
+                    isCacheMissing = missingCache,
+                    targetResolutionLabel = computeTargetResolutionLabel(targetMode),
+                    isUpscaleCappedTo24Mp = isUpscaleCapped(targetMode)
+                )
+            )
+        }
         switchActiveModelAsync(targetMode)
     }
 
     fun onAiRestoreToolExited() {
+        pendingRunSkipBenchmark = false
+        uiState.update { state ->
+            state.copy(aiRestoreState = state.aiRestoreState.copy(pendingBenchmarkEtaText = null))
+        }
         cancelRunningPass(unloadAfter = true)
     }
 
@@ -96,7 +144,12 @@ internal class EditorAiRestoreController(
         val node = findOrNullAiNode() ?: return
         val current = AiRestorationParams.fromNode(node)
         val targetStrength = if (current.strength < 0.05f) AiRestorationParams.AUTO_STRENGTH else current.strength
-        val updated = AiRestorationParams.presetForMode(mode, strength = targetStrength)
+        val updated = AiRestorationParams.presetForMode(mode, strength = targetStrength).copy(
+            assetKey = "",
+            modelSha256 = "",
+            engineLabel = "",
+            usedMlModel = false
+        )
         stateStore.saveAiRestoreMode(mode)
         stateStore.saveAiRestoreScaleFactor(updated.scaleFactor)
         stateStore.saveAiRestoreBlend(updated.blend)
@@ -104,11 +157,15 @@ internal class EditorAiRestoreController(
             state.copy(
                 aiRestoreState = state.aiRestoreState.copy(
                     activeScaleFactor = updated.scaleFactor,
-                    targetResolutionLabel = computeTargetResolutionLabel(mode)
+                    targetResolutionLabel = computeTargetResolutionLabel(mode),
+                    isUpscaleCappedTo24Mp = isUpscaleCapped(mode),
+                    isCacheMissing = false,
+                    isThermalPaused = false,
+                    pendingBenchmarkEtaText = null
                 )
             )
         }
-        commitAiParams(node.id, updated, "AI Restore: ${mode.displayName}")
+        commitAiParams(node.id, updated, "Restore: ${mode.displayName}")
         switchActiveModelAsync(mode)
     }
 
@@ -117,21 +174,32 @@ internal class EditorAiRestoreController(
         lifecycleJob = scope.launch {
             when (val res = aiRuntimeManager.ensureLoaded(mode.modelId)) {
                 is AppResult.Success -> {
-                    val badge = if (res.data.isMlModel) res.data.delegate.shortBadge else "CLASSIC"
-                    val statusLabel = if (res.data.isMlModel) res.data.engineDisplayName else AiRuntimeManager.CLASSIC_FALLBACK_LABEL
-                    val budgetSnap = aiRuntimeManager.budgetTracker.snapshot()
+                    val usedMl = res.data.isMlModel
+                    val badge = if (usedMl) res.data.delegate.shortBadge else "CLASSIC"
+                    val statusLabel = if (usedMl) {
+                        "AI model: ${res.data.engineDisplayName}"
+                    } else {
+                        aiRuntimeManager.state.value.status.let { st ->
+                            (st as? AiRuntimeStatus.Ready)?.fallbackNotice
+                                ?: honestFallbackForMode(mode)
+                        }
+                    }
                     stateStore.saveAiRestoreEngineBadge(badge)
+                    val summary = formatInstalledSummary(uiState.value.aiRestoreState.installedModels)
                     uiState.update { state ->
                         state.copy(
                             aiRestoreState = state.aiRestoreState.copy(
                                 activeDelegateBadge = badge,
+                                usedMlModel = usedMl,
+                                engineDisplayLabel = if (usedMl) res.data.engineDisplayName else "",
                                 fallbackOrErrorMessage = statusLabel,
                                 isModelLoaded = true,
                                 isError = false,
-                                budgetLabel = budgetSnap.compactLabel(),
-                                activeModelSlotLabel = budgetSnap.activeSlotLabel(),
+                                budgetLabel = summary,
+                                activeModelSlotLabel = summary,
                                 activeScaleFactor = mode.scaleFactor,
-                                targetResolutionLabel = computeTargetResolutionLabel(mode)
+                                targetResolutionLabel = computeTargetResolutionLabel(mode),
+                                isUpscaleCappedTo24Mp = isUpscaleCapped(mode)
                             )
                         )
                     }
@@ -141,6 +209,7 @@ internal class EditorAiRestoreController(
                         state.copy(
                             aiRestoreState = state.aiRestoreState.copy(
                                 isError = true,
+                                usedMlModel = false,
                                 fallbackOrErrorMessage = res.message,
                                 isModelLoaded = false
                             )
@@ -156,15 +225,31 @@ internal class EditorAiRestoreController(
         val node = findOrNullAiNode() ?: return
         val current = AiRestorationParams.fromNode(node)
         val updated = current.copy(bypassed = !current.bypassed)
-        commitAiParams(node.id, updated, if (updated.bypassed) "Bypass AI Restore" else "Enable AI Restore")
+        commitAiParams(node.id, updated, if (updated.bypassed) "Bypass Restore" else "Enable Restore")
     }
 
-    /**
-     * Runs a structured, cancellable tiled restoration pass over a bounded proxy sample on a
-     * background dispatcher, commits non-destructive [AiRestorationParams] when active, and keeps
-     * live GPU preview / full-res export strictly 1:1 with zero seams or main-thread stalls.
-     */
-    fun runRestorationPass() {
+    fun confirmPendingRestoreRun() {
+        uiState.update { state ->
+            state.copy(aiRestoreState = state.aiRestoreState.copy(pendingBenchmarkEtaText = null))
+        }
+        pendingRunSkipBenchmark = true
+        runRestorationPass(skipBenchmarkPrompt = true)
+    }
+
+    fun dismissPendingRestoreRun() {
+        pendingRunSkipBenchmark = false
+        uiState.update { state ->
+            state.copy(
+                aiRestoreState = state.aiRestoreState.copy(
+                    pendingBenchmarkEtaText = null,
+                    isRunning = false,
+                    progress = 0f
+                )
+            )
+        }
+    }
+
+    fun runRestorationPass(skipBenchmarkPrompt: Boolean = false) {
         val node = findOrNullAiNode() ?: return
         val currentParams = AiRestorationParams.fromNode(node)
         val activeParams = if (currentParams.strength < 0.05f || currentParams.bypassed) {
@@ -173,6 +258,8 @@ internal class EditorAiRestoreController(
             currentParams
         }
         val gen = runGeneration.advance()
+        val bypassPrompt = skipBenchmarkPrompt || pendingRunSkipBenchmark
+        pendingRunSkipBenchmark = false
         runJob?.cancel()
         runJob = scope.launch {
             uiState.update { state ->
@@ -183,6 +270,9 @@ internal class EditorAiRestoreController(
                         completedTiles = 0,
                         totalTiles = 0,
                         isError = false,
+                        isThermalPaused = false,
+                        isCacheMissing = false,
+                        pendingBenchmarkEtaText = null,
                         fallbackOrErrorMessage = null
                     )
                 )
@@ -212,13 +302,14 @@ internal class EditorAiRestoreController(
 
                 val tuning = aiRuntimeManager.currentExecutionTuning(activeParams.mode)
                 if (tuning.shouldAbortForThermalSafety) {
-                    val msg = tuning.thermalNotice ?: "Device too hot — AI paused for safety"
+                    val msg = tuning.thermalNotice ?: "Device is getting hot — paused Restore to protect your phone."
                     if (runGeneration.isCurrent(gen)) {
                         uiState.update { state ->
                             state.copy(
                                 aiRestoreState = state.aiRestoreState.copy(
                                     isRunning = false,
                                     progress = 0f,
+                                    isThermalPaused = true,
                                     isError = true,
                                     fallbackOrErrorMessage = msg
                                 )
@@ -238,9 +329,7 @@ internal class EditorAiRestoreController(
                 val sampleImage = try {
                     val bmp = lease?.value
                     if (bmp != null && !bmp.isRecycled) {
-                        withContext(Dispatchers.Default) {
-                            downsampleToFloatRgb(bmp, sampleCap)
-                        }
+                        withContext(Dispatchers.Default) { downsampleToFloatRgb(bmp, sampleCap) }
                     } else {
                         null
                     }
@@ -248,9 +337,59 @@ internal class EditorAiRestoreController(
                     if (lease != null) proxyBitmapLeases.releaseLease(lease)
                 }
 
-                val stats = if (sampleImage != null) {
+                val maskBounds = RestoreMaskTileFilter.computeActiveBounds(node.effectiveMaskStack())
+                val maskPredicate = sampleImage?.let {
+                    RestoreMaskTileFilter.predicateForBounds(maskBounds, it.width, it.height)
+                }
+
+                // Benchmark first tile before a long multi-tile pass and ask to continue if ETA is high.
+                if (sampleImage != null && !bypassPrompt) {
+                    val plannedTiles = TiledAiInferenceEngine.planTiles(
+                        imageWidth = sampleImage.width,
+                        imageHeight = sampleImage.height,
+                        tileCoreSize = tuning.tileCoreSizePx,
+                        haloPx = tuning.haloPx
+                    )
+                    val tilesToProcess = if (maskPredicate != null) {
+                        plannedTiles.count { maskPredicate(it) }
+                    } else {
+                        plannedTiles.size
+                    }
+                    if (tilesToProcess > 1) {
+                        val oneTileMs = withContext(Dispatchers.Default) {
+                            TiledAiInferenceEngine.benchmarkSingleTile(
+                                source = sampleImage,
+                                params = activeParams,
+                                handle = handle,
+                                tileCoreSize = tuning.tileCoreSizePx,
+                                haloPx = tuning.haloPx
+                            )
+                        }
+                        val etaMs = RestoreBenchmarkEstimator.estimateDurationMs(
+                            singleTileMs = oneTileMs,
+                            totalTilesToRun = tilesToProcess,
+                            interTileCooldownMs = tuning.interTileCooldownMs
+                        )
+                        if (RestoreBenchmarkEstimator.shouldPromptForBenchmark(etaMs, tilesToProcess)) {
+                            if (runGeneration.isCurrent(gen)) {
+                                uiState.update { state ->
+                                    state.copy(
+                                        aiRestoreState = state.aiRestoreState.copy(
+                                            isRunning = false,
+                                            progress = 0f,
+                                            pendingBenchmarkEtaText = RestoreBenchmarkEstimator.formatEtaPrompt(etaMs)
+                                        )
+                                    )
+                                }
+                            }
+                            return@launch
+                        }
+                    }
+                }
+
+                val runResult = if (sampleImage != null) {
                     withContext(Dispatchers.Default) {
-                        val (_, tileStats) = TiledAiInferenceEngine.executeForMode(
+                        TiledAiInferenceEngine.executeForMode(
                             source = sampleImage,
                             params = activeParams,
                             handle = handle,
@@ -258,6 +397,8 @@ internal class EditorAiRestoreController(
                             haloPx = tuning.haloPx,
                             maxOutputEdgePx = MAX_UPSCALE_PROXY_EDGE_PX,
                             interTileCooldownMs = tuning.interTileCooldownMs,
+                            tileMaskPredicate = maskPredicate,
+                            thermalCheckProvider = { aiRuntimeManager.currentThermalState() },
                             onProgress = { done, total ->
                                 if (runGeneration.isCurrent(gen)) {
                                     val frac = done.toFloat() / total.coerceAtLeast(1).toFloat()
@@ -267,14 +408,13 @@ internal class EditorAiRestoreController(
                                                 progress = frac.coerceIn(0.05f, 0.98f),
                                                 completedTiles = done,
                                                 totalTiles = total,
-                                                activeDelegateBadge = handle.delegate.shortBadge
+                                                activeDelegateBadge = if (handle.isMlModel) handle.delegate.shortBadge else "CLASSIC"
                                             )
                                         )
                                     }
                                 }
                             }
                         )
-                        tileStats
                     }
                 } else {
                     null
@@ -282,33 +422,89 @@ internal class EditorAiRestoreController(
 
                 if (!runGeneration.isCurrent(gen)) return@launch
 
+                val outputImage = runResult?.first
+                val stats = runResult?.second
+                if (stats?.abortedForThermal == true) {
+                    val msg = stats.thermalNotice ?: "Device is getting hot — stopped Restore to protect your phone."
+                    uiState.update { state ->
+                        state.copy(
+                            aiRestoreState = state.aiRestoreState.copy(
+                                isRunning = false,
+                                progress = 0f,
+                                isThermalPaused = true,
+                                isError = true,
+                                fallbackOrErrorMessage = msg
+                            )
+                        )
+                    }
+                    effects.emit(EditorEffect.ShowMessage(msg))
+                    return@launch
+                }
+
                 val usedMl = stats?.usedMlModel ?: handle.isMlModel
                 val badge = if (usedMl) handle.delegate.shortBadge else "CLASSIC"
-                val engineLabel = stats?.engineLabel ?: handle.engineDisplayName
-                commitAiParams(node.id, activeParams, "Restore (${activeParams.mode.displayName})")
+                val modelSha = aiRuntimeManager.modelShaFor(activeParams.mode.modelId)
+                val engineLabel = if (usedMl) {
+                    "AI model: ${stats?.engineLabel ?: handle.engineDisplayName}"
+                } else {
+                    (aiRuntimeManager.state.value.status as? AiRuntimeStatus.Ready)?.fallbackNotice
+                        ?: honestFallbackForMode(activeParams.mode)
+                }
+
+                var storedAssetKey = ""
+                if (outputImage != null && restoreAssetStore != null) {
+                    val ready = uiState.value.canvasState as? EditorCanvasState.Ready
+                    val srcFingerprint = "${uiState.value.uriString}:${ready?.descriptor?.width ?: 0}x${ready?.descriptor?.height ?: 0}"
+                    val maskHash = RestoreCacheKey.hashMaskStack(node.effectiveMaskStack())
+                    val cacheKey = RestoreCacheKey.compute(
+                        sourceFingerprint = srcFingerprint,
+                        modelSha256 = modelSha,
+                        mode = activeParams.mode,
+                        scaleFactor = activeParams.effectiveScaleFactor(),
+                        maskHash = maskHash
+                    )
+                    withContext(Dispatchers.IO) {
+                        restoreAssetStore.writeImage(
+                            key = cacheKey,
+                            image = outputImage,
+                            scaleFactor = activeParams.effectiveScaleFactor(),
+                            usedMlModel = usedMl,
+                            engineLabel = engineLabel
+                        ).onSuccess { storedAssetKey = cacheKey }
+                    }
+                }
+
+                val committedParams = activeParams.copy(
+                    assetKey = storedAssetKey,
+                    modelSha256 = modelSha,
+                    engineLabel = engineLabel,
+                    usedMlModel = usedMl
+                )
+                commitAiParams(node.id, committedParams, "Restore (${activeParams.mode.displayName})")
                 stateStore.saveAiRestoreMode(activeParams.mode)
                 stateStore.saveAiRestoreScaleFactor(activeParams.scaleFactor)
                 stateStore.saveAiRestoreBlend(activeParams.blend)
                 stateStore.saveAiRestoreEngineBadge(badge)
 
-                val budgetSnap = aiRuntimeManager.budgetTracker.snapshot()
                 val targetRes = computeTargetResolutionLabel(activeParams.mode)
-                val fallbackNote = when {
-                    tuning.thermalNotice != null -> tuning.thermalNotice
-                    !usedMl -> AiRuntimeManager.CLASSIC_FALLBACK_LABEL
-                    else -> engineLabel
-                }
+                val summary = formatInstalledSummary(uiState.value.aiRestoreState.installedModels)
+                val statusNote = tuning.thermalNotice ?: engineLabel
                 uiState.update { state ->
                     state.copy(
                         aiRestoreState = state.aiRestoreState.copy(
                             isRunning = false,
                             progress = 1f,
+                            usedMlModel = usedMl,
+                            engineDisplayLabel = if (usedMl) (stats?.engineLabel ?: handle.engineDisplayName) else "",
                             activeDelegateBadge = badge,
-                            budgetLabel = budgetSnap.compactLabel(),
-                            activeModelSlotLabel = budgetSnap.activeSlotLabel(),
+                            budgetLabel = summary,
+                            activeModelSlotLabel = summary,
                             activeScaleFactor = activeParams.effectiveScaleFactor(),
                             targetResolutionLabel = targetRes,
-                            fallbackOrErrorMessage = fallbackNote,
+                            isUpscaleCappedTo24Mp = isUpscaleCapped(activeParams.mode),
+                            isCacheMissing = false,
+                            isThermalPaused = false,
+                            fallbackOrErrorMessage = statusNote,
                             isError = false,
                             lastSummary = String.format(
                                 Locale.US,
@@ -319,12 +515,14 @@ internal class EditorAiRestoreController(
                         )
                     )
                 }
-                val tileNote = stats?.let { " (${it.processedTiles} tiles)" } ?: ""
+                val tileNote = stats?.let {
+                    if (it.skippedTiles > 0) " (${it.processedTiles}/${it.totalTiles} masked tiles)"
+                    else " (${it.processedTiles} tiles)"
+                } ?: ""
                 val resNote = targetRes?.let { " • $it" } ?: ""
-                val toastEngine = if (usedMl) "$engineLabel ($badge)" else AiRuntimeManager.CLASSIC_FALLBACK_LABEL
                 effects.emit(
                     EditorEffect.ShowMessage(
-                        "${activeParams.mode.displayName} applied via $toastEngine$resNote$tileNote"
+                        "${activeParams.mode.displayName} applied via $engineLabel$resNote$tileNote"
                     )
                 )
             } catch (_: CancellationException) {
@@ -334,7 +532,7 @@ internal class EditorAiRestoreController(
                             aiRestoreState = state.aiRestoreState.copy(
                                 isRunning = false,
                                 progress = 0f,
-                                fallbackOrErrorMessage = "AI Restore cancelled"
+                                fallbackOrErrorMessage = "Restore cancelled"
                             )
                         )
                     }
@@ -349,15 +547,16 @@ internal class EditorAiRestoreController(
                                 progress = 0f,
                                 isError = true,
                                 isModelLoaded = false,
+                                usedMlModel = false,
                                 fallbackOrErrorMessage = "Low memory — released AI buffers safely"
                             )
                         )
                     }
-                    effects.emit(EditorEffect.ShowMessage("Insufficient memory for AI pass; buffers released."))
+                    effects.emit(EditorEffect.ShowMessage("Insufficient memory for Restore; buffers released."))
                 }
             } catch (t: Throwable) {
                 if (runGeneration.isCurrent(gen)) {
-                    val msg = t.message ?: "AI Restore failed safely"
+                    val msg = t.message ?: "Restore failed safely"
                     uiState.update { state ->
                         state.copy(
                             aiRestoreState = state.aiRestoreState.copy(
@@ -384,14 +583,13 @@ internal class EditorAiRestoreController(
             state.copy(
                 aiRestoreState = state.aiRestoreState.copy(
                     isRunning = false,
-                    progress = 0f
+                    progress = 0f,
+                    pendingBenchmarkEtaText = null
                 )
             )
         }
         if (unloadAfter) {
-            scope.launch {
-                aiRuntimeManager.unload("tool_exit_or_cancel")
-            }
+            scope.launch { aiRuntimeManager.unload("tool_exit_or_cancel") }
         }
     }
 
@@ -402,6 +600,32 @@ internal class EditorAiRestoreController(
     fun releaseOnDestroy() {
         cancelRunningPass(unloadAfter = false)
         aiRuntimeManager.releaseImmediatelyForTeardown()
+    }
+
+    private fun checkCacheMissingForActiveNode(): Boolean {
+        val node = findOrNullAiNode() ?: return false
+        return isCacheMissingForNode(node)
+    }
+
+    private fun isCacheMissingForNode(node: com.example.core.graph.EditNode): Boolean {
+        val store = restoreAssetStore ?: return false
+        val params = AiRestorationParams.fromNode(node)
+        if (params.assetKey.isBlank() || params.isNeutral()) return false
+        return !store.exists(params.assetKey)
+    }
+
+    private fun honestFallbackForMode(mode: AiRestoreMode): String = when (mode) {
+        AiRestoreMode.DENOISE -> AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED
+        AiRestoreMode.DEBLUR, AiRestoreMode.BALANCED -> AiRuntimeManager.CLASSIC_MODEL_UNAVAILABLE_ON_PHONE
+        else -> AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+    }
+
+    private fun formatInstalledSummary(models: List<InstalledAiModelInfo>): String {
+        val restoreModels = models.filter { it.isInstalled && it.role != com.example.core.ai.AiModelRole.SUBJECT_SEGMENTATION }
+        if (restoreModels.isEmpty()) return ""
+        return restoreModels.joinToString(" • ") { m ->
+            if (m.sizeMbLabel.isNotBlank()) "${m.displayName} (${m.sizeMbLabel})" else m.displayName
+        }
     }
 
     private fun findOrNullAiNode() = historyManager.state().currentGraph.let { graph ->
@@ -460,14 +684,26 @@ internal class EditorAiRestoreController(
     private fun computeTargetResolutionLabel(mode: AiRestoreMode): String? {
         if (!mode.isUpscale) return null
         val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return "${mode.scaleFactor}x"
-        val srcW = ready.descriptor.width.coerceAtLeast(1)
-        val srcH = ready.descriptor.height.coerceAtLeast(1)
-        val maxEdge = max(srcW, srcH)
-        val scale = (TiledAiInferenceEngine.MAX_UPSCALE_OUTPUT_EDGE_PX.toFloat() / maxEdge.toFloat())
-            .coerceIn(1f, mode.scaleFactor.toFloat())
-        val outW = (srcW * scale).toInt().coerceAtLeast(srcW)
-        val outH = (srcH * scale).toInt().coerceAtLeast(srcH)
-        return "${outW}×${outH}"
+        val plan = RestoreUpscalePolicy.computePlan(
+            sourceWidth = ready.descriptor.width,
+            sourceHeight = ready.descriptor.height,
+            requestedScale = mode.scaleFactor
+        )
+        return if (plan.wasCapped) {
+            "${plan.resolutionLabel} (${plan.effectiveScaleLabel} max)"
+        } else {
+            plan.resolutionLabel
+        }
+    }
+
+    private fun isUpscaleCapped(mode: AiRestoreMode): Boolean {
+        if (!mode.isUpscale) return false
+        val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return false
+        return RestoreUpscalePolicy.computePlan(
+            sourceWidth = ready.descriptor.width,
+            sourceHeight = ready.descriptor.height,
+            requestedScale = mode.scaleFactor
+        ).wasCapped
     }
 
     companion object {

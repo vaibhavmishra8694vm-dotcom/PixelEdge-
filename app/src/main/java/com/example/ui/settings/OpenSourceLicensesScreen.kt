@@ -161,6 +161,27 @@ object OpenSourceLicenseCatalog {
             assetPath = "licenses/mlkit_face_detection_LICENSE.txt"
         ),
         OpenSourceLicenseEntry(
+            id = "nafnet_gopro_width32",
+            title = "NAFNet-GoPro-width32 (Motion deblur)",
+            licenseBadge = "MIT / Apache 2.0",
+            category = LicenseCategory.ML_MODEL,
+            assetPath = "licenses/nafnet_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
+            id = "gopro_dataset_cc_by_4",
+            title = "GOPRO_Large Dataset (Nah et al., CVPR 2017)",
+            licenseBadge = "CC BY 4.0",
+            category = LicenseCategory.ML_MODEL,
+            assetPath = "licenses/gopro_dataset_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
+            id = "real_esrgan_x4v3",
+            title = "Real-ESRGAN General x4v3 (Super-Res)",
+            licenseBadge = "BSD 3-Clause",
+            category = LicenseCategory.ML_MODEL,
+            assetPath = "licenses/real_esrgan_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
             id = "litert",
             title = "LiteRT (TensorFlow Lite Runtime)",
             licenseBadge = "Apache 2.0",

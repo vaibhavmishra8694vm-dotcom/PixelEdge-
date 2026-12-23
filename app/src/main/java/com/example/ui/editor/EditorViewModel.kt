@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.core.ai.AiRestoreMode
 import com.example.core.ai.AiRuntimeManager
+import com.example.core.ai.RestoreDerivedAssetStore
 import com.example.core.common.ResourceLeaseManager
 import com.example.core.gpu.GpuRenderTelemetry
 import com.example.R
@@ -89,7 +90,8 @@ class EditorViewModel(
     hardwareProfileInspector: HardwareProfileInspector,
     aiRuntimeManager: AiRuntimeManager,
     val memoryPressureEvents: SharedFlow<Int>,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    restoreDerivedAssetStore: RestoreDerivedAssetStore? = null
 ) : ViewModel() {
 
     private val stateStore = EditorSavedStateStore(savedStateHandle)
@@ -157,9 +159,9 @@ class EditorViewModel(
             showTelemetryHud = stateStore.restoreShowTelemetryHud(),
             showCurveMiniGraph = stateStore.restoreShowCurveMiniGraph(),
             aiRestoreState = AiRestoreSessionState(
-                activeDelegateBadge = stateStore.restoreAiRestoreEngineBadge(),
-                budgetLabel = aiRuntimeManager.budgetTracker.snapshot().compactLabel(),
-                activeModelSlotLabel = aiRuntimeManager.budgetTracker.snapshot().activeSlotLabel(),
+                activeDelegateBadge = stateStore.restoreAiRestoreEngineBadge().takeIf { it != "DSP" } ?: "CLASSIC",
+                budgetLabel = "",
+                activeModelSlotLabel = "",
                 activeScaleFactor = stateStore.restoreAiRestoreScaleFactor()
             )
         )
@@ -264,7 +266,8 @@ class EditorViewModel(
         historyManager = historyManager,
         proxyBitmapLeases = proxyBitmapLeases,
         aiRuntimeManager = aiRuntimeManager,
-        syncHistoryToUiState = ::syncHistoryToUiState
+        syncHistoryToUiState = ::syncHistoryToUiState,
+        restoreAssetStore = restoreDerivedAssetStore
     )
 
     private val opticsController = EditorOpticsController(
@@ -1023,6 +1026,8 @@ class EditorViewModel(
 
     fun selectAiRestoreMode(mode: AiRestoreMode) = aiRestoreController.selectMode(mode)
     fun runAiRestorePass() = aiRestoreController.runRestorationPass()
+    fun confirmAiRestoreBenchmarkRun() = aiRestoreController.confirmPendingRestoreRun()
+    fun dismissAiRestoreBenchmarkRun() = aiRestoreController.dismissPendingRestoreRun()
     fun cancelAiRestorePass() = aiRestoreController.cancelRunningPass(unloadAfter = false)
     fun toggleAiRestoreBypass() = aiRestoreController.toggleBypass()
 
@@ -1196,7 +1201,8 @@ class EditorViewModel(
             presetDocumentStorage: PresetDocumentStorage,
             hardwareProfileInspector: HardwareProfileInspector,
             aiRuntimeManager: AiRuntimeManager,
-            memoryPressureEvents: SharedFlow<Int>
+            memoryPressureEvents: SharedFlow<Int>,
+            restoreDerivedAssetStore: RestoreDerivedAssetStore? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
@@ -1213,7 +1219,8 @@ class EditorViewModel(
                     hardwareProfileInspector = hardwareProfileInspector,
                     aiRuntimeManager = aiRuntimeManager,
                     memoryPressureEvents = memoryPressureEvents,
-                    savedStateHandle = extras.createSavedStateHandle()
+                    savedStateHandle = extras.createSavedStateHandle(),
+                    restoreDerivedAssetStore = restoreDerivedAssetStore
                 ) as T
         }
     }

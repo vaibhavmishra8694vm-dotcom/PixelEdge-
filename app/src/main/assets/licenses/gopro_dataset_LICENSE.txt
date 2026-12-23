@@ -1,0 +1,24 @@
+GoPro_Large Dataset Attribution (CC BY 4.0)
+===========================================
+
+Dataset: GOPRO_Large (Deep Multi-Scale Convolutional Neural Network for Dynamic Scene Deblurring)
+Authors: Seungjun Nah, Tae Hyun Kim, Kyoung Mu Lee (CVPR 2017)
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+Dataset Page: https://seungjunnah.github.io/Datasets/gopro.html
+
+Usage in PixelEdge:
+The bundled Motion deblur model (NAFNet-GoPro-width32, nafnet_fp16.tflite) was trained on
+the GOPRO_Large dataset for motion deblurring (not out-of-focus/defocus blur).
+
+Citation:
+@InProceedings{Nah_2017_CVPR,
+  author = {Nah, Seungjun and Kim, Tae Hyun and Lee, Kyoung Mu},
+  title = {Deep Multi-Scale Convolutional Neural Network for Dynamic Scene Deblurring},
+  booktitle = {The IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  month = {July},
+  year = {2017}
+}
+
+No changes were made to the dataset license. Commercial use is permitted under CC BY 4.0
+with proper attribution.

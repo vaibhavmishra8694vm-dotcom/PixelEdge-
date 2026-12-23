@@ -18,6 +18,9 @@ class CacheDirectoryManager(
     val decodeScratchDir: File
         get() = File(context.cacheDir, AppConstants.DECODE_SCRATCH_CACHE_DIR).apply { mkdirs() }
 
+    val restoreCacheDir: File
+        get() = File(context.cacheDir, AppConstants.RESTORE_CACHE_DIR).apply { mkdirs() }
+
     suspend fun inspectStorageReport(lastCleanedMillis: Long = 0L): StorageCacheReport =
         withContext(dispatchers.io) {
             inspectReportSync(lastCleanedMillis)
@@ -53,13 +56,14 @@ class CacheDirectoryManager(
 
         if (scope == CacheCleanupScope.TEMP_AND_SCRATCH_ONLY || scope == CacheCleanupScope.ALL_RECLAIMABLE) {
             val (rScratch, sScratch) = CacheSafetyPolicy.cleanChildrenSafely(decodeScratchDir, context.cacheDir)
+            val (rRestore, sRestore) = CacheSafetyPolicy.cleanChildrenSafely(restoreCacheDir, context.cacheDir)
             val (rOrphan, sOrphan) = CacheSafetyPolicy.cleanOrphanedRootTempFiles(
                 cacheRootDir = context.cacheDir,
-                excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir),
+                excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir, restoreCacheDir),
                 minAgeMillis = 0L
             )
-            removedCount += rScratch + rOrphan
-            skippedProtected += sScratch + sOrphan
+            removedCount += rScratch + rRestore + rOrphan
+            skippedProtected += sScratch + sRestore + sOrphan
         }
 
         val after = inspectReportSync(lastCleanedMillis = cleanedAtMillis)
@@ -78,7 +82,7 @@ class CacheDirectoryManager(
         val now = System.currentTimeMillis()
         val (rOrphan, _) = CacheSafetyPolicy.cleanOrphanedRootTempFiles(
             cacheRootDir = context.cacheDir,
-            excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir),
+            excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir, restoreCacheDir),
             minAgeMillis = maxAgeMillis,
             nowMillis = now
         )
@@ -100,7 +104,14 @@ class CacheDirectoryManager(
                 }
             }
         }
-        rOrphan + rScratch
+        val rRestore = com.example.core.ai.RestoreDerivedAssetStore(context.cacheDir)
+            .pruneOrphans(activeKeys = emptySet(), maxAgeMs = maxAgeMillis, nowMs = now)
+        rOrphan + rScratch + rRestore
+    }
+
+    suspend fun pruneOrphanedRestoreAssets(activeKeys: Set<String>): Int = withContext(dispatchers.io) {
+        com.example.core.ai.RestoreDerivedAssetStore(context.cacheDir)
+            .pruneOrphans(activeKeys = activeKeys)
     }
 
     private fun inspectReportSync(lastCleanedMillis: Long): StorageCacheReport {
@@ -115,7 +126,8 @@ class CacheDirectoryManager(
             thumbnailCacheDir = thumbnailCacheDir,
             decodeScratchDir = decodeScratchDir,
             databaseFiles = dbFiles,
-            lastCleanedMillis = lastCleanedMillis
+            lastCleanedMillis = lastCleanedMillis,
+            restoreCacheDir = restoreCacheDir
         )
     }
 }

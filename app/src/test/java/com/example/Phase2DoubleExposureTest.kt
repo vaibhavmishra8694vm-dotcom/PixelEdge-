@@ -211,7 +211,7 @@ class Phase2DoubleExposureTest {
 
         val json = PxeRecipeCodec.encode(graph)
         val decoded = PxeRecipeCodec.decode(json) as com.example.core.common.AppResult.Success
-        assertEquals(7, decoded.data.schemaVersion)
+        assertEquals(8, decoded.data.schemaVersion)
         val outNode = decoded.data.graph.nodes.single()
         assertEquals(EditNodeKind.DOUBLE_EXPOSURE, outNode.kind)
         assertEquals(BlendMode.MULTIPLY, outNode.blendMode)

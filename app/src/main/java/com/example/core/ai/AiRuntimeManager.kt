@@ -87,6 +87,11 @@ interface AiInferenceBackend {
     fun loadedManifest(): AiModelManifest? = null
 
     /**
+     * Returns real installed model entries with verified disk/asset sizes for Settings & Restore UI.
+     */
+    fun inspectInstalledModels(): List<InstalledAiModelInfo> = emptyList()
+
+    /**
      * Loads and warms up the model for a single delegate preference. Must never be called on Main.
      */
     suspend fun loadWithDelegate(
@@ -213,14 +218,21 @@ class AiRuntimeManager(
                 emitStatus(AiRuntimeStatus.Error(msg, recoverable = true))
                 return@withContext AppResult.Error(msg, reason = ErrorReason.IO_FAILURE)
             }
-            val effectiveDelegates = tuning.preferredDelegates
+            val effectiveDelegates = if (spec.gpuOnly || !spec.supportsCpuDelegate) {
+                tuning.preferredDelegates.filter { it == AiDelegateType.GPU || it == AiDelegateType.FALLBACK_DSP }
+                    .ifEmpty { listOf(AiDelegateType.FALLBACK_DSP) }
+            } else {
+                tuning.preferredDelegates
+            }
 
             val failureNotes = ArrayList<String>(effectiveDelegates.size)
+            var assetMissing = false
             for (delegate in effectiveDelegates) {
                 if (!lifecycleGen.isCurrent(requestGen)) {
                     throw CancellationException("AI model load superseded or cancelled.")
                 }
                 if (delegate == AiDelegateType.GPU && !spec.supportsGpuDelegate) continue
+                if (delegate == AiDelegateType.CPU && (spec.gpuOnly || !spec.supportsCpuDelegate)) continue
                 if (delegate == AiDelegateType.NPU_NNAPI && !spec.supportsNpuDelegate) continue
 
                 emitStatus(AiRuntimeStatus.Loading(modelId, delegate))
@@ -249,11 +261,11 @@ class AiRuntimeManager(
                             throw CancellationException("AI model load cancelled before attach.")
                         }
                         activeHandle = loadResult.handle
-                        val notice = buildFallbackNotice(modelId, loadResult.handle.delegate, failureNotes)
+                        val notice = buildFallbackNotice(modelId, spec, loadResult.handle.delegate, failureNotes, assetMissing)
                         val label = if (loadResult.handle.isMlModel) {
                             loadResult.handle.engineDisplayName
                         } else {
-                            CLASSIC_FALLBACK_LABEL
+                            notice ?: CLASSIC_FALLBACK_LABEL
                         }
                         emitStatus(
                             AiRuntimeStatus.Ready(
@@ -270,7 +282,7 @@ class AiRuntimeManager(
                     is AiBackendLoadResult.Unavailable -> {
                         failureNotes.add(loadResult.reason)
                         if (loadResult.isAssetMissing && delegate != AiDelegateType.FALLBACK_DSP) {
-                            // Jump directly to deterministic fallback when model binary is absent.
+                            assetMissing = true
                             continue
                         }
                     }
@@ -393,13 +405,29 @@ class AiRuntimeManager(
             inferenceDispatcher = inferenceDispatcher
         )
 
+    fun inspectInstalledModels(): List<InstalledAiModelInfo> = backend.inspectInstalledModels()
+
+    fun modelShaFor(modelId: AiModelId): String {
+        val manifest = backend.loadedManifest() ?: return ""
+        return manifest.entryForModelId(modelId)?.sha256.orEmpty()
+    }
+
+    fun currentThermalState(): AiThermalState = thermalStatusProvider.currentSnapshot().thermalState
+
     private fun buildFallbackNotice(
         modelId: AiModelId,
+        spec: AiModelSpec,
         activeDelegate: AiDelegateType,
-        failures: List<String>
+        failures: List<String>,
+        assetMissing: Boolean
     ): String? {
         if (activeDelegate == AiDelegateType.FALLBACK_DSP) {
-            return CLASSIC_FALLBACK_LABEL
+            return when {
+                modelId == AiModelId.DENOISE_ONLY_FP16 -> CLASSIC_MODEL_NOT_INSTALLED
+                assetMissing -> CLASSIC_MODEL_NOT_INSTALLED
+                spec.gpuOnly -> CLASSIC_MODEL_UNAVAILABLE_ON_PHONE
+                else -> CLASSIC_FALLBACK_LABEL
+            }
         }
         return if (failures.isNotEmpty() && activeDelegate == AiDelegateType.CPU) {
             "Running ${modelId.displayName} on CPU fallback"
@@ -423,6 +451,8 @@ class AiRuntimeManager(
 
     companion object {
         const val CLASSIC_FALLBACK_LABEL = "Classic filter (AI model not available)"
+        const val CLASSIC_MODEL_NOT_INSTALLED = "Classic filter (model not installed)"
+        const val CLASSIC_MODEL_UNAVAILABLE_ON_PHONE = "Classic filter (model not available on this phone)"
 
         val DEFAULT_DELEGATE_ORDER: List<AiDelegateType> = listOf(
             AiDelegateType.GPU,

@@ -1,6 +1,7 @@
 package com.example.ui.editor
 
 import android.graphics.Bitmap
+import com.example.core.ai.InstalledAiModelInfo
 import com.example.core.gpu.GpuRenderTelemetry
 import com.example.core.gpu.ImagePyramidPlan
 import com.example.core.gpu.TileGridPlan
@@ -120,14 +121,21 @@ data class DraftRecoveryBannerState(
 data class AiRestoreSessionState(
     val isRunning: Boolean = false,
     val isModelLoaded: Boolean = false,
+    val usedMlModel: Boolean = false,
     val progress: Float = 0f,
     val completedTiles: Int = 0,
     val totalTiles: Int = 0,
-    val activeDelegateBadge: String = "DSP",
-    val budgetLabel: String = "92/100 MB",
-    val activeModelSlotLabel: String = "92/100 MB",
+    val activeDelegateBadge: String = "CLASSIC",
+    val budgetLabel: String = "",
+    val activeModelSlotLabel: String = "",
+    val engineDisplayLabel: String = "",
+    val installedModels: List<InstalledAiModelInfo> = emptyList(),
     val activeScaleFactor: Int = 1,
     val targetResolutionLabel: String? = null,
+    val isUpscaleCappedTo24Mp: Boolean = false,
+    val isCacheMissing: Boolean = false,
+    val isThermalPaused: Boolean = false,
+    val pendingBenchmarkEtaText: String? = null,
     val fallbackOrErrorMessage: String? = null,
     val isError: Boolean = false,
     val lastSummary: String? = null

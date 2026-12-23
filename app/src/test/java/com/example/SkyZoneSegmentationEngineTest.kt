@@ -337,4 +337,54 @@ class SkyZoneSegmentationEngineTest {
                 ?.filterIsInstance<MaskComponent.SubjectSegmentation>()?.firstOrNull()?.target
         )
     }
+
+    @Test
+    fun phase2_filterTopConnectedSkyComponents_rejectsIsolatedLowerBrightPatchAndTinyFlecks() {
+        val w = 40
+        val h = 40
+        val grid = FloatArray(w * h)
+        // Real sky block connected to top border (rows 0..10, full width -> 440 px >= 2%)
+        for (y in 0..10) {
+            for (x in 0 until w) {
+                grid[y * w + x] = 0.9f
+            }
+        }
+        // Large disconnected lower bright patch (rows 22..32, cols 10..28) -> MUST be rejected
+        for (y in 22..32) {
+            for (x in 10..28) {
+                grid[y * w + x] = 0.95f
+            }
+        }
+        // Tiny isolated fleck near bottom (3 pixels) -> MUST be rejected
+        grid[38 * w + 5] = 0.85f
+        grid[38 * w + 6] = 0.85f
+        grid[39 * w + 5] = 0.85f
+
+        val filtered = SkyZoneSegmentationEngine.filterTopConnectedSkyComponents(grid, w, h)
+        assertEquals(0.9f, filtered[2 * w + 20], 0.001f)
+        assertEquals("Disconnected lower bright patch must be zeroed", 0f, filtered[27 * w + 18], 0.001f)
+        assertEquals("Tiny lower fleck must be zeroed", 0f, filtered[38 * w + 5], 0.001f)
+    }
+
+    @Test
+    fun phase2_indoorSmallBrightLampNearTop_returnsHonestFallback() {
+        val w = 64
+        val h = 64
+        val pixels = IntArray(w * h) { (0xFF shl 24) or (34 shl 16) or (30 shl 8) or 28 }
+        // Small bright white lamp hanging near top border (~1.2% area)
+        for (y in 4..9) {
+            for (x in 28..35) {
+                pixels[y * w + x] = (0xFF shl 24) or (250 shl 16) or (248 shl 8) or 240
+            }
+        }
+        // Bright white window far below (disconnected from top border)
+        for (y in 28..48) {
+            for (x in 18..46) {
+                pixels[y * w + x] = (0xFF shl 24) or (242 shl 16) or (244 shl 8) or 246
+            }
+        }
+        val res = SkyZoneSegmentationEngine.segmentSkyRgbPixels(pixels, w, h)
+        assertTrue("Indoor scene with lamp + disconnected window must fall back honestly", res.isFallback)
+        assertTrue(res.alphaGrid.all { it.isFinite() && it in 0f..1f })
+    }
 }

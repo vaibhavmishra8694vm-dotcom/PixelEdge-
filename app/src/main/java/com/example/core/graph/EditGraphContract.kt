@@ -451,7 +451,7 @@ data class EditGraph(
     fun toCompactJson(): String = PxeRecipeCodec.encode(graph = this, snapshots = emptyList(), pretty = false)
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 7
+        const val CURRENT_SCHEMA_VERSION = 8
 
         // Standard parameter keys
         const val PARAM_EXPOSURE_EV = "exposureEv"
@@ -559,6 +559,10 @@ data class EditGraph(
         const val PARAM_AI_RESTORE_BYPASS = "aiRestoreBypass"
         const val PARAM_AI_RESTORE_BLEND = "aiRestoreBlend"
         const val PARAM_AI_RESTORE_SCALE = "aiRestoreScale"
+        const val PARAM_AI_RESTORE_ASSET_KEY = "aiRestoreAssetKey"
+        const val PARAM_AI_RESTORE_MODEL_SHA = "aiRestoreModelSha"
+        const val PARAM_AI_RESTORE_ENGINE_LABEL = "aiRestoreEngineLabel"
+        const val PARAM_AI_RESTORE_USED_ML = "aiRestoreUsedMl"
         const val PARAM_FRAME_ENABLED = "frameEnabled"
         const val PARAM_FRAME_STYLE = "frameStyle"
         const val PARAM_FRAME_BORDER_PCT = "frameBorderPct"
@@ -921,7 +925,11 @@ data class EditGraph(
                     PARAM_AI_RESTORE_MODE to NodeParamValue.StringValue("BALANCED"),
                     PARAM_AI_RESTORE_BYPASS to NodeParamValue.BoolValue(false),
                     PARAM_AI_RESTORE_BLEND to NodeParamValue.FloatValue(1.0f),
-                    PARAM_AI_RESTORE_SCALE to NodeParamValue.IntValue(1)
+                    PARAM_AI_RESTORE_SCALE to NodeParamValue.IntValue(1),
+                    PARAM_AI_RESTORE_ASSET_KEY to NodeParamValue.StringValue(""),
+                    PARAM_AI_RESTORE_MODEL_SHA to NodeParamValue.StringValue(""),
+                    PARAM_AI_RESTORE_ENGINE_LABEL to NodeParamValue.StringValue(""),
+                    PARAM_AI_RESTORE_USED_ML to NodeParamValue.BoolValue(false)
                 )
             )
             EditNodeKind.FRAME_BORDER -> EditNode(

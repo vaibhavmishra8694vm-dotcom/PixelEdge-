@@ -435,6 +435,22 @@
     <string name="editor_ai_restore_face_guard_badge">85% CAP</string>
     <string name="editor_ai_restore_upscale_badge">%1$dx SR</string>
     <string name="editor_ai_restore_upscale_target">%1$dx → %2$s</string>
+    <string name="editor_ai_restore_rerun">Re-run Restore</string>
+    <string name="editor_ai_restore_eta_title">Estimated processing time</string>
+    <string name="editor_ai_restore_eta_continue">Continue</string>
+    <string name="editor_ai_restore_thermal_paused">Device is getting hot — paused Restore to protect your phone.</string>
+    <string name="editor_ai_restore_cache_missing_hint">Restore cache was cleared. Tap Re-run Restore to rebuild.</string>
+    <string name="editor_ai_restore_classic_not_installed">Classic filter (model not installed)</string>
+    <string name="editor_ai_restore_classic_unavailable">Classic filter (model not available on this phone)</string>
+    <string name="editor_ai_restore_motion_deblur_note">Motion deblur (trained on motion blur, not out-of-focus blur)</string>
+    <string name="settings_ai_models_title">Offline AI Models</string>
+    <string name="settings_ai_models_subtitle">All models stay on this device. No internet or downloads at runtime.</string>
+    <string name="settings_ai_models_installed">Installed</string>
+    <string name="settings_ai_models_not_installed">Not installed</string>
+    <string name="settings_ai_models_gpu_only">GPU only</string>
+    <string name="settings_ai_models_denoise_label">Denoise</string>
+    <string name="settings_ai_models_denoise_classic">Classic filter (model not installed)</string>
+    <string name="settings_ai_models_view_licenses">View model licenses &amp; attributions</string>
 
     <!-- Step 2: Pure-Kotlin DNG RAW pipeline & 16-bit TIFF export -->
     <string name="editor_raw_decode_progress_percent">%1$d%%</string>

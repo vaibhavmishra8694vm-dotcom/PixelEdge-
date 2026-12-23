@@ -131,17 +131,18 @@ class Phase10ThermalParityAndCloseoutTest {
         }
         val fakeBackend = object : AiInferenceBackend {
             override val backendName: String = "ThermalFake"
-            override fun inspectBundledModelBytes(spec: AiModelSpec): Long = 16L * AiModelBudgetTracker.BYTES_PER_MB
+            override fun inspectBundledModelBytes(spec: AiModelSpec): Long = 8L * AiModelBudgetTracker.BYTES_PER_MB
             override suspend fun loadWithDelegate(
                 spec: AiModelSpec,
                 delegate: AiDelegateType
             ): AiBackendLoadResult {
                 attempted.add(delegate)
+                val loadedDelegate = delegate
                 return AiBackendLoadResult.Loaded(
                     handle = object : AiModelHandle {
                         override val modelId: AiModelId = spec.id
-                        override val delegate: AiDelegateType = delegate
-                        override val residentBytes: Long = 16L * AiModelBudgetTracker.BYTES_PER_MB
+                        override val delegate: AiDelegateType = loadedDelegate
+                        override val residentBytes: Long = 8L * AiModelBudgetTracker.BYTES_PER_MB
                         override fun close() {
                             closeCount++
                         }
@@ -157,8 +158,8 @@ class Phase10ThermalParityAndCloseoutTest {
             thermalStatusProvider = thermalProvider
         )
 
-        // Under MODERATE + battery saver, CPU is selected first (avoiding NPU/GPU heat spikes)
-        val loaded = manager.ensureLoaded(AiModelId.RESTORE_DEBLUR_DENOISE_FP16)
+        // Under MODERATE + battery saver, CPU is selected first on CPU-capable SR model (avoiding NPU/GPU heat spikes)
+        val loaded = manager.ensureLoaded(AiModelId.SUPER_RES_UPSCALE_FP16)
         assertTrue(loaded is AppResult.Success)
         assertEquals(AiDelegateType.CPU, attempted.first())
         assertEquals(AiThermalState.MODERATE, manager.state.value.thermalState)
@@ -195,15 +196,15 @@ class Phase10ThermalParityAndCloseoutTest {
         assertEquals(1600, plan2x.outputHeight)
         assertEquals(2f, plan2x.scaleFactor, 1e-3f)
 
-        // UPSCALE_4X caps 1500x1000 safely at 4096 long edge
+        // UPSCALE_4X allows 1500x1000 -> 6000x4000 (exactly 24 MP cap)
         val graph4x = withAi.updateNode(nodeId) { n ->
             n.copy(parameters = n.parameters.toMutableMap().apply {
                 putAll(AiRestorationParams.presetForMode(AiRestoreMode.UPSCALE_4X, 0.7f).toNodeParameters())
             })
         }
         val plan4x = ExportPlanner.computeDimensionPlan(1500, 1000, graph4x, ExportScaleMode.ORIGINAL)
-        assertEquals(4096, plan4x.outputWidth)
-        assertEquals(2731, plan4x.outputHeight)
+        assertEquals(6000, plan4x.outputWidth)
+        assertEquals(4000, plan4x.outputHeight)
 
         // Already-huge 6000x4000 photo is NEVER shrunk down when UPSCALE_2X is active
         val planLarge = ExportPlanner.computeDimensionPlan(6000, 4000, graph2x, ExportScaleMode.ORIGINAL)

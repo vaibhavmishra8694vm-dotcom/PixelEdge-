@@ -103,6 +103,7 @@ object CacheSafetyPolicy {
         if (PROTECTED_NAME_SUFFIXES.any { lower.endsWith(it) }) return false
         return lower.startsWith("pixeledge_exp_") ||
             lower.startsWith("pixeledge_tmp_") ||
+            lower.startsWith("pixeledge_restore_") ||
             lower.endsWith(".tmp") ||
             lower.endsWith(".part") ||
             lower.endsWith(".partial")
@@ -134,13 +135,24 @@ object CacheSafetyPolicy {
         thumbnailCacheDir: File,
         decodeScratchDir: File,
         databaseFiles: List<File> = emptyList(),
-        lastCleanedMillis: Long = 0L
+        lastCleanedMillis: Long = 0L,
+        restoreCacheDir: File? = null
     ): StorageCacheReport {
         val (thumbBytes, thumbCount) = measureDirectory(thumbnailCacheDir)
         val (scratchBytes, scratchCount) = measureDirectory(decodeScratchDir)
+        val (restoreBytes, restoreCount) = if (restoreCacheDir != null) {
+            measureDirectory(restoreCacheDir)
+        } else {
+            0L to 0
+        }
+        val excluded = buildSet {
+            add(thumbnailCacheDir)
+            add(decodeScratchDir)
+            if (restoreCacheDir != null) add(restoreCacheDir)
+        }
         val (orphanBytes, orphanCount) = measureOrphanedRootTempFiles(
             cacheRootDir = cacheRootDir,
-            excludedSubdirs = setOf(thumbnailCacheDir, decodeScratchDir)
+            excludedSubdirs = excluded
         )
         val dbBytes = databaseFiles
             .distinctBy { file -> runCatching { file.canonicalPath }.getOrElse { file.absolutePath } }
@@ -150,8 +162,8 @@ object CacheSafetyPolicy {
         return StorageCacheReport(
             thumbnailCacheBytes = thumbBytes,
             thumbnailFileCount = thumbCount,
-            decodeScratchBytes = scratchBytes,
-            decodeScratchFileCount = scratchCount,
+            decodeScratchBytes = scratchBytes + restoreBytes,
+            decodeScratchFileCount = scratchCount + restoreCount,
             orphanedTempBytes = orphanBytes,
             orphanedTempFileCount = orphanCount,
             databaseBytes = dbBytes,

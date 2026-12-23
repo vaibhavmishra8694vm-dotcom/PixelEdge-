@@ -410,18 +410,13 @@ object ExportPlanner {
         } else {
             1
         }
-        val croppedLongEdge = max(croppedW, croppedH)
-        val (effectiveW, effectiveH, aiAppliedScale) = if (aiScaleFactor > 1 && croppedLongEdge > 0) {
-            val maxUpscaledEdge = max(TiledAiInferenceEngine.MAX_UPSCALE_OUTPUT_EDGE_PX, croppedLongEdge)
-            val targetLong = (croppedLongEdge.toLong() * aiScaleFactor.toLong())
-                .coerceAtMost(maxUpscaledEdge.toLong())
-                .toInt()
-            val mult = targetLong.toDouble() / croppedLongEdge.toDouble()
-            Triple(
-                (croppedW * mult).roundToInt().coerceAtLeast(croppedW),
-                (croppedH * mult).roundToInt().coerceAtLeast(croppedH),
-                mult.toFloat()
+        val (effectiveW, effectiveH, aiAppliedScale) = if (aiScaleFactor > 1 && croppedW > 0 && croppedH > 0) {
+            val plan = com.example.core.ai.RestoreUpscalePolicy.computePlan(
+                sourceWidth = croppedW,
+                sourceHeight = croppedH,
+                requestedScale = aiScaleFactor
             )
+            Triple(plan.outputWidth, plan.outputHeight, plan.effectiveScaleFloat)
         } else {
             Triple(croppedW, croppedH, 1f)
         }

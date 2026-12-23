@@ -46,34 +46,34 @@ class Phase10SuperResAndFaceRestoreTest {
     fun multiModelBudget_staysUnder100MbAndRejectsConcurrentResidency() {
         val tracker = AiModelRegistry.createDefaultBudgetTracker()
         val snap = tracker.snapshot()
-        assertEquals(3, snap.modelCount)
-        assertEquals(92L * AiModelBudgetTracker.BYTES_PER_MB, snap.registeredBytes)
-        assertEquals(8L * AiModelBudgetTracker.BYTES_PER_MB, snap.headroomBytes)
+        assertEquals(4, snap.modelCount)
+        assertEquals(88L * AiModelBudgetTracker.BYTES_PER_MB, snap.registeredBytes)
+        assertEquals(12L * AiModelBudgetTracker.BYTES_PER_MB, snap.headroomBytes)
         assertTrue(snap.isWithinBudget)
-        assertEquals("92/100 MB", snap.compactLabel())
+        assertEquals("88/100 MB", snap.compactLabel())
 
-        // Adding a 12 MB extra slot exceeds 100 MB (92 + 12 = 104 MB)
+        // Replacing primary slot with 56 MB exceeds 100 MB (88 - 40 + 56 = 104 MB)
         val overflowSpec = AiModelSpec(
             id = AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
             version = 2,
             format = AiModelFormat.FP16_TFLITE,
-            declaredMaxBytes = 40L * AiModelBudgetTracker.BYTES_PER_MB
+            declaredMaxBytes = 56L * AiModelBudgetTracker.BYTES_PER_MB
         )
         assertTrue(tracker.registerSpec(overflowSpec) is AppResult.Error)
 
         // Single-active-model policy: reject loading a second model while one is resident
         val loadPrimary = tracker.markLoaded(
             AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
-            24L * AiModelBudgetTracker.BYTES_PER_MB
+            37L * AiModelBudgetTracker.BYTES_PER_MB
         )
         assertTrue(loadPrimary is AppResult.Success)
         assertEquals(1, tracker.snapshot().loadedModelCount)
         assertEquals(AiModelId.RESTORE_DEBLUR_DENOISE_FP16, tracker.snapshot().activeModelId)
-        assertTrue(tracker.snapshot().activeSlotLabel().contains("NR/Deblur"))
+        assertTrue(tracker.snapshot().activeSlotLabel().contains("Motion deblur"))
 
         val concurrentSr = tracker.markLoaded(
             AiModelId.SUPER_RES_UPSCALE_FP16,
-            30L * AiModelBudgetTracker.BYTES_PER_MB
+            4L * AiModelBudgetTracker.BYTES_PER_MB
         )
         assertTrue(concurrentSr is AppResult.Error)
         assertEquals(1, tracker.snapshot().loadedModelCount)
@@ -100,18 +100,20 @@ class Phase10SuperResAndFaceRestoreTest {
 
         val fakeBackend = object : AiInferenceBackend {
             override val backendName: String = "MultiModelFake"
-            override fun inspectBundledModelBytes(spec: AiModelSpec): Long = 20L * AiModelBudgetTracker.BYTES_PER_MB
+            override fun inspectBundledModelBytes(spec: AiModelSpec): Long = 4L * AiModelBudgetTracker.BYTES_PER_MB
             override suspend fun loadWithDelegate(
                 spec: AiModelSpec,
                 delegate: AiDelegateType
             ): AiBackendLoadResult {
-                if (delegate != AiDelegateType.CPU) {
-                    return AiBackendLoadResult.Unavailable("Skip to CPU")
+                val targetDelegate = if (spec.gpuOnly) AiDelegateType.GPU else AiDelegateType.CPU
+                if (delegate != targetDelegate) {
+                    return AiBackendLoadResult.Unavailable("Skip to $targetDelegate")
                 }
+                val loadedDelegate = delegate
                 val handle = object : AiModelHandle {
                     override val modelId: AiModelId = spec.id
-                    override val delegate: AiDelegateType = AiDelegateType.CPU
-                    override val residentBytes: Long = 20L * AiModelBudgetTracker.BYTES_PER_MB
+                    override val delegate: AiDelegateType = loadedDelegate
+                    override val residentBytes: Long = 4L * AiModelBudgetTracker.BYTES_PER_MB
                     override fun close() {
                         liveHandles.remove(spec.id)
                         closeCount++

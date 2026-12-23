@@ -317,9 +317,15 @@ internal class EditorExportController(
                             it.kind == EditNodeKind.AI_RESTORE && it.isEnabled
                         }
                         val restoreNote = if (aiNode != null && !AiRestorationParams.fromNode(aiNode).isNeutral()) {
-                            val st = uiState.value.aiRestoreState
-                            st.fallbackOrErrorMessage?.takeIf { it.isNotBlank() }
-                                ?: AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+                            val nodeParams = AiRestorationParams.fromNode(aiNode)
+                            when {
+                                nodeParams.engineLabel.isNotBlank() -> nodeParams.engineLabel
+                                uiState.value.aiRestoreState.fallbackOrErrorMessage?.isNotBlank() == true ->
+                                    uiState.value.aiRestoreState.fallbackOrErrorMessage
+                                nodeParams.mode == com.example.core.ai.AiRestoreMode.DENOISE ->
+                                    AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED
+                                else -> AiRuntimeManager.CLASSIC_FALLBACK_LABEL
+                            }
                         } else {
                             null
                         }

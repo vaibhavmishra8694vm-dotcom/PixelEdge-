@@ -80,6 +80,11 @@ android {
   }
   androidResources {
     noCompress += listOf("tflite")
+    val includeSrModel = (project.findProperty("includeSrModel") as? String)
+      ?.equals("false", ignoreCase = true) != true
+    if (!includeSrModel) {
+      ignoreAssetsPatterns += "realesr_general_x4v3.tflite"
+    }
   }
 }
 

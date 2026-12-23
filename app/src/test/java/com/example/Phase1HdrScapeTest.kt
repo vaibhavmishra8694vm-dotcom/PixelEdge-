@@ -159,7 +159,7 @@ class Phase1HdrScapeTest {
 
     @Test
     fun hdrScapeSupportsMasksLayersRecipeV7RoundTripAndLoadsV1ToV6() {
-        assertEquals(7, EditGraph.CURRENT_SCHEMA_VERSION)
+        assertEquals(8, EditGraph.CURRENT_SCHEMA_VERSION)
         assertFalse(EditLayer.isGlobalOnly(EditNodeKind.HDR_SCAPE))
 
         val baseNode = EditGraph.defaultNodeForKind(EditNodeKind.HDR_SCAPE, EditNodeId("hdr_1")).copy(
@@ -186,7 +186,7 @@ class Phase1HdrScapeTest {
         assertTrue(gpuNode!!.mask.maskType != 0 || gpuNode.mask.hasMaskStack)
 
         val encoded = PxeRecipeCodec.encode(graph)
-        assertTrue(encoded.contains("\"schemaVersion\":7") || encoded.contains("\"schemaVersion\": 7"))
+        assertTrue(encoded.contains("\"schemaVersion\":8") || encoded.contains("\"schemaVersion\": 8"))
         val decoded = PxeRecipeCodec.decode(encoded)
         assertTrue(decoded is AppResult.Success)
         val restored = (decoded as AppResult.Success).data.graph.nodes.first()
@@ -198,8 +198,8 @@ class Phase1HdrScapeTest {
         val legacyBase = PxeRecipeCodec.encode(EditGraph.defaultStudioGraph("content://legacy/1"))
         for (v in 1..6) {
             val legacyJson = legacyBase
-                .replace("\"schemaVersion\":7", "\"schemaVersion\":$v")
-                .replace("\"schemaVersion\": 7", "\"schemaVersion\": $v")
+                .replace("\"schemaVersion\":8", "\"schemaVersion\":$v")
+                .replace("\"schemaVersion\": 8", "\"schemaVersion\": $v")
             val res = PxeRecipeCodec.decode(legacyJson)
             assertTrue("Expected schema v$v to load", res is AppResult.Success)
             assertEquals(v, (res as AppResult.Success).data.schemaVersion)

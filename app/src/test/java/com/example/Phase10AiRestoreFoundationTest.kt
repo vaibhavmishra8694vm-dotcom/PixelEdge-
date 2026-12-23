@@ -48,21 +48,21 @@ class Phase10AiRestoreFoundationTest {
         val tracker = AiModelRegistry.createDefaultBudgetTracker()
         val initial = tracker.snapshot()
         assertTrue(initial.isWithinBudget)
-        assertEquals(92L * AiModelBudgetTracker.BYTES_PER_MB, initial.registeredBytes)
-        assertEquals(8L * AiModelBudgetTracker.BYTES_PER_MB, initial.headroomBytes)
-        assertEquals("92/100 MB", initial.compactLabel())
+        assertEquals(88L * AiModelBudgetTracker.BYTES_PER_MB, initial.registeredBytes)
+        assertEquals(12L * AiModelBudgetTracker.BYTES_PER_MB, initial.headroomBytes)
+        assertEquals("88/100 MB", initial.compactLabel())
 
-        // Recording a valid bundled asset within the 28 MB slot succeeds
+        // Recording a valid bundled asset within the 40 MB primary slot succeeds
         val okAsset = tracker.recordBundledAssetBytes(
             AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
-            24L * AiModelBudgetTracker.BYTES_PER_MB
+            37L * AiModelBudgetTracker.BYTES_PER_MB
         )
         assertTrue(okAsset is AppResult.Success)
 
-        // Exceeding the reserved slot fails
+        // Exceeding the reserved 40 MB slot fails
         val slotOverflow = tracker.recordBundledAssetBytes(
             AiModelId.RESTORE_DEBLUR_DENOISE_FP16,
-            32L * AiModelBudgetTracker.BYTES_PER_MB
+            42L * AiModelBudgetTracker.BYTES_PER_MB
         )
         assertTrue(slotOverflow is AppResult.Error)
 
@@ -125,8 +125,8 @@ class Phase10AiRestoreFoundationTest {
         assertTrue(manager.state.value.status is AiRuntimeStatus.Idle)
         assertEquals(0L, tracker.snapshot().loadedBytes)
 
-        // Lazy load falls through GPU -> CPU (NPU skipped in default order)
-        val loaded = manager.ensureLoaded()
+        // Lazy load falls through GPU -> CPU on CPU-capable Super-Res model
+        val loaded = manager.ensureLoaded(AiModelId.SUPER_RES_UPSCALE_FP16)
         assertTrue(loaded is AppResult.Success)
         assertEquals(
             listOf(AiDelegateType.GPU, AiDelegateType.CPU),
@@ -145,7 +145,7 @@ class Phase10AiRestoreFoundationTest {
         assertTrue(manager.state.value.status is AiRuntimeStatus.Idle)
 
         // Re-load and verify onTrimMemory(LOW_MEMORY) releases handle immediately
-        assertTrue(manager.ensureLoaded() is AppResult.Success)
+        assertTrue(manager.ensureLoaded(AiModelId.SUPER_RES_UPSCALE_FP16) is AppResult.Success)
         manager.onTrimMemory(MemoryPressureTier.LOW_MEMORY)
         assertEquals(2, closeCalls)
         assertEquals(0L, tracker.snapshot().loadedBytes)
@@ -167,7 +167,7 @@ class Phase10AiRestoreFoundationTest {
         val handle = (res as AppResult.Success).data
         assertEquals(AiDelegateType.FALLBACK_DSP, handle.delegate)
         val status = manager.state.value.status as AiRuntimeStatus.Ready
-        assertEquals(AiRuntimeManager.CLASSIC_FALLBACK_LABEL, status.fallbackNotice)
+        assertEquals(AiRuntimeManager.CLASSIC_MODEL_NOT_INSTALLED, status.fallbackNotice)
     }
 
     @Test

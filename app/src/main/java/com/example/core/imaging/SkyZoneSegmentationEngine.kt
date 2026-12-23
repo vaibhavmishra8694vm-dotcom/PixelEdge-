@@ -263,14 +263,23 @@ object SkyZoneSegmentationEngine {
         val highCut = max(thresh + 0.11f, lowCut + 0.08f).coerceIn(0.28f, 0.92f)
         val invSpan = 1f / (highCut - lowCut).coerceAtLeast(0.04f)
 
-        val alphaGrid = FloatArray(count)
-        var skyAreaSum = 0f
+        val rawAlpha = FloatArray(count)
         for (i in 0 until count) {
             val s = ((smooth2[i] - lowCut) * invSpan).coerceIn(0f, 1f)
             val matte = s * s * (3f - 2f * s)
-            val safeMatte = if (matte.isFinite()) matte else 0f
-            alphaGrid[i] = safeMatte
-            skyAreaSum += safeMatte
+            rawAlpha[i] = if (matte.isFinite()) matte else 0f
+        }
+
+        val alphaGrid = filterTopConnectedSkyComponents(
+            alphaGrid = rawAlpha,
+            w = gw,
+            h = gh,
+            activeThreshold = 0.15f,
+            minComponentFraction = MIN_SKY_COMPONENT_AREA_FRACTION
+        )
+        var skyAreaSum = 0f
+        for (v in alphaGrid) {
+            skyAreaSum += v
         }
 
         val skyRatio = skyAreaSum / count.toFloat()
@@ -288,6 +297,104 @@ object SkyZoneSegmentationEngine {
             confidence = confidence,
             isFallback = false
         )
+    }
+
+    private const val MIN_SKY_COMPONENT_AREA_FRACTION = 0.02f
+
+    /**
+     * Keeps only 4-connected sky regions that touch the top image border (rows 0..1) and cover
+     * at least [minComponentFraction] of the analysis grid. Disconnected bright windows, lamps,
+     * and small flecks are zeroed out cleanly.
+     */
+    internal fun filterTopConnectedSkyComponents(
+        alphaGrid: FloatArray,
+        w: Int,
+        h: Int,
+        activeThreshold: Float = 0.15f,
+        minComponentFraction: Float = MIN_SKY_COMPONENT_AREA_FRACTION
+    ): FloatArray {
+        val count = w * h
+        if (count == 0) return alphaGrid
+        val minArea = max(4, (count * minComponentFraction).roundToInt())
+        val visited = BooleanArray(count)
+        val keep = BooleanArray(count)
+        val queue = IntArray(count)
+        val component = IntArray(count)
+
+        for (start in 0 until count) {
+            if (visited[start] || alphaGrid[start] < activeThreshold) continue
+            var qHead = 0
+            var qTail = 0
+            var compLen = 0
+            var touchesTop = false
+
+            visited[start] = true
+            queue[qTail++] = start
+            while (qHead < qTail) {
+                val cur = queue[qHead++]
+                component[compLen++] = cur
+                val cy = cur / w
+                val cx = cur % w
+                if (cy <= 1) touchesTop = true
+
+                if (cx > 0) {
+                    val nb = cur - 1
+                    if (!visited[nb] && alphaGrid[nb] >= activeThreshold) {
+                        visited[nb] = true
+                        queue[qTail++] = nb
+                    }
+                }
+                if (cx + 1 < w) {
+                    val nb = cur + 1
+                    if (!visited[nb] && alphaGrid[nb] >= activeThreshold) {
+                        visited[nb] = true
+                        queue[qTail++] = nb
+                    }
+                }
+                if (cy > 0) {
+                    val nb = cur - w
+                    if (!visited[nb] && alphaGrid[nb] >= activeThreshold) {
+                        visited[nb] = true
+                        queue[qTail++] = nb
+                    }
+                }
+                if (cy + 1 < h) {
+                    val nb = cur + w
+                    if (!visited[nb] && alphaGrid[nb] >= activeThreshold) {
+                        visited[nb] = true
+                        queue[qTail++] = nb
+                    }
+                }
+            }
+
+            if (touchesTop && compLen >= minArea) {
+                for (k in 0 until compLen) {
+                    keep[component[k]] = true
+                }
+            }
+        }
+
+        // Preserve 1-pixel soft feather fringe directly adjacent to kept sky components.
+        val filtered = FloatArray(count)
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val i = rowOff + x
+                val a = alphaGrid[i]
+                if (a <= 0f) continue
+                if (keep[i]) {
+                    filtered[i] = a
+                } else if (a < activeThreshold) {
+                    val hasKeptNeighbor =
+                        (x > 0 && keep[i - 1]) ||
+                            (x + 1 < w && keep[i + 1]) ||
+                            (y > 0 && keep[i - w]) ||
+                            (y + 1 < h && keep[i + w])
+                    if (hasKeptNeighbor) filtered[i] = a
+                }
+            }
+        }
+        return filtered
     }
 
     /**

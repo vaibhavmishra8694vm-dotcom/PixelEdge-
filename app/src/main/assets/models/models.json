@@ -1,17 +1,19 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "maxTotalBudgetBytes": 104857600,
-  "notes": "Offline model manifest for PixelEdge. Drop verified .tflite files into assets/models/ and fill in sha256 (64-hex lowercase) and tensor specs. Missing files safely report 'not available' and use classical/DSP fallback. Face Restore and ML Sky are intentionally excluded in this step.",
+  "notes": "Offline model manifest for PixelEdge. Models load strictly from assets/models/ with TFL3 header, size, and SHA-256 checks. Denoise stays Classic (no SIDD model bundled). Face Restore and ML Sky are excluded.",
   "models": [
     {
-      "id": "restore_deblur_denoise",
+      "id": "restore_motion_deblur",
       "role": "DEBLUR_DENOISE",
-      "displayName": "Deblur & Denoise Model",
-      "fileName": "deblur_denoise.tflite",
-      "sha256": "",
-      "inputShape": [1, 256, 256, 3],
-      "outputShape": [1, 256, 256, 3],
-      "layout": "NHWC",
+      "displayName": "Motion deblur (NAFNet-GoPro)",
+      "fileName": "nafnet_fp16.tflite",
+      "sha256": "8e749782f7c8a6e462ba7b457724edd089216fa3a25f9d5f83d0caaae7158507",
+      "inputShape": [1, 3, 256, 256],
+      "outputShape": [1, 3, 256, 256],
+      "layout": "NCHW",
+      "inputLayout": "NCHW",
+      "outputLayout": "NCHW",
       "dtype": "FLOAT32",
       "quantScale": 1.0,
       "quantZeroPoint": 0,
@@ -25,18 +27,23 @@
       "tileSize": 256,
       "overlap": 32,
       "scale": 1,
-      "maxBytes": 47185920,
-      "supportsGpu": true
+      "maxBytes": 41943040,
+      "supportsGpu": true,
+      "supportsCpu": false,
+      "gpuOnly": true,
+      "modelNote": "Trained on motion blur (GoPro CC BY 4.0), not out-of-focus blur."
     },
     {
-      "id": "super_res_2x",
+      "id": "super_res_x4v3",
       "role": "SUPER_RES_2X",
-      "displayName": "Super-Res 2x Model",
-      "fileName": "super_res_2x.tflite",
-      "sha256": "",
-      "inputShape": [1, 256, 256, 3],
-      "outputShape": [1, 512, 512, 3],
+      "displayName": "Super-Res (Real-ESRGAN x4v3)",
+      "fileName": "realesr_general_x4v3.tflite",
+      "sha256": "6d597b46d812ada42bdde641ec6e78c0ef0b78ff5a825fcfd74b9a1b3bcbe9a4",
+      "inputShape": [1, 128, 128, 3],
+      "outputShape": [1, 3, 512, 512],
       "layout": "NHWC",
+      "inputLayout": "NHWC",
+      "outputLayout": "NCHW",
       "dtype": "FLOAT32",
       "quantScale": 1.0,
       "quantZeroPoint": 0,
@@ -47,11 +54,14 @@
         "std": [1.0, 1.0, 1.0]
       },
       "channelOrder": "RGB",
-      "tileSize": 256,
-      "overlap": 24,
-      "scale": 2,
-      "maxBytes": 31457280,
-      "supportsGpu": true
+      "tileSize": 128,
+      "overlap": 16,
+      "scale": 4,
+      "maxBytes": 8388608,
+      "supportsGpu": true,
+      "supportsCpu": true,
+      "gpuOnly": false,
+      "modelNote": "4x super-resolution (downscaled for 2x / 24 MP cap)."
     },
     {
       "id": "subject_segmentation",
@@ -62,6 +72,8 @@
       "inputShape": [1, 256, 256, 3],
       "outputShape": [1, 256, 256, 1],
       "layout": "NHWC",
+      "inputLayout": "NHWC",
+      "outputLayout": "NHWC",
       "dtype": "FLOAT32",
       "quantScale": 1.0,
       "quantZeroPoint": 0,
@@ -76,7 +88,9 @@
       "overlap": 0,
       "scale": 1,
       "maxBytes": 18874368,
-      "supportsGpu": true
+      "supportsGpu": true,
+      "supportsCpu": true,
+      "gpuOnly": false
     }
   ]
 }

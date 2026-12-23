@@ -271,7 +271,8 @@ fun PixelEdgeApp(
                             presetDocumentStorage = container.presetDocumentStorage,
                             hardwareProfileInspector = container.hardwareProfileInspector,
                             aiRuntimeManager = container.aiRuntimeManager,
-                            memoryPressureEvents = container.memoryPressureEvents
+                            memoryPressureEvents = container.memoryPressureEvents,
+                            restoreDerivedAssetStore = container.restoreDerivedAssetStore
                         )
                     )
                     EditorScreen(
@@ -295,7 +296,8 @@ fun PixelEdgeApp(
                             customPresetRepository = container.customPresetRepository,
                             presetDocumentStorage = container.presetDocumentStorage,
                             hardwareProfileInspector = container.hardwareProfileInspector,
-                            libraryOrganizationRepository = container.libraryOrganizationRepository
+                            libraryOrganizationRepository = container.libraryOrganizationRepository,
+                            aiRuntimeManager = container.aiRuntimeManager
                         )
                     )
                     SettingsScreen(

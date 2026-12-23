@@ -8,6 +8,7 @@ import com.example.core.ai.AiModelRegistry
 import com.example.core.ai.AiRuntimeManager
 import com.example.core.ai.AndroidAiInferenceBackend
 import com.example.core.ai.AndroidThermalStatusProvider
+import com.example.core.ai.RestoreDerivedAssetStore
 import com.example.core.common.AppConstants
 import com.example.core.common.DefaultDispatcherProvider
 import com.example.core.common.DispatcherProvider
@@ -146,6 +147,7 @@ class PixelEdgeContainer(appContext: Context) {
         inferenceDispatcher = dispatchers.default.limitedParallelism(1),
         thermalStatusProvider = thermalStatusProvider
     )
+    val restoreDerivedAssetStore = RestoreDerivedAssetStore(appContext.cacheDir)
 
     private val _memoryPressureEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val memoryPressureEvents: SharedFlow<Int> = _memoryPressureEvents.asSharedFlow()

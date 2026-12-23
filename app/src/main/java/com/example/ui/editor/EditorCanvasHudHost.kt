@@ -616,7 +616,9 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     onSelectMode = viewModel::selectAiRestoreMode,
                     onRunRestore = viewModel::runAiRestorePass,
                     onCancelRestore = viewModel::cancelAiRestorePass,
-                    onToggleBypass = viewModel::toggleAiRestoreBypass
+                    onToggleBypass = viewModel::toggleAiRestoreBypass,
+                    onConfirmBenchmarkRun = viewModel::confirmAiRestoreBenchmarkRun,
+                    onDismissBenchmarkRun = viewModel::dismissAiRestoreBenchmarkRun
                 )
             }
         }

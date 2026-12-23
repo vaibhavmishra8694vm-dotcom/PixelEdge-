@@ -12,6 +12,7 @@ import java.security.MessageDigest
  */
 enum class AiModelRole(val id: String) {
     DEBLUR_DENOISE("DEBLUR_DENOISE"),
+    DENOISE("DENOISE"),
     SUPER_RES_2X("SUPER_RES_2X"),
     SUBJECT_SEGMENTATION("SUBJECT_SEGMENTATION");
 
@@ -105,6 +106,8 @@ data class AiModelManifestEntry(
     val inputShape: IntArray,
     val outputShape: IntArray,
     val layout: AiTensorLayout = AiTensorLayout.NHWC,
+    val inputLayout: AiTensorLayout = layout,
+    val outputLayout: AiTensorLayout = layout,
     val dtype: AiTensorDtype = AiTensorDtype.FLOAT32,
     val quantScale: Float = 1f,
     val quantZeroPoint: Int = 0,
@@ -114,28 +117,34 @@ data class AiModelManifestEntry(
     val overlap: Int = 24,
     val scale: Int = 1,
     val maxBytes: Long = 32L * AiModelBudgetTracker.BYTES_PER_MB,
-    val supportsGpu: Boolean = true
+    val supportsGpu: Boolean = true,
+    val supportsCpu: Boolean = true,
+    val gpuOnly: Boolean = false,
+    val modelNote: String = ""
 ) {
     val assetPath: String
         get() = "$MODELS_ASSET_DIR/$fileName"
 
+    val requiresGpuOnly: Boolean
+        get() = gpuOnly || !supportsCpu
+
     val inputHeight: Int
-        get() = if (layout == AiTensorLayout.NHWC) inputShape[1] else inputShape[2]
+        get() = if (inputLayout == AiTensorLayout.NHWC) inputShape[1] else inputShape[2]
 
     val inputWidth: Int
-        get() = if (layout == AiTensorLayout.NHWC) inputShape[2] else inputShape[3]
+        get() = if (inputLayout == AiTensorLayout.NHWC) inputShape[2] else inputShape[3]
 
     val inputChannels: Int
-        get() = if (layout == AiTensorLayout.NHWC) inputShape[3] else inputShape[1]
+        get() = if (inputLayout == AiTensorLayout.NHWC) inputShape[3] else inputShape[1]
 
     val outputHeight: Int
-        get() = if (layout == AiTensorLayout.NHWC) outputShape[1] else outputShape[2]
+        get() = if (outputLayout == AiTensorLayout.NHWC) outputShape[1] else outputShape[2]
 
     val outputWidth: Int
-        get() = if (layout == AiTensorLayout.NHWC) outputShape[2] else outputShape[3]
+        get() = if (outputLayout == AiTensorLayout.NHWC) outputShape[2] else outputShape[3]
 
     val outputChannels: Int
-        get() = if (layout == AiTensorLayout.NHWC) outputShape[3] else outputShape[1]
+        get() = if (outputLayout == AiTensorLayout.NHWC) outputShape[3] else outputShape[1]
 
     val hasConfiguredChecksum: Boolean
         get() = sha256.length == 64 && sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
@@ -155,6 +164,8 @@ data class AiModelManifestEntry(
         tileHaloPx = overlap.coerceIn(4, (tileSize.coerceAtLeast(64)) / 4),
         supportsGpuDelegate = supportsGpu,
         supportsNpuDelegate = false,
+        supportsCpuDelegate = supportsCpu && !gpuOnly,
+        gpuOnly = requiresGpuOnly,
         sha256Prefix = sha256.take(12).lowercase()
     )
 
@@ -164,11 +175,13 @@ data class AiModelManifestEntry(
         return id == other.id && role == other.role && displayName == other.displayName &&
             fileName == other.fileName && sha256 == other.sha256 &&
             inputShape.contentEquals(other.inputShape) && outputShape.contentEquals(other.outputShape) &&
-            layout == other.layout && dtype == other.dtype &&
+            layout == other.layout && inputLayout == other.inputLayout && outputLayout == other.outputLayout &&
+            dtype == other.dtype &&
             quantScale == other.quantScale && quantZeroPoint == other.quantZeroPoint &&
             normalization == other.normalization && channelOrder == other.channelOrder &&
             tileSize == other.tileSize && overlap == other.overlap &&
-            scale == other.scale && maxBytes == other.maxBytes && supportsGpu == other.supportsGpu
+            scale == other.scale && maxBytes == other.maxBytes && supportsGpu == other.supportsGpu &&
+            supportsCpu == other.supportsCpu && gpuOnly == other.gpuOnly && modelNote == other.modelNote
     }
 
     override fun hashCode(): Int {
@@ -204,6 +217,7 @@ data class AiModelManifest(
      */
     fun entryForModelId(modelId: AiModelId): AiModelManifestEntry? = when (modelId) {
         AiModelId.RESTORE_DEBLUR_DENOISE_FP16 -> entryForRole(AiModelRole.DEBLUR_DENOISE)
+        AiModelId.DENOISE_ONLY_FP16 -> entryForRole(AiModelRole.DENOISE)
         AiModelId.SUPER_RES_UPSCALE_FP16 -> entryForRole(AiModelRole.SUPER_RES_2X)
         AiModelId.FACE_DETAIL_RESTORE_FP16 -> null
     }
@@ -330,6 +344,8 @@ object AiModelManifestParser {
             }
 
             val layout = AiTensorLayout.fromId(obj["layout"] as? String)
+            val inputLayout = (obj["inputLayout"] as? String)?.let { AiTensorLayout.fromId(it) } ?: layout
+            val outputLayout = (obj["outputLayout"] as? String)?.let { AiTensorLayout.fromId(it) } ?: layout
             val dtype = AiTensorDtype.fromId(obj["dtype"] as? String)
             val channelOrder = AiChannelOrder.fromId(obj["channelOrder"] as? String)
 
@@ -370,6 +386,9 @@ object AiModelManifestParser {
             }
 
             val supportsGpu = (obj["supportsGpu"] as? Boolean) ?: true
+            val gpuOnly = (obj["gpuOnly"] as? Boolean) ?: false
+            val supportsCpu = if (gpuOnly) false else (obj["supportsCpu"] as? Boolean) ?: true
+            val modelNote = (obj["modelNote"] as? String)?.trim().orEmpty()
 
             parsed.add(
                 AiModelManifestEntry(
@@ -381,6 +400,8 @@ object AiModelManifestParser {
                     inputShape = inputShape,
                     outputShape = outputShape,
                     layout = layout,
+                    inputLayout = inputLayout,
+                    outputLayout = outputLayout,
                     dtype = dtype,
                     quantScale = quantScale,
                     quantZeroPoint = quantZeroPoint,
@@ -390,7 +411,10 @@ object AiModelManifestParser {
                     overlap = overlap,
                     scale = scale,
                     maxBytes = maxBytes,
-                    supportsGpu = supportsGpu
+                    supportsGpu = supportsGpu,
+                    supportsCpu = supportsCpu,
+                    gpuOnly = gpuOnly,
+                    modelNote = modelNote
                 )
             )
         }

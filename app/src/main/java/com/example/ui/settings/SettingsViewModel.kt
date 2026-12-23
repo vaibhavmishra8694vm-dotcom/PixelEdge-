@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.example.core.ai.AiRuntimeManager
+import com.example.core.ai.InstalledAiModelInfo
 import com.example.core.common.AppResult
 import com.example.core.graph.PresetImportConflictStrategy
 import com.example.core.graph.PresetImportPreview
@@ -45,7 +47,8 @@ data class SettingsUiState(
     val selectedImportStrategy: PresetImportConflictStrategy = PresetImportConflictStrategy.KEEP_BOTH_RENAME,
     val hardwareProfile: DeviceHardwareProfile? = null,
     val isProbingHardware: Boolean = false,
-    val isTransferringLibraryBackup: Boolean = false
+    val isTransferringLibraryBackup: Boolean = false,
+    val installedAiModels: List<InstalledAiModelInfo> = emptyList()
 ) {
     val cacheSizeBytes: Long
         get() = storageReport.totalReclaimableBytes
@@ -63,7 +66,8 @@ class SettingsViewModel(
     private val presetDocumentStorage: PresetDocumentStorage,
     private val hardwareProfileInspector: HardwareProfileInspector,
     private val savedStateHandle: SavedStateHandle,
-    private val libraryOrganizationRepository: LibraryOrganizationRepository? = null
+    private val libraryOrganizationRepository: LibraryOrganizationRepository? = null,
+    private val aiRuntimeManager: AiRuntimeManager? = null
 ) : ViewModel() {
 
     private var pendingImportJson: String?
@@ -118,6 +122,7 @@ class SettingsViewModel(
         restorePendingImportPreviewIfAny()
         refreshCacheSize()
         ensureHardwareProfile()
+        loadInstalledAiModels()
     }
 
     private fun restorePendingImportPreviewIfAny() {
@@ -373,6 +378,14 @@ class SettingsViewModel(
         }
     }
 
+    private fun loadInstalledAiModels() {
+        val manager = aiRuntimeManager ?: return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val models = runCatching { manager.inspectInstalledModels() }.getOrDefault(emptyList())
+            _uiState.update { it.copy(installedAiModels = models) }
+        }
+    }
+
     private fun ensureHardwareProfile() {
         viewModelScope.launch {
             if (_uiState.value.hardwareProfile == null) {
@@ -394,7 +407,8 @@ class SettingsViewModel(
             customPresetRepository: CustomPresetRepository,
             presetDocumentStorage: PresetDocumentStorage,
             hardwareProfileInspector: HardwareProfileInspector,
-            libraryOrganizationRepository: LibraryOrganizationRepository? = null
+            libraryOrganizationRepository: LibraryOrganizationRepository? = null,
+            aiRuntimeManager: AiRuntimeManager? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
@@ -406,7 +420,8 @@ class SettingsViewModel(
                     presetDocumentStorage = presetDocumentStorage,
                     hardwareProfileInspector = hardwareProfileInspector,
                     savedStateHandle = extras.createSavedStateHandle(),
-                    libraryOrganizationRepository = libraryOrganizationRepository
+                    libraryOrganizationRepository = libraryOrganizationRepository,
+                    aiRuntimeManager = aiRuntimeManager
                 ) as T
             }
         }

@@ -19,7 +19,11 @@ data class AiRestorationParams(
     val blend: Float = DEFAULT_BLEND,
     val scaleFactor: Int = DEFAULT_SCALE_FACTOR,
     val mode: AiRestoreMode = AiRestoreMode.BALANCED,
-    val bypassed: Boolean = false
+    val bypassed: Boolean = false,
+    val assetKey: String = "",
+    val modelSha256: String = "",
+    val engineLabel: String = "",
+    val usedMlModel: Boolean = false
 ) {
     fun sanitized(): AiRestorationParams {
         val safeMode = mode
@@ -116,7 +120,11 @@ data class AiRestorationParams(
             EditGraph.PARAM_AI_RESTORE_BLEND to NodeParamValue.FloatValue(s.blend),
             EditGraph.PARAM_AI_RESTORE_SCALE to NodeParamValue.IntValue(s.scaleFactor),
             EditGraph.PARAM_AI_RESTORE_MODE to NodeParamValue.StringValue(s.mode.id),
-            EditGraph.PARAM_AI_RESTORE_BYPASS to NodeParamValue.BoolValue(s.bypassed)
+            EditGraph.PARAM_AI_RESTORE_BYPASS to NodeParamValue.BoolValue(s.bypassed),
+            EditGraph.PARAM_AI_RESTORE_ASSET_KEY to NodeParamValue.StringValue(s.assetKey),
+            EditGraph.PARAM_AI_RESTORE_MODEL_SHA to NodeParamValue.StringValue(s.modelSha256),
+            EditGraph.PARAM_AI_RESTORE_ENGINE_LABEL to NodeParamValue.StringValue(s.engineLabel),
+            EditGraph.PARAM_AI_RESTORE_USED_ML to NodeParamValue.BoolValue(s.usedMlModel)
         )
     }
 
@@ -153,7 +161,11 @@ data class AiRestorationParams(
                 blend = node.floatParam(EditGraph.PARAM_AI_RESTORE_BLEND, DEFAULT_BLEND),
                 scaleFactor = if (mode.isUpscale) mode.scaleFactor else normalizeScaleFactor(storedScale),
                 mode = mode,
-                bypassed = node.boolParam(EditGraph.PARAM_AI_RESTORE_BYPASS, false)
+                bypassed = node.boolParam(EditGraph.PARAM_AI_RESTORE_BYPASS, false),
+                assetKey = node.stringParam(EditGraph.PARAM_AI_RESTORE_ASSET_KEY, ""),
+                modelSha256 = node.stringParam(EditGraph.PARAM_AI_RESTORE_MODEL_SHA, ""),
+                engineLabel = node.stringParam(EditGraph.PARAM_AI_RESTORE_ENGINE_LABEL, ""),
+                usedMlModel = node.boolParam(EditGraph.PARAM_AI_RESTORE_USED_ML, false)
             ).sanitized()
         }
 

@@ -174,7 +174,7 @@ class Phase4BlurNodesTest {
         val decodedRes = PxeRecipeCodec.decode(encoded)
         assertTrue(decodedRes is com.example.core.common.AppResult.Success)
         val decoded = (decodedRes as com.example.core.common.AppResult.Success).data
-        assertEquals(7, decoded.schemaVersion)
+        assertEquals(8, decoded.schemaVersion)
         val dLb = LensBlurParams.fromNode(decoded.graph.nodes.first { it.kind == EditNodeKind.LENS_BLUR })
         val dMb = MotionBlurParams.fromNode(decoded.graph.nodes.first { it.kind == EditNodeKind.MOTION_BLUR })
         assertEquals(BokehApertureShape.HEXAGON, dLb.shape)

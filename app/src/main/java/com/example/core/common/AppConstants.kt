@@ -16,6 +16,7 @@ object AppConstants {
     const val MAX_GRID_COLUMNS = 5
     const val THUMBNAIL_DISK_CACHE_DIR = "pixeledge_thumb_cache"
     const val DECODE_SCRATCH_CACHE_DIR = "pixeledge_decode_cache"
+    const val RESTORE_CACHE_DIR = "pixeledge_restore_cache"
     const val THUMBNAIL_DISK_CACHE_MAX_BYTES = 128L * 1024L * 1024L // 128 MB
 
     // Imaging & GPU tile defaults

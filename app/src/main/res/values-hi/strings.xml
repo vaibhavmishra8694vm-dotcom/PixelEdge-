@@ -436,6 +436,22 @@
     <string name="editor_ai_restore_face_guard_badge">85%% सीमा</string>
     <string name="editor_ai_restore_upscale_badge">%1$dx SR</string>
     <string name="editor_ai_restore_upscale_target">%1$dx → %2$s</string>
+    <string name="editor_ai_restore_rerun">रिस्टोर दोबारा चलाएं</string>
+    <string name="editor_ai_restore_eta_title">अनुमानित समय</string>
+    <string name="editor_ai_restore_eta_continue">जारी रखें</string>
+    <string name="editor_ai_restore_thermal_paused">फ़ोन गर्म हो रहा है — सुरक्षा के लिए रिस्टोर रोक दिया गया है।</string>
+    <string name="editor_ai_restore_cache_missing_hint">रिस्टोर कैश हटा दिया गया है। फिर से बनाने के लिए रिस्टोर दोबारा चलाएं टैप करें।</string>
+    <string name="editor_ai_restore_classic_not_installed">क्लासिक फ़िल्टर (मॉडल इंस्टॉल नहीं है)</string>
+    <string name="editor_ai_restore_classic_unavailable">क्लासिक फ़िल्टर (मॉडल इस फ़ोन पर उपलब्ध नहीं है)</string>
+    <string name="editor_ai_restore_motion_deblur_note">मोशन डीब्लर (मोशन ब्लर के लिए प्रशिक्षित, आउट-ऑफ़-फ़ोकस ब्लर के लिए नहीं)</string>
+    <string name="settings_ai_models_title">ऑफ़लाइन AI मॉडल</string>
+    <string name="settings_ai_models_subtitle">सभी मॉडल इसी डिवाइस पर रहते हैं। ऐप चलते समय कोई इंटरनेट या डाउनलोड नहीं।</string>
+    <string name="settings_ai_models_installed">इंस्टॉल है</string>
+    <string name="settings_ai_models_not_installed">इंस्टॉल नहीं है</string>
+    <string name="settings_ai_models_gpu_only">केवल GPU</string>
+    <string name="settings_ai_models_denoise_label">डीनॉइज़</string>
+    <string name="settings_ai_models_denoise_classic">क्लासिक फ़िल्टर (मॉडल इंस्टॉल नहीं है)</string>
+    <string name="settings_ai_models_view_licenses">मॉडल लाइसेंस और श्रेय देखें</string>
 
     <!-- Step 2: Pure-Kotlin DNG RAW pipeline & 16-bit TIFF export -->
     <string name="editor_raw_decode_progress_percent">%1$d%%</string>

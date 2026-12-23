@@ -26,7 +26,7 @@ class Phase2FrameBorderTest {
         assertTrue("Expected >= 20 frame styles", FrameStyle.entries.size >= 20)
         assertTrue(EditLayer.isGlobalOnly(EditNodeKind.FRAME_BORDER))
         assertTrue(EditLayer.isGlobalOnly(EditNodeKind.TEXT_OVERLAY))
-        assertEquals(7, EditGraph.CURRENT_SCHEMA_VERSION)
+        assertEquals(8, EditGraph.CURRENT_SCHEMA_VERSION)
     }
 
     @Test
@@ -142,7 +142,7 @@ class Phase2FrameBorderTest {
         val decoded = PxeRecipeCodec.decode(json)
         assertTrue(decoded is AppResult.Success)
         val restoredGraph = (decoded as AppResult.Success).data.graph
-        assertEquals(7, restoredGraph.schemaVersion)
+        assertEquals(8, restoredGraph.schemaVersion)
         val restoredNode = restoredGraph.nodes.first { it.kind == EditNodeKind.FRAME_BORDER }
         val restoredParams = FrameBorderParams.fromNode(restoredNode)
         assertEquals(frameParams, restoredParams)

@@ -50,6 +50,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -663,6 +664,11 @@ fun SettingsScreen(
                     onRefresh = viewModel::refreshHardwareProbe
                 )
 
+                OfflineAiModelsCard(
+                    models = uiState.installedAiModels,
+                    onOpenLicenses = onOpenLicenses
+                )
+
                 SettingsSectionCard(title = stringResource(R.string.settings_section_about)) {
                     Surface(
                         onClick = onOpenLicenses,
@@ -914,3 +920,75 @@ private fun HardwareSpecRow(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     }
 }
+
+@Composable
+private fun OfflineAiModelsCard(
+    models: List<com.example.core.ai.InstalledAiModelInfo>,
+    onOpenLicenses: () -> Unit
+) {
+    SettingsSectionCard(
+        title = stringResource(R.string.settings_ai_models_title)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_ai_models_card"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_ai_models_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val denoiseLabel = stringResource(R.string.settings_ai_models_denoise_classic)
+            val gpuOnlyLabel = stringResource(R.string.settings_ai_models_gpu_only)
+            val installedLabel = stringResource(R.string.settings_ai_models_installed)
+            val missingLabel = stringResource(R.string.settings_ai_models_not_installed)
+            if (models.isEmpty()) {
+                Text(
+                    text = missingLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                models.forEachIndexed { idx, model ->
+                    val statusParts = buildList {
+                        if (model.isInstalled && model.sizeMbLabel.isNotBlank()) {
+                            add(model.sizeMbLabel)
+                        } else if (model.isInstalled) {
+                            add(installedLabel)
+                        } else {
+                            add(missingLabel)
+                        }
+                        if (model.gpuOnly) add(gpuOnlyLabel)
+                        if (model.scale > 1) add("${model.scale}x")
+                    }
+                    HardwareSpecRow(
+                        label = model.displayName,
+                        value = statusParts.joinToString(" • "),
+                        isLast = false
+                    )
+                    if (model.modelNote.isNotBlank()) {
+                        Text(
+                            text = model.modelNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            HardwareSpecRow(
+                label = stringResource(R.string.settings_ai_models_denoise_label),
+                value = denoiseLabel,
+                isLast = true
+            )
+            TextButton(
+                onClick = onOpenLicenses,
+                modifier = Modifier.testTag("settings_ai_models_licenses_button")
+            ) {
+                Text(text = stringResource(R.string.settings_ai_models_view_licenses))
+            }
+        }
+    }
+}
+
