@@ -106,7 +106,9 @@ fun PixelEdgeApp(
             exportHistoryRepository = container.exportHistoryRepository,
             batchExportEngine = container.batchExportEngine,
             hardwareProfileInspector = container.hardwareProfileInspector,
-            dispatchers = container.dispatchers
+            dispatchers = container.dispatchers,
+            libraryOrganizationRepository = container.libraryOrganizationRepository,
+            customPresetRepository = container.customPresetRepository
         )
     )
     val sharedExportsViewModel: ExportsViewModel = viewModel(
@@ -292,7 +294,8 @@ fun PixelEdgeApp(
                             projectDraftRepository = container.projectDraftRepository,
                             customPresetRepository = container.customPresetRepository,
                             presetDocumentStorage = container.presetDocumentStorage,
-                            hardwareProfileInspector = container.hardwareProfileInspector
+                            hardwareProfileInspector = container.hardwareProfileInspector,
+                            libraryOrganizationRepository = container.libraryOrganizationRepository
                         )
                     )
                     SettingsScreen(

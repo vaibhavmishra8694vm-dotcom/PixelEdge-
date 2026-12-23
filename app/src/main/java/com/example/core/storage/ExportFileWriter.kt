@@ -484,11 +484,29 @@ class ExportFileWriter(
     ): File {
         val tempFile = File.createTempFile("pixeledge_exp_", ".${options.format.extension}", context.cacheDir)
         try {
+            val compressFormat = resolveCompressFormat(options.format)
+            val chosenQuality = if (options.format.supportsQuality && options.targetFileSizeKb > 0) {
+                val targetBytes = options.targetFileSizeKb.toLong() * 1024L
+                val baos = java.io.ByteArrayOutputStream(64 * 1024)
+                val solved = com.example.core.imaging.TargetFileSizeSolver.solveQuality(
+                    targetBytes = targetBytes,
+                    minQuality = com.example.core.imaging.TargetFileSizeSolver.MIN_FLOOR_QUALITY,
+                    maxQuality = options.quality.coerceIn(com.example.core.imaging.TargetFileSizeSolver.MIN_FLOOR_QUALITY, 100)
+                ) { q ->
+                    baos.reset()
+                    bitmap.compress(compressFormat, q, baos)
+                    baos.size().toLong()
+                }
+                solved.quality
+            } else if (options.format.supportsQuality) {
+                options.quality
+            } else {
+                100
+            }
+
             FileOutputStream(tempFile).use { fos ->
                 BufferedOutputStream(fos, IO_BUFFER_BYTES).use { bos ->
-                    val compressFormat = resolveCompressFormat(options.format)
-                    val quality = if (options.format.supportsQuality) options.quality else 100
-                    val ok = bitmap.compress(compressFormat, quality, bos)
+                    val ok = bitmap.compress(compressFormat, chosenQuality, bos)
                     if (!ok) {
                         throw IllegalStateException("Bitmap encoder returned false for ${options.format.displayName}")
                     }

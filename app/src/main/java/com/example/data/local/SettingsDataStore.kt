@@ -62,6 +62,12 @@ class SettingsDataStore(
         val RECENT_LOOK_IDS = stringPreferencesKey("recent_look_ids")
         val CUSTOM_TEXT_STYLES_JSON = stringPreferencesKey("custom_text_styles_json")
         val PINNED_TOOL_IDS = stringPreferencesKey("pinned_tool_ids")
+        val SHOW_GRID_BADGES = booleanPreferencesKey("show_grid_badges")
+        val HIDE_REJECTED_PHOTOS = booleanPreferencesKey("hide_rejected_photos")
+        val LANGUAGE_TAG = stringPreferencesKey("language_tag")
+        val EDIT_CLIPBOARD_JSON = stringPreferencesKey("edit_clipboard_json")
+        val COPY_EDITS_OPTIONS_JSON = stringPreferencesKey("copy_edits_options_json")
+        val WATERMARK_PRESETS_JSON = stringPreferencesKey("watermark_presets_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -82,7 +88,10 @@ class SettingsDataStore(
                 defaultSortOrder = sortOrder,
                 gridColumns = cols,
                 themeMode = themeMode,
-                gestureHintUseCount = hintUseCount
+                gestureHintUseCount = hintUseCount,
+                showGridBadges = prefs[Keys.SHOW_GRID_BADGES] ?: true,
+                hideRejectedPhotos = prefs[Keys.HIDE_REJECTED_PHOTOS] ?: false,
+                languageTag = prefs[Keys.LANGUAGE_TAG] ?: ""
             )
         }
 
@@ -288,6 +297,55 @@ class SettingsDataStore(
     suspend fun setLastCacheCleanedMillis(timestampMillis: Long) {
         context.pixelEdgeDataStore.edit { prefs ->
             prefs[Keys.LAST_CACHE_CLEANED_MILLIS] = timestampMillis.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun setShowGridBadges(show: Boolean) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.SHOW_GRID_BADGES] = show
+        }
+    }
+
+    suspend fun setHideRejectedPhotos(hide: Boolean) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.HIDE_REJECTED_PHOTOS] = hide
+        }
+    }
+
+    suspend fun setLanguageTag(tag: String) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.LANGUAGE_TAG] = tag.trim()
+        }
+    }
+
+    val editClipboardJsonFlow: Flow<String?> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs -> prefs[Keys.EDIT_CLIPBOARD_JSON] }
+
+    suspend fun setEditClipboardJson(json: String?) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            if (json.isNullOrBlank()) prefs.remove(Keys.EDIT_CLIPBOARD_JSON)
+            else prefs[Keys.EDIT_CLIPBOARD_JSON] = json
+        }
+    }
+
+    val copyEditsOptionsJsonFlow: Flow<String?> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs -> prefs[Keys.COPY_EDITS_OPTIONS_JSON] }
+
+    suspend fun setCopyEditsOptionsJson(json: String) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.COPY_EDITS_OPTIONS_JSON] = json
+        }
+    }
+
+    val watermarkPresetsJsonFlow: Flow<String?> = context.pixelEdgeDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs -> prefs[Keys.WATERMARK_PRESETS_JSON] }
+
+    suspend fun setWatermarkPresetsJson(json: String) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.WATERMARK_PRESETS_JSON] = json
         }
     }
 }

@@ -241,6 +241,12 @@ fun BatchExportBottomSheet(
                 onSelectMode = { mode -> onUpdateOptions { it.withMetadataMode(mode) } }
             )
 
+            ExportExtrasSection(
+                options = options,
+                enabled = controlsEnabled,
+                onUpdateOptions = onUpdateOptions
+            )
+
             ExportNamingAndFolderSection(
                 sampleDisplayName = queuedItems.firstOrNull()?.displayName ?: "IMG_Batch",
                 options = options,

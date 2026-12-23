@@ -563,6 +563,53 @@ class FullResExportEngine(
                 )
             }
 
+            val preFitLongEdge = outputBitmap?.let { max(it.width, it.height) } ?: 0
+            val tw = cleanOptions.targetWidthPx
+            val th = cleanOptions.targetHeightPx
+            if (tw != null && th != null && tw > 0 && th > 0 && outputBitmap != null) {
+                val fitted = ExportFitEngine.applyCropOrPad(
+                    source = outputBitmap,
+                    targetWidth = tw,
+                    targetHeight = th,
+                    fitMode = cleanOptions.fitMode,
+                    focusX = cleanOptions.focusX,
+                    focusY = cleanOptions.focusY,
+                    padColorArgb = cleanOptions.padColorArgb.toInt()
+                )
+                if (fitted !== outputBitmap) {
+                    val oldPhoto = outputBitmap
+                    outputBitmap = fitted
+                    recycleSafely(oldPhoto)
+                }
+            }
+
+            if (cleanOptions.outputSharpeningEnabled && outputBitmap != null) {
+                val outLong = max(outputBitmap.width, outputBitmap.height)
+                val srcLong = max(sourceInfo.orientedWidth, max(sourceInfo.orientedHeight, preFitLongEdge))
+                val sharpened = ExportSharpeningEngine.applyDownscaleSharpen(
+                    source = outputBitmap,
+                    sourceLongEdge = srcLong,
+                    outputLongEdge = outLong
+                )
+                if (sharpened !== outputBitmap) {
+                    val oldPhoto = outputBitmap
+                    outputBitmap = sharpened
+                    recycleSafely(oldPhoto)
+                }
+            }
+
+            if (cleanOptions.watermark.isActive && outputBitmap != null) {
+                WatermarkOverlayRenderer.drawWatermarkOnCanvas(
+                    targetCanvas = Canvas(outputBitmap),
+                    context = context,
+                    config = cleanOptions.watermark,
+                    fullCanvasWidth = outputBitmap.width,
+                    fullCanvasHeight = outputBitmap.height,
+                    tileLeft = 0,
+                    tileTop = 0
+                )
+            }
+
             coroutineContext.ensureActive()
             onProgress(
                 ExportProgressState(

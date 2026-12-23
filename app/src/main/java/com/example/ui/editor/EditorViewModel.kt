@@ -12,12 +12,19 @@ import com.example.core.ai.AiRestoreMode
 import com.example.core.ai.AiRuntimeManager
 import com.example.core.common.ResourceLeaseManager
 import com.example.core.gpu.GpuRenderTelemetry
+import com.example.R
 import com.example.core.graph.BlendMode
+import com.example.core.graph.CopyEditsOptions
+import com.example.core.graph.EditClipboardCodec
+import com.example.core.graph.EditClipboardEngine
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
+import com.example.core.graph.EditPasteMode
 import com.example.core.graph.PresetImportConflictStrategy
+import com.example.core.graph.PxeIntegrityEngine
+import com.example.domain.model.ProjectDraft
 import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.ColorWheelZone
 import com.example.core.imaging.CropAspectRatio
@@ -74,7 +81,7 @@ class EditorViewModel(
     fullResExportEngine: FullResExportEngine,
     batchExportEngine: BatchExportEngine,
     mediaRepository: MediaRepository,
-    projectDraftRepository: ProjectDraftRepository,
+    private val projectDraftRepository: ProjectDraftRepository,
     private val settingsRepository: SettingsRepository,
     exportHistoryRepository: ExportHistoryRepository,
     customPresetRepository: CustomPresetRepository,
@@ -326,6 +333,18 @@ class EditorViewModel(
         viewModelScope.launch {
             settingsRepository.pinnedToolIds.collectLatest { ids ->
                 _uiState.update { it.copy(pinnedToolIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.editClipboardJson.collectLatest { raw ->
+                val decoded = EditClipboardCodec.decodePayload(raw)
+                _uiState.update { it.copy(editClipboard = decoded) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.copyEditsOptionsJson.collectLatest { raw ->
+                val decoded = EditClipboardCodec.decodeOptions(raw)
+                _uiState.update { it.copy(copyEditsOptions = decoded) }
             }
         }
         loadFullResolutionPreview()
@@ -1015,6 +1034,124 @@ class EditorViewModel(
     fun setLensDistortion(value: Float) = opticsController.setLensDistortion(value)
     fun setOpticsVignette(value: Float) = opticsController.setOpticsVignette(value)
     fun resetOptics() = opticsController.resetOptics()
+
+    // --- Copy, Paste & Sync Edits ---
+
+    fun openCopyEditsDialog() {
+        _uiState.update { it.copy(isCopyEditsDialogVisible = true) }
+    }
+
+    fun dismissCopyEditsDialog() {
+        _uiState.update { it.copy(isCopyEditsDialogVisible = false) }
+    }
+
+    fun confirmCopyEdits(options: CopyEditsOptions) {
+        val currentGraph = historyManager.state().currentGraph
+        val sourceLabel = (_uiState.value.canvasState as? EditorCanvasState.Ready)?.displayName
+            .orEmpty()
+            .ifBlank { photoUriString.substringAfterLast('/').ifBlank { "Photo" } }
+        val payload = EditClipboardEngine.copyFromGraph(
+            sourceGraph = currentGraph,
+            sourceLabel = sourceLabel,
+            options = options
+        )
+        _uiState.update {
+            it.copy(
+                copyEditsOptions = options,
+                isCopyEditsDialogVisible = false
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.setCopyEditsOptionsJson(EditClipboardCodec.encodeOptions(options))
+            if (payload.nodeCount > 0) {
+                settingsRepository.setEditClipboardJson(EditClipboardCodec.encodePayload(payload))
+                _uiState.update { it.copy(editClipboard = payload) }
+                _effects.emit(
+                    EditorEffect.ShowStringRes(
+                        R.string.copy_edits_copied_toast,
+                        listOf(payload.sourceLabel, payload.nodeCount)
+                    )
+                )
+            } else {
+                _effects.emit(EditorEffect.ShowStringRes(R.string.copy_edits_nothing_selected))
+            }
+        }
+    }
+
+    fun openPasteEditsDialog() {
+        if (_uiState.value.editClipboard == null) return
+        _uiState.update { it.copy(isPasteEditsDialogVisible = true) }
+    }
+
+    fun dismissPasteEditsDialog() {
+        _uiState.update { it.copy(isPasteEditsDialogVisible = false) }
+    }
+
+    fun confirmPasteEdits(mode: EditPasteMode) {
+        val clipboard = _uiState.value.editClipboard ?: return
+        val currentGraph = historyManager.state().currentGraph
+        val result = EditClipboardEngine.pasteIntoGraph(
+            targetGraph = currentGraph,
+            payload = clipboard,
+            mode = mode
+        )
+        _uiState.update { it.copy(isPasteEditsDialogVisible = false) }
+        historyManager.commit(result.graph, actionLabel = "Paste Edits", coalesceSameAction = false)
+        syncHistoryToUiState(scheduleAutoSave = true)
+        if (result.autoMasksNeedHydration) {
+            maskController.hydratePendingSubjectMasksIfNeeded()
+        }
+        viewModelScope.launch {
+            _effects.emit(
+                EditorEffect.ShowStringRes(
+                    R.string.paste_edits_result_toast,
+                    listOf(result.appliedCount, result.skippedCount)
+                )
+            )
+        }
+    }
+
+    fun openSyncEditsDialog() {
+        viewModelScope.launch {
+            val drafts = projectDraftRepository.getAllDraftsSnapshot()
+            _uiState.update {
+                it.copy(
+                    syncDraftCandidates = drafts,
+                    isSyncEditsDialogVisible = true
+                )
+            }
+        }
+    }
+
+    fun dismissSyncEditsDialog() {
+        _uiState.update { it.copy(isSyncEditsDialogVisible = false) }
+    }
+
+    fun syncEditsFromDraft(draft: ProjectDraft) {
+        val decoded = PxeIntegrityEngine.decodeWithIntegrityRecovery(draft.graphJson, draft.photoUri).document?.graph
+            ?: return
+        val currentGraph = historyManager.state().currentGraph
+        val result = EditClipboardEngine.pasteGraphIntoTarget(
+            targetGraph = currentGraph,
+            sourceGraph = decoded,
+            mode = EditPasteMode.MERGE,
+            options = _uiState.value.copyEditsOptions
+        )
+        _uiState.update { it.copy(isSyncEditsDialogVisible = false) }
+        historyManager.commit(result.graph, actionLabel = "Sync Edits", coalesceSameAction = false)
+        syncHistoryToUiState(scheduleAutoSave = true)
+        if (result.autoMasksNeedHydration) {
+            maskController.hydratePendingSubjectMasksIfNeeded()
+        }
+        viewModelScope.launch {
+            _effects.emit(
+                EditorEffect.ShowStringRes(
+                    R.string.paste_edits_result_toast,
+                    listOf(result.appliedCount, result.skippedCount)
+                )
+            )
+        }
+    }
 
     private fun syncHistoryToUiState(scheduleAutoSave: Boolean) {
         EditorHistorySync.sync(

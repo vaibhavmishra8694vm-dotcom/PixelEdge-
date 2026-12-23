@@ -12,24 +12,41 @@ import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.MonotonicGeneration
+import com.example.core.graph.BulkConflictPolicy
+import com.example.core.graph.BulkEditApplyRunner
+import com.example.core.graph.EditClipboardCodec
+import com.example.core.graph.EditClipboardPayload
+import com.example.core.graph.EditGraph
+import com.example.core.graph.EditPasteMode
+import com.example.core.graph.EditPasteResult
 import com.example.core.imaging.BatchExportEngine
 import com.example.core.imaging.BatchExportItemInput
 import com.example.core.imaging.BatchExportRecipeMode
 import com.example.core.imaging.ExportHistoryFilter
 import com.example.core.imaging.ExportOptions
 import com.example.core.imaging.ExportPresetProfile
+import com.example.core.imaging.StudioLookPreset
 import com.example.core.ml.HardwareProfileInspector
+import com.example.data.repository.CustomPresetRepository
 import com.example.data.repository.ExportHistoryRepository
 import com.example.data.repository.GalleryQueryEngine
+import com.example.data.repository.LibraryOrganizationRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
+import com.example.ui.editor.BulkApplyProgressState
+import com.example.domain.model.AdvancedGalleryFilters
 import com.example.domain.model.GalleryLibraryFilter
 import com.example.domain.model.GallerySortOrder
 import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
+import com.example.domain.model.PhotoColorLabel
+import com.example.domain.model.PhotoFlag
 import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.domain.model.PhotoMetadata
 import com.example.domain.model.ProjectDraft
+import com.example.domain.model.UserAlbum
+import com.example.domain.model.UserAlbumSummary
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,7 +69,9 @@ class GalleryViewModel(
     batchExportEngine: BatchExportEngine,
     hardwareProfileInspector: HardwareProfileInspector,
     private val dispatchers: DispatcherProvider,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val libraryOrganizationRepository: LibraryOrganizationRepository? = null,
+    private val customPresetRepository: CustomPresetRepository? = null
 ) : ViewModel() {
 
     private var rawLibrary: List<PhotoAsset> = emptyList()
@@ -63,6 +82,9 @@ class GalleryViewModel(
     private var latestDrafts: List<ProjectDraft> = emptyList()
     private var latestSnapshotCounts: Map<String, Int> = emptyMap()
     private var latestFavoriteUris: Set<String> = emptySet()
+    private var latestMetadataByUri: Map<String, PhotoMetadata> = emptyMap()
+    private var latestUserAlbums: List<UserAlbum> = emptyList()
+    private var latestAlbumPhotoUrisById: Map<String, Set<String>> = emptyMap()
     private var cachedDraftsRef: List<ProjectDraft>? = null
     private var cachedSnapshotCountsRef: Map<String, Int>? = null
     private var cachedFavoritesRef: Set<String>? = null
@@ -74,6 +96,7 @@ class GalleryViewModel(
     private var filterJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var exifJob: Job? = null
+    private var bulkApplyJob: Job? = null
     private var hasCompletedInitialLoad: Boolean = false
     private val loadLibraryGen = MonotonicGeneration()
     private val filterGen = MonotonicGeneration()
@@ -138,9 +161,44 @@ class GalleryViewModel(
         observeHardwareProfile(hardwareProfileInspector)
         observeExportHistory()
         observeLibraryMetadataIndex()
+        observeLibraryOrganization()
+        observeEditClipboardAndPresets()
         if (_uiState.value.isProjectsSheetVisible) {
             refreshStorageDiagnostics()
             verifyAndRepairProjects(silent = true)
+        }
+    }
+
+    private fun observeEditClipboardAndPresets() {
+        viewModelScope.launch {
+            settingsRepository.editClipboardJson.collectLatest { raw ->
+                val decoded = EditClipboardCodec.decodePayload(raw)
+                _uiState.update { it.copy(editClipboard = decoded) }
+            }
+        }
+        val presetRepo = customPresetRepository ?: return
+        viewModelScope.launch {
+            presetRepo.observeCustomPresets().collectLatest { presets ->
+                _uiState.update { it.copy(customPresets = presets) }
+            }
+        }
+    }
+
+    private fun observeLibraryOrganization() {
+        val repo = libraryOrganizationRepository ?: return
+        viewModelScope.launch {
+            combine(
+                repo.observeMetadataByUri(),
+                repo.observeAlbums(),
+                repo.observeAlbumPhotoUrisMap()
+            ) { meta, albums, albumLinks ->
+                Triple(meta, albums, albumLinks)
+            }.collectLatest { (meta, albums, albumLinks) ->
+                latestMetadataByUri = meta
+                latestUserAlbums = albums
+                latestAlbumPhotoUrisById = albumLinks
+                recomputeDisplayedPhotos()
+            }
         }
     }
 
@@ -166,11 +224,15 @@ class GalleryViewModel(
             settingsRepository.settings.collectLatest { settings ->
                 val current = _uiState.value
                 val changed = current.sortOrder != settings.defaultSortOrder ||
-                    current.gridColumns != settings.gridColumns
+                    current.gridColumns != settings.gridColumns ||
+                    current.showGridBadges != settings.showGridBadges ||
+                    current.hideRejectedPhotos != settings.hideRejectedPhotos
                 _uiState.update { state ->
                     state.copy(
                         sortOrder = settings.defaultSortOrder,
-                        gridColumns = settings.gridColumns
+                        gridColumns = settings.gridColumns,
+                        showGridBadges = settings.showGridBadges,
+                        hideRejectedPhotos = settings.hideRejectedPhotos
                     )
                 }
                 if (changed && rawLibrary.isNotEmpty()) {
@@ -268,6 +330,16 @@ class GalleryViewModel(
                     hasCompletedInitialLoad = true
                     rawLibrary = result.data
                     recomputeDisplayedPhotos(loading = false)
+                    val repo = libraryOrganizationRepository
+                    if (repo != null &&
+                        result.data.isNotEmpty() &&
+                        _uiState.value.permissionState == MediaPermissionState.GRANTED_FULL
+                    ) {
+                        val existingUris = result.data.asSequence().map { it.uriString }.toSet()
+                        viewModelScope.launch {
+                            repo.cleanupMissingPhotos(existingUris)
+                        }
+                    }
                 }
                 is AppResult.Error -> {
                     hasCompletedInitialLoad = true
@@ -349,6 +421,170 @@ class GalleryViewModel(
         viewModelScope.launch {
             projectDraftRepository.toggleFavorite(photoUri)
         }
+    }
+
+    fun toggleStarRating(photoUri: String, star: Int) {
+        val repo = libraryOrganizationRepository ?: return
+        viewModelScope.launch { repo.toggleStarRating(photoUri, star) }
+    }
+
+    fun setStarRating(photoUris: Collection<String>, rating: Int) {
+        val repo = libraryOrganizationRepository ?: return
+        if (photoUris.isEmpty()) return
+        viewModelScope.launch { repo.setStarRating(photoUris, rating) }
+    }
+
+    fun applyRatingToSelected(rating: Int) {
+        setStarRating(_uiState.value.selectedPhotoUris, rating)
+    }
+
+    fun toggleFlag(photoUri: String, flag: PhotoFlag) {
+        val repo = libraryOrganizationRepository ?: return
+        viewModelScope.launch { repo.toggleFlag(photoUri, flag) }
+    }
+
+    fun setFlag(photoUris: Collection<String>, flag: PhotoFlag) {
+        val repo = libraryOrganizationRepository ?: return
+        if (photoUris.isEmpty()) return
+        viewModelScope.launch { repo.setFlag(photoUris, flag) }
+    }
+
+    fun applyFlagToSelected(flag: PhotoFlag) {
+        setFlag(_uiState.value.selectedPhotoUris, flag)
+    }
+
+    fun setColorLabel(photoUris: Collection<String>, color: PhotoColorLabel) {
+        val repo = libraryOrganizationRepository ?: return
+        if (photoUris.isEmpty()) return
+        viewModelScope.launch { repo.setColorLabel(photoUris, color) }
+    }
+
+    fun applyColorLabelToSelected(color: PhotoColorLabel) {
+        setColorLabel(_uiState.value.selectedPhotoUris, color)
+    }
+
+    fun openFiltersSheet() {
+        _uiState.update { it.copy(isFiltersSheetVisible = true) }
+    }
+
+    fun dismissFiltersSheet() {
+        _uiState.update { it.copy(isFiltersSheetVisible = false) }
+    }
+
+    fun updateAdvancedFilters(transform: (AdvancedGalleryFilters) -> AdvancedGalleryFilters) {
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        _uiState.update {
+            it.copy(
+                advancedFilters = transform(it.advancedFilters),
+                savedScrollIndex = 0,
+                savedScrollOffset = 0
+            )
+        }
+        recomputeDisplayedPhotos()
+    }
+
+    fun resetAdvancedFilters() {
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        _uiState.update {
+            it.copy(
+                advancedFilters = AdvancedGalleryFilters(),
+                savedScrollIndex = 0,
+                savedScrollOffset = 0
+            )
+        }
+        recomputeDisplayedPhotos()
+    }
+
+    fun openAlbumsSheet() {
+        _uiState.update { it.copy(isAlbumsSheetVisible = true) }
+    }
+
+    fun dismissAlbumsSheet() {
+        _uiState.update { it.copy(isAlbumsSheetVisible = false) }
+    }
+
+    fun openAlbumFilter(albumId: String) {
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        _uiState.update {
+            it.copy(
+                isAlbumsSheetVisible = false,
+                selectedAlbumId = AppConstants.ALBUM_ALL_ID,
+                libraryFilter = GalleryLibraryFilter.ALL,
+                advancedFilters = it.advancedFilters.copy(userAlbumId = albumId),
+                savedScrollIndex = 0,
+                savedScrollOffset = 0
+            )
+        }
+        savedStateHandle[KEY_SELECTED_ALBUM] = AppConstants.ALBUM_ALL_ID
+        savedStateHandle[KEY_LIBRARY_FILTER] = GalleryLibraryFilter.ALL.key
+        recomputeDisplayedPhotos()
+    }
+
+    fun openAddToAlbumSheet(photoUris: Collection<String>) {
+        if (photoUris.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                isAddToAlbumSheetVisible = true,
+                albumTargetPhotoUris = photoUris.toSet()
+            )
+        }
+    }
+
+    fun dismissAddToAlbumSheet() {
+        _uiState.update {
+            it.copy(
+                isAddToAlbumSheetVisible = false,
+                albumTargetPhotoUris = emptySet()
+            )
+        }
+    }
+
+    fun createAlbum(name: String, addPhotoUris: Collection<String> = emptyList()) {
+        val repo = libraryOrganizationRepository ?: return
+        viewModelScope.launch {
+            val created = repo.createAlbum(name) ?: return@launch
+            if (addPhotoUris.isNotEmpty()) {
+                repo.addPhotosToAlbum(created.albumId, addPhotoUris)
+            }
+        }
+    }
+
+    fun renameAlbum(albumId: String, newName: String) {
+        val repo = libraryOrganizationRepository ?: return
+        viewModelScope.launch { repo.renameAlbum(albumId, newName) }
+    }
+
+    fun deleteAlbum(albumId: String) {
+        val repo = libraryOrganizationRepository ?: return
+        viewModelScope.launch {
+            repo.deleteAlbum(albumId)
+            if (_uiState.value.advancedFilters.userAlbumId == albumId) {
+                updateAdvancedFilters { it.copy(userAlbumId = null) }
+            }
+        }
+    }
+
+    fun addPhotosToAlbum(albumId: String, photoUris: Collection<String>) {
+        val repo = libraryOrganizationRepository ?: return
+        if (photoUris.isEmpty()) return
+        viewModelScope.launch { repo.addPhotosToAlbum(albumId, photoUris) }
+    }
+
+    fun removePhotosFromAlbum(albumId: String, photoUris: Collection<String>) {
+        val repo = libraryOrganizationRepository ?: return
+        if (photoUris.isEmpty()) return
+        viewModelScope.launch { repo.removePhotosFromAlbum(albumId, photoUris) }
+    }
+
+    fun openQuickViewer(photoUri: String) {
+        _uiState.update { it.copy(viewerPhotoUri = photoUri) }
+    }
+
+    fun dismissQuickViewer() {
+        _uiState.update { it.copy(viewerPhotoUri = null) }
     }
 
     fun openProjectsSheet() {
@@ -576,6 +812,93 @@ class GalleryViewModel(
     fun resolvedQueuedBatchItems(): List<BatchExportItemInput> =
         projectAndBatchController.resolvedQueuedBatchItems(rawLibrary)
 
+    // --- Bulk Apply Edits (Clipboard or Saved Preset) ---
+
+    fun openBulkApplyDialog() {
+        if (_uiState.value.selectedPhotoUris.isEmpty()) return
+        _uiState.update { it.copy(isBulkApplyDialogVisible = true) }
+    }
+
+    fun dismissBulkApplyDialog() {
+        _uiState.update { it.copy(isBulkApplyDialogVisible = false) }
+    }
+
+    fun startBulkApplyClipboard(policy: BulkConflictPolicy) {
+        val clipboard = _uiState.value.editClipboard ?: return
+        startBulkApply(policy, BulkEditApplyRunner.clipboardApplier(clipboard))
+    }
+
+    fun startBulkApplyPreset(preset: StudioLookPreset, policy: BulkConflictPolicy) {
+        startBulkApply(policy, BulkEditApplyRunner.presetApplier(preset))
+    }
+
+    private fun startBulkApply(
+        policy: BulkConflictPolicy,
+        applier: (EditGraph, EditPasteMode) -> EditPasteResult
+    ) {
+        if (_uiState.value.bulkApplyProgress.isRunning) return
+        val selectedUris = _uiState.value.selectedPhotoUris
+        val targets = rawLibrary.filter { it.uriString in selectedUris }
+        if (targets.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                isBulkApplyDialogVisible = false,
+                bulkApplyProgress = BulkApplyProgressState(
+                    isRunning = true,
+                    totalCount = targets.size
+                )
+            )
+        }
+        bulkApplyJob?.cancel()
+        bulkApplyJob = viewModelScope.launch {
+            val summary = withContext(dispatchers.io) {
+                BulkEditApplyRunner.applyToPhotos(
+                    targets = targets,
+                    policy = policy,
+                    loadExistingDraft = { uri -> projectDraftRepository.getDraftByUri(uri) },
+                    saveDraft = { draft -> projectDraftRepository.saveDraft(draft) },
+                    applyToGraph = applier,
+                    onProgress = { completed, total, applied, skipped, failed ->
+                        _uiState.update { state ->
+                            state.copy(
+                                bulkApplyProgress = BulkApplyProgressState(
+                                    isRunning = true,
+                                    completedCount = completed,
+                                    totalCount = total,
+                                    appliedCount = applied,
+                                    skippedCount = skipped,
+                                    failedCount = failed
+                                )
+                            )
+                        }
+                    }
+                )
+            }
+            _uiState.update { state ->
+                state.copy(
+                    bulkApplyProgress = BulkApplyProgressState(
+                        isRunning = false,
+                        completedCount = summary.appliedCount + summary.skippedCount + summary.failedCount,
+                        totalCount = summary.totalCount,
+                        appliedCount = summary.appliedCount,
+                        skippedCount = summary.skippedCount,
+                        failedCount = summary.failedCount,
+                        wasCancelled = summary.wasCancelled,
+                        isFinished = true
+                    )
+                )
+            }
+        }
+    }
+
+    fun cancelBulkApply() {
+        bulkApplyJob?.cancel()
+    }
+
+    fun dismissBulkApplyProgress() {
+        _uiState.update { it.copy(bulkApplyProgress = BulkApplyProgressState()) }
+    }
+
     fun onSafDocumentPicked(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch {
@@ -596,6 +919,11 @@ class GalleryViewModel(
         val draftsSnapshot = latestDrafts
         val snapCountsSnapshot = latestSnapshotCounts
         val favoritesSnapshot = latestFavoriteUris
+        val metadataSnapshot = latestMetadataByUri
+        val userAlbumsSnapshot = latestUserAlbums
+        val albumLinksSnapshot = latestAlbumPhotoUrisById
+        val advancedFiltersSnapshot = currentState.advancedFilters
+        val hideRejectedSnapshot = currentState.hideRejectedPhotos
         filterJob = viewModelScope.launch {
             val computed = withContext(dispatchers.default) {
                 if (draftsSnapshot != cachedDraftsRef ||
@@ -641,7 +969,16 @@ class GalleryViewModel(
                     cameraModelCache = mediaRepository.getCachedCameraModels(),
                     libraryFilter = currentState.libraryFilter,
                     favoriteUris = favoritesSnapshot,
-                    projectLinkedUris = projectLinkedUris
+                    projectLinkedUris = projectLinkedUris,
+                    metadataByUri = metadataSnapshot,
+                    advancedFilters = advancedFiltersSnapshot,
+                    albumPhotoUrisById = albumLinksSnapshot,
+                    hideRejectedInAll = hideRejectedSnapshot
+                )
+                val userAlbumSummaries = GalleryQueryEngine.buildUserAlbumSummaries(
+                    albums = userAlbumsSnapshot,
+                    albumPhotoUrisById = albumLinksSnapshot,
+                    libraryUris = deviceLibraryUris
                 )
                 val projectSummaries = GalleryQueryEngine.buildPxeProjectSummaries(
                     drafts = draftsSnapshot,
@@ -678,7 +1015,10 @@ class GalleryViewModel(
                     linksByUri = linksByUri,
                     projectSummaries = projectSummaries,
                     libraryCounts = libraryCounts,
-                    favoriteUris = favoritesSnapshot
+                    favoriteUris = favoritesSnapshot,
+                    metadataByUri = metadataSnapshot,
+                    userAlbums = userAlbumSummaries,
+                    albumPhotoUrisById = albumLinksSnapshot
                 )
             }
             if (!filterGen.isCurrent(token)) return@launch
@@ -699,6 +1039,9 @@ class GalleryViewModel(
                     recentDrafts = computed.recentDrafts,
                     totalLibraryCount = snapshot.size,
                     favoriteUris = computed.favoriteUris,
+                    metadataByUri = computed.metadataByUri,
+                    userAlbums = computed.userAlbums,
+                    albumPhotoUrisById = computed.albumPhotoUrisById,
                     projectLinksByUri = computed.linksByUri,
                     projectSummaries = computed.projectSummaries,
                     libraryCounts = computed.libraryCounts
@@ -716,7 +1059,10 @@ class GalleryViewModel(
         val linksByUri: Map<String, PhotoLibraryLinkInfo>,
         val projectSummaries: List<com.example.domain.model.PxeProjectSummary>,
         val libraryCounts: com.example.data.repository.GalleryLibraryCounts,
-        val favoriteUris: Set<String>
+        val favoriteUris: Set<String>,
+        val metadataByUri: Map<String, PhotoMetadata>,
+        val userAlbums: List<UserAlbumSummary>,
+        val albumPhotoUrisById: Map<String, Set<String>>
     )
 
     private fun startObservingMediaStore() {
@@ -743,6 +1089,7 @@ class GalleryViewModel(
         searchDebounceJob?.cancel()
         filterJob?.cancel()
         exifJob?.cancel()
+        bulkApplyJob?.cancel()
         super.onCleared()
     }
 
@@ -769,7 +1116,9 @@ class GalleryViewModel(
             exportHistoryRepository: ExportHistoryRepository,
             batchExportEngine: BatchExportEngine,
             hardwareProfileInspector: HardwareProfileInspector,
-            dispatchers: DispatcherProvider
+            dispatchers: DispatcherProvider,
+            libraryOrganizationRepository: LibraryOrganizationRepository? = null,
+            customPresetRepository: CustomPresetRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
@@ -781,7 +1130,9 @@ class GalleryViewModel(
                     batchExportEngine = batchExportEngine,
                     hardwareProfileInspector = hardwareProfileInspector,
                     dispatchers = dispatchers,
-                    savedStateHandle = extras.createSavedStateHandle()
+                    savedStateHandle = extras.createSavedStateHandle(),
+                    libraryOrganizationRepository = libraryOrganizationRepository,
+                    customPresetRepository = customPresetRepository
                 ) as T
             }
         }

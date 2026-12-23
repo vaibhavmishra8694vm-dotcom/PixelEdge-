@@ -19,6 +19,9 @@ class SettingsRepository(
     val recentLookIds: Flow<List<String>> = settingsDataStore.recentLookIdsFlow
     val customTextStyles: Flow<List<com.example.core.imaging.TextStylePreset>> = settingsDataStore.customTextStylesFlow
     val pinnedToolIds: Flow<List<StudioToolId>> = settingsDataStore.pinnedToolIdsFlow
+    val editClipboardJson: Flow<String?> = settingsDataStore.editClipboardJsonFlow
+    val copyEditsOptionsJson: Flow<String?> = settingsDataStore.copyEditsOptionsJsonFlow
+    val watermarkPresetsJson: Flow<String?> = settingsDataStore.watermarkPresetsJsonFlow
 
     suspend fun updateSortOrder(sortOrder: GallerySortOrder) {
         settingsDataStore.setSortOrder(sortOrder)
@@ -66,5 +69,29 @@ class SettingsRepository(
 
     suspend fun resetPinnedToolIds() {
         settingsDataStore.resetPinnedToolIds()
+    }
+
+    suspend fun updateShowGridBadges(show: Boolean) {
+        settingsDataStore.setShowGridBadges(show)
+    }
+
+    suspend fun updateHideRejectedPhotos(hide: Boolean) {
+        settingsDataStore.setHideRejectedPhotos(hide)
+    }
+
+    suspend fun updateLanguageTag(tag: String) {
+        settingsDataStore.setLanguageTag(tag)
+    }
+
+    suspend fun setEditClipboardJson(json: String?) {
+        settingsDataStore.setEditClipboardJson(json)
+    }
+
+    suspend fun setCopyEditsOptionsJson(json: String) {
+        settingsDataStore.setCopyEditsOptionsJson(json)
+    }
+
+    suspend fun setWatermarkPresetsJson(json: String) {
+        settingsDataStore.setWatermarkPresetsJson(json)
     }
 }

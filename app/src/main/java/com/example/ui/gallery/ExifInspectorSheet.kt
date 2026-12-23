@@ -45,7 +45,8 @@ import com.example.ui.theme.MonoSpecStyle
 fun ExifInspectorBottomSheet(
     state: ExifInspectorState,
     onOpenInEditor: (PhotoAsset) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenQuickViewer: ((PhotoAsset) -> Unit)? = null
 ) {
     if (state is ExifInspectorState.Hidden) return
 
@@ -130,6 +131,22 @@ fun ExifInspectorBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(spacing.lg))
+
+            if (onOpenQuickViewer != null) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenQuickViewer(photo)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("exif_open_quick_viewer_button")
+                ) {
+                    Text(stringResource(R.string.gallery_quick_viewer_open))
+                }
+                Spacer(modifier = Modifier.height(spacing.xs))
+            }
 
             Button(
                 onClick = {

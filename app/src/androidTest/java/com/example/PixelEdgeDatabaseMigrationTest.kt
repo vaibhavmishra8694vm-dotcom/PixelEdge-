@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Instrumented Room migration test verifying every schema step from v1 to v6 on a real SQLite
+ * Instrumented Room migration test verifying every schema step from v1 to v7 on a real SQLite
  * engine without requiring extra `room-testing` dependencies.
  */
 @RunWith(AndroidJUnit4::class)
@@ -54,14 +54,15 @@ class PixelEdgeDatabaseMigrationTest {
         v1Db.close()
         helper.close()
 
-        // 2. Execute Room's full migration chain 1 -> 2 -> 3 -> 4 -> 5 -> 6
+        // 2. Execute Room's full migration chain 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7
         val migratedRoomDb = Room.databaseBuilder(context, PixelEdgeDatabase::class.java, dbName)
             .addMigrations(
                 PixelEdgeDatabase.MIGRATION_1_2,
                 PixelEdgeDatabase.MIGRATION_2_3,
                 PixelEdgeDatabase.MIGRATION_3_4,
                 PixelEdgeDatabase.MIGRATION_4_5,
-                PixelEdgeDatabase.MIGRATION_5_6
+                PixelEdgeDatabase.MIGRATION_5_6,
+                PixelEdgeDatabase.MIGRATION_6_7
             )
             .build()
 
@@ -78,7 +79,10 @@ class PixelEdgeDatabaseMigrationTest {
                 "project_snapshots",
                 "export_history",
                 "custom_presets",
-                "favorite_photos"
+                "favorite_photos",
+                "photo_metadata",
+                "user_albums",
+                "album_photo_cross_ref"
             )
             for (table in expectedTables) {
                 sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?", arrayOf(table)).use { c ->
@@ -96,6 +100,7 @@ class PixelEdgeDatabaseMigrationTest {
             }
 
             assertNotNull(migratedRoomDb.favoritePhotoDao())
+            assertNotNull(migratedRoomDb.libraryOrganizationDao())
             assertNotNull(migratedRoomDb.customPresetDao())
             assertNotNull(migratedRoomDb.exportHistoryDao())
             assertNotNull(migratedRoomDb.projectSnapshotDao())

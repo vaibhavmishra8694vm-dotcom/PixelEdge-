@@ -27,6 +27,13 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.SemiBold)
 )
 
+val NotoSansDevanagariFamily = FontFamily(
+    Font(R.font.noto_sans_devanagari, FontWeight.Normal),
+    Font(R.font.noto_sans_devanagari, FontWeight.Medium),
+    Font(R.font.noto_sans_devanagari, FontWeight.SemiBold),
+    Font(R.font.noto_sans_devanagari, FontWeight.Bold)
+)
+
 val MonoSpecStyle = TextStyle(
     fontFamily = JetBrainsMonoFamily,
     fontWeight = FontWeight.Medium,
@@ -43,89 +50,96 @@ val MonoBadgeStyle = TextStyle(
     letterSpacing = 0.6.sp
 )
 
-val PixelEdgeTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.15.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.15.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.1.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.4.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp
+fun pixelEdgeTypography(useDevanagari: Boolean = false): Typography {
+    val headingFont = if (useDevanagari) NotoSansDevanagariFamily else SpaceGroteskFamily
+    val bodyFont = if (useDevanagari) NotoSansDevanagariFamily else InterFamily
+    val lineBoost = if (useDevanagari) 4 else 0
+    return Typography(
+        displaySmall = TextStyle(
+            fontFamily = headingFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 32.sp,
+            lineHeight = (38 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else (-0.5).sp
+        ),
+        headlineMedium = TextStyle(
+            fontFamily = headingFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 24.sp,
+            lineHeight = (30 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else (-0.25).sp
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = headingFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 20.sp,
+            lineHeight = (26 + lineBoost).sp,
+            letterSpacing = 0.sp
+        ),
+        titleLarge = TextStyle(
+            fontFamily = headingFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            lineHeight = (24 + lineBoost).sp,
+            letterSpacing = 0.sp
+        ),
+        titleMedium = TextStyle(
+            fontFamily = headingFont,
+            fontWeight = FontWeight.Medium,
+            fontSize = 16.sp,
+            lineHeight = (22 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.1.sp
+        ),
+        titleSmall = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            lineHeight = (20 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.1.sp
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = (22 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.15.sp
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = 13.sp,
+            lineHeight = (19 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.15.sp
+        ),
+        bodySmall = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.sp,
+            lineHeight = (16 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.2.sp
+        ),
+        labelLarge = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            lineHeight = (18 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.1.sp
+        ),
+        labelMedium = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = (16 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.4.sp
+        ),
+        labelSmall = TextStyle(
+            fontFamily = bodyFont,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            lineHeight = (14 + lineBoost).sp,
+            letterSpacing = if (useDevanagari) 0.sp else 0.2.sp
+        )
     )
-)
+}
+
+val PixelEdgeTypography = pixelEdgeTypography(useDevanagari = false)

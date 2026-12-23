@@ -11,10 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import java.util.Locale
 import kotlin.math.pow
 
 @Immutable
@@ -216,13 +219,17 @@ fun PixelEdgeTheme(
         }
     }
 
+    val configuration = LocalConfiguration.current
+    val isHindi = configuration.locales.get(0)?.language?.lowercase(Locale.ROOT) == "hi"
+    val typography = remember(isHindi) { pixelEdgeTypography(useDevanagari = isHindi) }
+
     CompositionLocalProvider(
         LocalStudioSpacing provides StudioSpacing(),
         LocalStudioColors provides studioColors
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = PixelEdgeTypography,
+            typography = typography,
             shapes = PixelEdgeShapes,
             content = content
         )

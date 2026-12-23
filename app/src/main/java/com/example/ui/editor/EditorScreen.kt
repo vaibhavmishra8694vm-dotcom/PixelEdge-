@@ -195,6 +195,14 @@ fun EditorScreen(
         viewModel.effects.collectLatest { effect ->
             when (effect) {
                 is EditorEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is EditorEffect.ShowStringRes -> {
+                    val msg = if (effect.formatArgs.isEmpty()) {
+                        context.getString(effect.resId)
+                    } else {
+                        context.getString(effect.resId, *effect.formatArgs.toTypedArray())
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
             }
         }
     }
@@ -375,6 +383,7 @@ fun EditorScreen(
                 isCurveNodeSelected = isCurveNodeSelected,
                 showCurveMiniGraph = uiState.showCurveMiniGraph,
                 isZoomed = uiState.viewport.isZoomed,
+                hasCopiedEdits = uiState.editClipboard != null,
                 onNavigateBack = navigateBackWithFlush,
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
@@ -384,6 +393,9 @@ fun EditorScreen(
                 onOpenLayers = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
                 onOpenMask = { viewModel.enterMaskMode() },
                 onApplyAutoTone = viewModel::applyAutoToActiveNode,
+                onCopyEdits = viewModel::openCopyEditsDialog,
+                onPasteEdits = viewModel::openPasteEditsDialog,
+                onSyncEdits = viewModel::openSyncEditsDialog,
                 onOpenSnapshots = { viewModel.openSheet(EditorActiveSheet.SNAPSHOTS) },
                 onTogglePinDraft = viewModel::togglePinDraft,
                 onOpenExif = viewModel::openExifInspector,
@@ -1340,4 +1352,26 @@ fun EditorScreen(
             }
         )
     }
+
+    CopyEditsOptionsDialog(
+        visible = uiState.isCopyEditsDialogVisible,
+        initialOptions = uiState.copyEditsOptions,
+        onConfirmCopy = viewModel::confirmCopyEdits,
+        onDismiss = viewModel::dismissCopyEditsDialog
+    )
+
+    PasteEditsDialog(
+        visible = uiState.isPasteEditsDialogVisible,
+        clipboard = uiState.editClipboard,
+        onConfirmPaste = viewModel::confirmPasteEdits,
+        onDismiss = viewModel::dismissPasteEditsDialog
+    )
+
+    SyncEditsPickerDialog(
+        visible = uiState.isSyncEditsDialogVisible,
+        drafts = uiState.syncDraftCandidates,
+        currentPhotoUri = uiState.uriString,
+        onSelectDraft = viewModel::syncEditsFromDraft,
+        onDismiss = viewModel::dismissSyncEditsDialog
+    )
 }

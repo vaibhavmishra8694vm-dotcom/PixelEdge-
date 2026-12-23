@@ -73,6 +73,7 @@ import com.example.domain.model.ImageFormat
 import com.example.domain.model.MediaPermissionState
 import com.example.domain.model.PhotoAsset
 import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.domain.model.PhotoMetadata
 import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
@@ -236,6 +237,8 @@ fun PhotoGridTile(
     isSelected: Boolean = false,
     isFavorite: Boolean = false,
     linkInfo: PhotoLibraryLinkInfo? = null,
+    metadata: PhotoMetadata? = null,
+    showBadges: Boolean = true,
     onToggleFavorite: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -300,6 +303,15 @@ fun PhotoGridTile(
                     )
                 }
             }
+        }
+
+        if (showBadges && metadata != null && !metadata.isEmpty) {
+            PhotoMetadataBadges(
+                metadata = metadata,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = if (isSelectionMode) 30.dp else 5.dp, top = 5.dp)
+            )
         }
 
         val badge = photo.format.badgeLabel
@@ -377,6 +389,8 @@ fun PhotoListRow(
     isSelected: Boolean = false,
     isFavorite: Boolean = false,
     linkInfo: PhotoLibraryLinkInfo? = null,
+    metadata: PhotoMetadata? = null,
+    showBadges: Boolean = true,
     onToggleFavorite: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -477,6 +491,10 @@ fun PhotoListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (showBadges && metadata != null && !metadata.isEmpty) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    PhotoMetadataBadges(metadata = metadata)
+                }
             }
             if (!isSelectionMode && onToggleFavorite != null) {
                 IconButton(
@@ -792,6 +810,8 @@ fun GallerySortOrder.labelResId(): Int = when (this) {
     GallerySortOrder.SIZE_ASC -> R.string.sort_size_asc
     GallerySortOrder.NAME_ASC -> R.string.sort_name_asc
     GallerySortOrder.NAME_DESC -> R.string.sort_name_desc
+    GallerySortOrder.RATING_DESC -> R.string.sort_rating_desc
+    GallerySortOrder.RATING_ASC -> R.string.sort_rating_asc
 }
 
 @Composable

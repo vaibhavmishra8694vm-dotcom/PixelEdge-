@@ -87,6 +87,8 @@ import com.example.R
 import com.example.core.storage.MediaPermissionHelper
 import com.example.domain.model.MediaPermissionState
 import com.example.ui.editor.BatchExportBottomSheet
+import com.example.ui.editor.BulkApplyEditsDialog
+import com.example.ui.editor.BulkApplyProgressDialog
 import com.example.ui.editor.ExportHistoryDiagnosticsSheet
 import com.example.ui.theme.LocalStudioSpacing
 import com.example.ui.theme.MonoBadgeStyle
@@ -147,7 +149,19 @@ fun GalleryScreen(
         viewModel.completeRelinkWithPickedUri(uri)
     }
 
-    BackHandler(enabled = uiState.isProjectsSheetVisible) {
+    BackHandler(enabled = uiState.viewerPhotoUri != null) {
+        viewModel.dismissQuickViewer()
+    }
+
+    BackHandler(enabled = uiState.isAlbumsSheetVisible && uiState.viewerPhotoUri == null) {
+        viewModel.dismissAlbumsSheet()
+    }
+
+    BackHandler(enabled = uiState.isFiltersSheetVisible && !uiState.isAlbumsSheetVisible && uiState.viewerPhotoUri == null) {
+        viewModel.dismissFiltersSheet()
+    }
+
+    BackHandler(enabled = uiState.isProjectsSheetVisible && !uiState.isFiltersSheetVisible && !uiState.isAlbumsSheetVisible && uiState.viewerPhotoUri == null) {
         viewModel.dismissProjectsSheet()
     }
 
@@ -159,7 +173,10 @@ fun GalleryScreen(
         enabled = uiState.isSelectionMode &&
             !uiState.batchExportState.isRunning &&
             !uiState.isHistorySheetVisible &&
-            !uiState.isProjectsSheetVisible
+            !uiState.isProjectsSheetVisible &&
+            !uiState.isFiltersSheetVisible &&
+            !uiState.isAlbumsSheetVisible &&
+            uiState.viewerPhotoUri == null
     ) {
         viewModel.exitSelectionMode()
     }
@@ -451,7 +468,20 @@ fun GalleryScreen(
                 selectedFilter = uiState.libraryFilter,
                 counts = uiState.libraryCounts,
                 onSelectFilter = viewModel::selectLibraryFilter,
-                onOpenProjectsSheet = viewModel::openProjectsSheet
+                onOpenProjectsSheet = viewModel::openProjectsSheet,
+                activeFilterCount = uiState.advancedFilters.activeCount,
+                userAlbumsCount = uiState.userAlbums.size,
+                onOpenFiltersSheet = viewModel::openFiltersSheet,
+                onResetFilters = viewModel::resetAdvancedFilters,
+                onOpenAlbumsSheet = viewModel::openAlbumsSheet,
+                hasCopiedEdits = uiState.editClipboard != null,
+                onCopiedEditsChipClick = {
+                    if (uiState.isSelectionMode && uiState.selectedPhotoUris.isNotEmpty()) {
+                        viewModel.openBulkApplyDialog()
+                    } else if (!uiState.isSelectionMode) {
+                        viewModel.toggleSelectionMode()
+                    }
+                }
             )
 
             when {
@@ -494,6 +524,11 @@ fun GalleryScreen(
         }
 
         if (uiState.isSelectionMode) {
+            val singleSelectedMeta = if (uiState.selectedPhotoUris.size == 1) {
+                uiState.metadataByUri[uiState.selectedPhotoUris.first()]
+            } else {
+                null
+            }
             GalleryBatchSelectionBar(
                 selectedCount = uiState.selectedPhotoUris.size,
                 recipeLabel = uiState.batchRecipeLabel,
@@ -502,6 +537,28 @@ fun GalleryScreen(
                 },
                 onClearRecipe = viewModel::clearBatchRecipeOverride,
                 onBatchExport = viewModel::openBatchExportSheet,
+                selectionRating = singleSelectedMeta?.starRating ?: 0,
+                selectionFlag = singleSelectedMeta?.flag ?: com.example.domain.model.PhotoFlag.NONE,
+                selectionColor = singleSelectedMeta?.colorLabel ?: com.example.domain.model.PhotoColorLabel.NONE,
+                onRateSelected = { star ->
+                    if (uiState.selectedPhotoUris.size == 1) {
+                        viewModel.toggleStarRating(uiState.selectedPhotoUris.first(), star)
+                    } else {
+                        viewModel.applyRatingToSelected(star)
+                    }
+                },
+                onFlagSelected = { flag ->
+                    if (uiState.selectedPhotoUris.size == 1) {
+                        viewModel.toggleFlag(uiState.selectedPhotoUris.first(), flag)
+                    } else {
+                        viewModel.applyFlagToSelected(flag)
+                    }
+                },
+                onColorSelected = viewModel::applyColorLabelToSelected,
+                onAddSelectedToAlbum = {
+                    viewModel.openAddToAlbumSheet(uiState.selectedPhotoUris)
+                },
+                onBulkApply = viewModel::openBulkApplyDialog,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -519,7 +576,55 @@ fun GalleryScreen(
     ExifInspectorBottomSheet(
         state = uiState.exifInspector,
         onOpenInEditor = viewModel::onPhotoClicked,
+        onOpenQuickViewer = { photo -> viewModel.openQuickViewer(photo.uriString) },
         onDismiss = viewModel::dismissExifInspector
+    )
+
+    GalleryFiltersBottomSheet(
+        visible = uiState.isFiltersSheetVisible,
+        filters = uiState.advancedFilters,
+        sortOrder = uiState.sortOrder,
+        userAlbums = uiState.userAlbums,
+        onUpdateFilters = viewModel::updateAdvancedFilters,
+        onResetFilters = viewModel::resetAdvancedFilters,
+        onSelectSortOrder = viewModel::updateSortOrder,
+        onOpenAlbumsSheet = viewModel::openAlbumsSheet,
+        onDismiss = viewModel::dismissFiltersSheet
+    )
+
+    GalleryAlbumsSheet(
+        visible = uiState.isAlbumsSheetVisible,
+        albums = uiState.userAlbums,
+        onCreateAlbum = { name -> viewModel.createAlbum(name) },
+        onRenameAlbum = viewModel::renameAlbum,
+        onDeleteAlbum = viewModel::deleteAlbum,
+        onOpenAlbum = viewModel::openAlbumFilter,
+        onDismiss = viewModel::dismissAlbumsSheet
+    )
+
+    AddToAlbumDialog(
+        visible = uiState.isAddToAlbumSheetVisible,
+        targetPhotoUris = uiState.albumTargetPhotoUris,
+        albums = uiState.userAlbums,
+        onCreateAlbumWithPhotos = { name, uris -> viewModel.createAlbum(name, uris) },
+        onAddPhotos = viewModel::addPhotosToAlbum,
+        onRemovePhotos = viewModel::removePhotosFromAlbum,
+        onDismiss = viewModel::dismissAddToAlbumSheet
+    )
+
+    val viewerPhoto = uiState.viewerPhotoUri?.let { uri ->
+        uiState.displayedPhotos.firstOrNull { it.uriString == uri }
+            ?: uiState.recentPhotos.firstOrNull { it.uriString == uri }
+    }
+    GalleryQuickViewerOverlay(
+        photo = viewerPhoto,
+        metadata = viewerPhoto?.let { uiState.metadataByUri[it.uriString] },
+        onTapStar = { star -> viewerPhoto?.let { viewModel.toggleStarRating(it.uriString, star) } },
+        onTapFlag = { flag -> viewerPhoto?.let { viewModel.toggleFlag(it.uriString, flag) } },
+        onTapColor = { color -> viewerPhoto?.let { viewModel.setColorLabel(listOf(it.uriString), color) } },
+        onAddToAlbum = { viewerPhoto?.let { viewModel.openAddToAlbumSheet(listOf(it.uriString)) } },
+        onOpenEditor = { photo -> onOpenEditor(photo.uriString) },
+        onDismiss = viewModel::dismissQuickViewer
     )
 
     val queuedBatchItems = remember(uiState.isBatchSheetVisible, uiState.selectedPhotoUris, uiState.batchRecipeMode, uiState.batchRecipeLabel) {
@@ -584,6 +689,22 @@ fun GalleryScreen(
         onDeleteProject = viewModel::deletePxeProject,
         onDismiss = viewModel::dismissProjectsSheet
     )
+
+    BulkApplyEditsDialog(
+        visible = uiState.isBulkApplyDialogVisible,
+        selectedCount = uiState.selectedPhotoUris.size,
+        clipboard = uiState.editClipboard,
+        customPresets = uiState.customPresets,
+        onApplyClipboard = viewModel::startBulkApplyClipboard,
+        onApplyPreset = viewModel::startBulkApplyPreset,
+        onDismiss = viewModel::dismissBulkApplyDialog
+    )
+
+    BulkApplyProgressDialog(
+        state = uiState.bulkApplyProgress,
+        onCancel = viewModel::cancelBulkApply,
+        onDismiss = viewModel::dismissBulkApplyProgress
+    )
 }
 
 @Composable
@@ -643,6 +764,8 @@ private fun GalleryPhotoContent(
                         isSelected = photo.uriString in uiState.selectedPhotoUris,
                         isFavorite = photo.uriString in uiState.favoriteUris,
                         linkInfo = uiState.projectLinksByUri[photo.uriString],
+                        metadata = uiState.metadataByUri[photo.uriString],
+                        showBadges = uiState.showGridBadges,
                         onToggleFavorite = { onToggleFavorite(photo.uriString) }
                     )
                 }
@@ -683,6 +806,8 @@ private fun GalleryPhotoContent(
                     isSelected = photo.uriString in uiState.selectedPhotoUris,
                     isFavorite = photo.uriString in uiState.favoriteUris,
                     linkInfo = uiState.projectLinksByUri[photo.uriString],
+                    metadata = uiState.metadataByUri[photo.uriString],
+                    showBadges = uiState.showGridBadges,
                     onToggleFavorite = { onToggleFavorite(photo.uriString) }
                 )
             }

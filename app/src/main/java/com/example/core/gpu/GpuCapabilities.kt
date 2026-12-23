@@ -87,12 +87,12 @@ class GpuCapabilityDetector(
     )
 
     private fun probeEglOffscreen(tryEs3: Boolean): EglProbeResult {
-        var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
-        var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
-        var surface: EGLSurface = EGL14.EGL_NO_SURFACE
+        var display: EGLDisplay? = null
+        var eglContext: EGLContext? = null
+        var surface: EGLSurface? = null
         return try {
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-            if (display == EGL14.EGL_NO_DISPLAY) return EglProbeResult()
+            if (display == null || display == EGL14.EGL_NO_DISPLAY) return EglProbeResult()
 
             val version = IntArray(2)
             if (!EGL14.eglInitialize(display, version, 0, version, 1)) return EglProbeResult()
@@ -122,7 +122,7 @@ class GpuCapabilityDetector(
                 EGL14.EGL_NONE
             )
             eglContext = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
-            if (eglContext == EGL14.EGL_NO_CONTEXT) return EglProbeResult()
+            if (eglContext == null || eglContext == EGL14.EGL_NO_CONTEXT) return EglProbeResult()
 
             val surfaceAttribs = intArrayOf(
                 EGL14.EGL_WIDTH, 1,
@@ -130,7 +130,7 @@ class GpuCapabilityDetector(
                 EGL14.EGL_NONE
             )
             surface = EGL14.eglCreatePbufferSurface(display, configs[0], surfaceAttribs, 0)
-            if (surface == EGL14.EGL_NO_SURFACE) return EglProbeResult()
+            if (surface == null || surface == EGL14.EGL_NO_SURFACE) return EglProbeResult()
 
             if (!EGL14.eglMakeCurrent(display, surface, surface, eglContext)) return EglProbeResult()
 
@@ -161,15 +161,15 @@ class GpuCapabilityDetector(
             EglProbeResult()
         } finally {
             runCatching {
-                if (display != EGL14.EGL_NO_DISPLAY) {
+                if (display != null && display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(
                         display,
                         EGL14.EGL_NO_SURFACE,
                         EGL14.EGL_NO_SURFACE,
                         EGL14.EGL_NO_CONTEXT
                     )
-                    if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
-                    if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, eglContext)
+                    if (surface != null && surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
+                    if (eglContext != null && eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, eglContext)
                     EGL14.eglTerminate(display)
                 }
             }
@@ -177,10 +177,11 @@ class GpuCapabilityDetector(
     }
 
     private fun probeVulkan(pm: PackageManager): VulkanSupportInfo {
-        val level = pm.systemAvailableFeatures
+        val features = runCatching { pm.systemAvailableFeatures }.getOrNull().orEmpty()
+        val level = features
             .firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL }
             ?.version ?: -1
-        val versionRaw = pm.systemAvailableFeatures
+        val versionRaw = features
             .firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION }
             ?.version ?: 0
 

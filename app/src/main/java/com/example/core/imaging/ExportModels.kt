@@ -243,7 +243,17 @@ data class ExportOptions(
     val use16BitPipeline: Boolean = true,
     val activePresetId: String? = null,
     val namingConfig: ExportNamingConfig = ExportNamingConfig(),
-    val tiffDeflateCompression: Boolean = true
+    val tiffDeflateCompression: Boolean = true,
+    val socialPresetId: String? = null,
+    val targetWidthPx: Int? = null,
+    val targetHeightPx: Int? = null,
+    val fitMode: ExportFitMode = ExportFitMode.CROP_TO_FILL,
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.5f,
+    val padColorArgb: Long = 0xFF000000L,
+    val targetFileSizeKb: Int = 0,
+    val outputSharpeningEnabled: Boolean = true,
+    val watermark: WatermarkConfig = WatermarkConfig()
 ) {
     val effectiveMetadataMode: ExportMetadataMode
         get() = if (!preserveExif && metadataMode == ExportMetadataMode.PRESERVE_ESSENTIAL) {
@@ -276,7 +286,11 @@ data class ExportOptions(
             quality = quality.coerceIn(MIN_QUALITY, MAX_QUALITY),
             metadataMode = effMode,
             preserveExif = effMode != ExportMetadataMode.STRIP_ALL,
-            namingConfig = namingConfig.sanitized()
+            namingConfig = namingConfig.sanitized(),
+            focusX = focusX.coerceIn(0f, 1f),
+            focusY = focusY.coerceIn(0f, 1f),
+            targetFileSizeKb = targetFileSizeKb.coerceAtLeast(0),
+            watermark = watermark.sanitized()
         )
     }
 
@@ -444,6 +458,25 @@ object ExportPlanner {
             outputHeight = outH,
             scaleFactor = (aiAppliedScale * scale.toFloat())
         )
+    }
+
+    fun computeDimensionPlan(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        graph: EditGraph?,
+        options: ExportOptions
+    ): ExportDimensionPlan {
+        val tw = options.targetWidthPx
+        val th = options.targetHeightPx
+        val base = computeDimensionPlan(sourceWidth, sourceHeight, graph, options.scaleMode)
+        if (tw != null && th != null && tw > 0 && th > 0) {
+            val scale = min(
+                tw.toFloat() / base.croppedWidth.coerceAtLeast(1).toFloat(),
+                th.toFloat() / base.croppedHeight.coerceAtLeast(1).toFloat()
+            )
+            return base.copy(outputWidth = tw, outputHeight = th, scaleFactor = scale)
+        }
+        return base
     }
 
     fun buildExportColorTransform(

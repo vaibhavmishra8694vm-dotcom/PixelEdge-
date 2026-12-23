@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -45,6 +48,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -61,9 +65,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.common.AppLocaleManager
 import com.example.core.common.UriFileHelper
 import com.example.core.gpu.TilePyramidScheduler
 import com.example.core.graph.StudioLookPackCodec
@@ -99,6 +105,14 @@ fun SettingsScreen(
     val backupPackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> if (uri != null) viewModel.backupAllPresetsToUri(uri) }
+
+    val backupLibraryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) viewModel.backupLibraryDataToUri(uri) }
+
+    val restoreLibraryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.restoreLibraryDataFromUri(uri) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
@@ -211,6 +225,59 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(spacing.md))
+
+                    val languageContext = LocalContext.current
+                    val languageActivity = remember(languageContext) {
+                        var ctx: Context? = languageContext
+                        while (ctx is ContextWrapper) {
+                            if (ctx is Activity) break
+                            ctx = ctx.baseContext
+                        }
+                        ctx as? Activity
+                    }
+                    val currentLanguageTag = remember(uiState.settings.languageTag, languageContext) {
+                        val stored = AppLocaleManager.normalizeTag(uiState.settings.languageTag)
+                        stored.ifEmpty { AppLocaleManager.getSavedTag(languageContext) }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.settings_language_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(spacing.sm))
+
+                    val languageOptions = listOf(
+                        AppLocaleManager.TAG_SYSTEM to R.string.settings_language_system,
+                        AppLocaleManager.TAG_ENGLISH to R.string.settings_language_english,
+                        AppLocaleManager.TAG_HINDI to R.string.settings_language_hindi
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_language_selector")
+                    ) {
+                        languageOptions.forEachIndexed { index, (tag, labelRes) ->
+                            SegmentedButton(
+                                selected = currentLanguageTag == tag,
+                                onClick = {
+                                    viewModel.updateLanguageTag(tag)
+                                    AppLocaleManager.applyLanguage(languageContext, languageActivity, tag)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = languageOptions.size),
+                                modifier = Modifier.testTag("settings_language_${tag.ifEmpty { "system" }}")
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
 
                 SettingsSectionCard(title = stringResource(R.string.settings_section_gallery)) {
@@ -279,6 +346,120 @@ fun SettingsScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(spacing.sm))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(spacing.sm))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_show_grid_badges),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_show_grid_badges_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.showGridBadges,
+                            onCheckedChange = viewModel::updateShowGridBadges,
+                            modifier = Modifier.testTag("settings_show_grid_badges_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_hide_rejected_photos),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_hide_rejected_photos_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.hideRejectedPhotos,
+                            onCheckedChange = viewModel::updateHideRejectedPhotos,
+                            modifier = Modifier.testTag("settings_hide_rejected_switch")
+                        )
+                    }
+                }
+
+                SettingsSectionCard(title = stringResource(R.string.settings_section_library_backup)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_library_backup_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_library_backup_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    backupLibraryLauncher.launch("PixelEdge_Library_Backup.json")
+                                },
+                                enabled = !uiState.isTransferringLibraryBackup,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_backup_library_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_library_backup_cta))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    restoreLibraryLauncher.launch(
+                                        arrayOf("application/json", "application/octet-stream", "*/*")
+                                    )
+                                },
+                                enabled = !uiState.isTransferringLibraryBackup,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_restore_library_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UploadFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_library_restore_cta))
+                            }
                         }
                     }
                 }

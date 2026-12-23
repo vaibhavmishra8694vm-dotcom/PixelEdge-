@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.rounded.Close
@@ -45,7 +46,15 @@ fun GalleryBatchSelectionBar(
     onImportPxe: () -> Unit,
     onClearRecipe: () -> Unit,
     onBatchExport: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectionRating: Int = 0,
+    selectionFlag: com.example.domain.model.PhotoFlag = com.example.domain.model.PhotoFlag.NONE,
+    selectionColor: com.example.domain.model.PhotoColorLabel = com.example.domain.model.PhotoColorLabel.NONE,
+    onRateSelected: ((Int) -> Unit)? = null,
+    onFlagSelected: ((com.example.domain.model.PhotoFlag) -> Unit)? = null,
+    onColorSelected: ((com.example.domain.model.PhotoColorLabel) -> Unit)? = null,
+    onAddSelectedToAlbum: (() -> Unit)? = null,
+    onBulkApply: (() -> Unit)? = null
 ) {
     val studioColors = LocalStudioColors.current
     Surface(
@@ -58,74 +67,106 @@ fun GalleryBatchSelectionBar(
         color = studioColors.overlaySurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.gallery_selected_count, selectedCount),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = recipeLabel ?: "Per-photo drafts",
-                    style = MonoBadgeStyle,
-                    color = if (recipeLabel != null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (selectedCount > 0 && onRateSelected != null && onFlagSelected != null && onColorSelected != null && onAddSelectedToAlbum != null) {
+                QuickCurationRow(
+                    currentRating = selectionRating,
+                    currentFlag = selectionFlag,
+                    currentColor = selectionColor,
+                    onTapStar = onRateSelected,
+                    onTapFlag = onFlagSelected,
+                    onTapColor = onColorSelected,
+                    onAddToAlbum = onAddSelectedToAlbum,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
-
-            if (recipeLabel != null) {
-                IconButton(
-                    onClick = onClearRecipe,
-                    modifier = Modifier.testTag("gallery_clear_recipe_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.action_close),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.gallery_selected_count, selectedCount),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = recipeLabel ?: "Per-photo drafts",
+                        style = MonoBadgeStyle,
+                        color = if (recipeLabel != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
 
-            IconButton(
-                onClick = onImportPxe,
-                modifier = Modifier.testTag("gallery_import_pxe_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.FileOpen,
-                    contentDescription = stringResource(R.string.batch_export_import_pxe),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
+                if (recipeLabel != null) {
+                    IconButton(
+                        onClick = onClearRecipe,
+                        modifier = Modifier.testTag("gallery_clear_recipe_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
 
-            Button(
-                onClick = onBatchExport,
-                enabled = selectedCount > 0,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("gallery_batch_export_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.gallery_batch_export_cta),
-                    maxLines = 1
-                )
+                if (onBulkApply != null) {
+                    IconButton(
+                        onClick = onBulkApply,
+                        enabled = selectedCount > 0,
+                        modifier = Modifier.testTag("gallery_bulk_apply_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentPaste,
+                            contentDescription = stringResource(R.string.bulk_apply_button),
+                            tint = if (selectedCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            }
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onImportPxe,
+                    modifier = Modifier.testTag("gallery_import_pxe_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileOpen,
+                        contentDescription = stringResource(R.string.batch_export_import_pxe),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Button(
+                    onClick = onBatchExport,
+                    enabled = selectedCount > 0,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("gallery_batch_export_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.gallery_batch_export_cta),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.FilterTiltShift
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Info
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
@@ -109,6 +112,7 @@ fun EditorFloatingTopBar(
     isCurveNodeSelected: Boolean = false,
     showCurveMiniGraph: Boolean = false,
     isZoomed: Boolean = false,
+    hasCopiedEdits: Boolean = false,
     onNavigateBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -118,6 +122,9 @@ fun EditorFloatingTopBar(
     onOpenLayers: () -> Unit = {},
     onOpenMask: () -> Unit = {},
     onApplyAutoTone: () -> Unit = {},
+    onCopyEdits: () -> Unit = {},
+    onPasteEdits: () -> Unit = {},
+    onSyncEdits: () -> Unit = {},
     onOpenSnapshots: () -> Unit,
     onTogglePinDraft: () -> Unit,
     onOpenExif: () -> Unit,
@@ -225,6 +232,28 @@ fun EditorFloatingTopBar(
 
             if (hasReadyImage) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasCopiedEdits) {
+                        Surface(
+                            onClick = onPasteEdits,
+                            shape = RoundedCornerShape(999.dp),
+                            color = colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .padding(end = 2.dp)
+                                .testTag("editor_edits_copied_chip")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.copy_edits_copied_chip),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     // Hold-to-Compare button (press & hold for Original; accessible click fallback)
                     Box(
                         modifier = Modifier
@@ -532,6 +561,71 @@ fun EditorFloatingTopBar(
                                     onToggleHud()
                                 },
                                 modifier = Modifier.testTag("editor_hud_toggle_button")
+                            )
+                            HorizontalDivider(color = colorScheme.outlineVariant)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.copy_edits_menu_item),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.ContentCopy,
+                                        contentDescription = null,
+                                        tint = onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onCopyEdits()
+                                },
+                                modifier = Modifier.testTag("editor_copy_edits_menu_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.paste_edits_menu_item),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (hasCopiedEdits) onSurface else disabledTint
+                                    )
+                                },
+                                enabled = hasCopiedEdits,
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.ContentPaste,
+                                        contentDescription = null,
+                                        tint = if (hasCopiedEdits) colorScheme.primary else disabledTint
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onPasteEdits()
+                                },
+                                modifier = Modifier.testTag("editor_paste_edits_menu_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.sync_edits_menu_item),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.Sync,
+                                        contentDescription = null,
+                                        tint = onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onSyncEdits()
+                                },
+                                modifier = Modifier.testTag("editor_sync_edits_menu_item")
                             )
                         }
                     }

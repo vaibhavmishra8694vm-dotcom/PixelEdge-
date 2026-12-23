@@ -16,6 +16,7 @@ import com.example.core.storage.CacheCleanupScope
 import com.example.core.storage.PresetDocumentStorage
 import com.example.core.storage.StorageCacheReport
 import com.example.data.repository.CustomPresetRepository
+import com.example.data.repository.LibraryOrganizationRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
@@ -43,7 +44,8 @@ data class SettingsUiState(
     val pendingPresetImportPreview: PresetImportPreview? = null,
     val selectedImportStrategy: PresetImportConflictStrategy = PresetImportConflictStrategy.KEEP_BOTH_RENAME,
     val hardwareProfile: DeviceHardwareProfile? = null,
-    val isProbingHardware: Boolean = false
+    val isProbingHardware: Boolean = false,
+    val isTransferringLibraryBackup: Boolean = false
 ) {
     val cacheSizeBytes: Long
         get() = storageReport.totalReclaimableBytes
@@ -60,7 +62,8 @@ class SettingsViewModel(
     private val customPresetRepository: CustomPresetRepository,
     private val presetDocumentStorage: PresetDocumentStorage,
     private val hardwareProfileInspector: HardwareProfileInspector,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val libraryOrganizationRepository: LibraryOrganizationRepository? = null
 ) : ViewModel() {
 
     private var pendingImportJson: String?
@@ -142,6 +145,79 @@ class SettingsViewModel(
     fun updateThemeMode(themeMode: AppThemeMode) {
         viewModelScope.launch {
             settingsRepository.updateThemeMode(themeMode)
+        }
+    }
+
+    fun updateLanguageTag(tag: String) {
+        viewModelScope.launch {
+            settingsRepository.updateLanguageTag(tag)
+        }
+    }
+
+    fun updateShowGridBadges(show: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateShowGridBadges(show)
+        }
+    }
+
+    fun updateHideRejectedPhotos(hide: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateHideRejectedPhotos(hide)
+        }
+    }
+
+    fun backupLibraryDataToUri(destinationUri: Uri) {
+        val repo = libraryOrganizationRepository ?: return
+        if (_uiState.value.isTransferringLibraryBackup) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringLibraryBackup = true) }
+            val json = repo.buildBackupJson()
+            when (val writeRes = presetDocumentStorage.writeUtf8Text(destinationUri, json)) {
+                is AppResult.Success -> {
+                    _uiState.update { it.copy(isTransferringLibraryBackup = false) }
+                    _effects.emit(SettingsEffect.ShowMessage("Library data backed up (${writeRes.data} bytes)"))
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringLibraryBackup = false) }
+                    _effects.emit(SettingsEffect.ShowMessage(writeRes.message))
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun restoreLibraryDataFromUri(sourceUri: Uri) {
+        val repo = libraryOrganizationRepository ?: return
+        if (_uiState.value.isTransferringLibraryBackup) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTransferringLibraryBackup = true) }
+            when (val readRes = presetDocumentStorage.readUtf8Text(sourceUri)) {
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(isTransferringLibraryBackup = false) }
+                    _effects.emit(SettingsEffect.ShowMessage(readRes.message))
+                }
+                is AppResult.Success -> {
+                    val result = repo.restoreBackupJson(readRes.data)
+                    _uiState.update { it.copy(isTransferringLibraryBackup = false) }
+                    result.fold(
+                        onSuccess = { stats ->
+                            _effects.emit(
+                                SettingsEffect.ShowMessage(
+                                    "Restored: ${stats.metadataRestored} ratings/flags, ${stats.favoritesRestored} favorites, ${stats.albumsRestored} albums"
+                                )
+                            )
+                        },
+                        onFailure = { err ->
+                            _effects.emit(
+                                SettingsEffect.ShowMessage(
+                                    err.message ?: "Invalid library backup file"
+                                )
+                            )
+                        }
+                    )
+                }
+                AppResult.Loading -> Unit
+            }
         }
     }
 
@@ -317,7 +393,8 @@ class SettingsViewModel(
             projectDraftRepository: ProjectDraftRepository,
             customPresetRepository: CustomPresetRepository,
             presetDocumentStorage: PresetDocumentStorage,
-            hardwareProfileInspector: HardwareProfileInspector
+            hardwareProfileInspector: HardwareProfileInspector,
+            libraryOrganizationRepository: LibraryOrganizationRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
@@ -328,7 +405,8 @@ class SettingsViewModel(
                     customPresetRepository = customPresetRepository,
                     presetDocumentStorage = presetDocumentStorage,
                     hardwareProfileInspector = hardwareProfileInspector,
-                    savedStateHandle = extras.createSavedStateHandle()
+                    savedStateHandle = extras.createSavedStateHandle(),
+                    libraryOrganizationRepository = libraryOrganizationRepository
                 ) as T
             }
         }

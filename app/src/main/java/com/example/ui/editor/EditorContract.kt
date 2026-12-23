@@ -233,7 +233,13 @@ data class EditorUiState(
     val selectedTextItemId: String? = null,
     val editingTextItemId: String? = null,
     val customTextStyles: List<com.example.core.imaging.TextStylePreset> = emptyList(),
-    val pinnedToolIds: List<StudioToolId> = StudioToolCatalog.defaultPinnedToolIds
+    val pinnedToolIds: List<StudioToolId> = StudioToolCatalog.defaultPinnedToolIds,
+    val editClipboard: com.example.core.graph.EditClipboardPayload? = null,
+    val copyEditsOptions: com.example.core.graph.CopyEditsOptions = com.example.core.graph.CopyEditsOptions(),
+    val isCopyEditsDialogVisible: Boolean = false,
+    val isPasteEditsDialogVisible: Boolean = false,
+    val isSyncEditsDialogVisible: Boolean = false,
+    val syncDraftCandidates: List<com.example.domain.model.ProjectDraft> = emptyList()
 ) {
     val activeCanvasGraph: EditGraph
         get() = comparingSnapshotId?.let { targetId ->
@@ -276,4 +282,5 @@ data class EditorUiState(
 
 sealed interface EditorEffect {
     data class ShowMessage(val message: String) : EditorEffect
+    data class ShowStringRes(val resId: Int, val formatArgs: List<Any> = emptyList()) : EditorEffect
 }

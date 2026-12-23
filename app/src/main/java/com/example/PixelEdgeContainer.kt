@@ -31,6 +31,7 @@ import com.example.data.local.PixelEdgeDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.repository.CustomPresetRepository
 import com.example.data.repository.ExportHistoryRepository
+import com.example.data.repository.LibraryOrganizationRepository
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ProjectDraftRepository
 import com.example.data.repository.SettingsRepository
@@ -93,6 +94,10 @@ class PixelEdgeContainer(appContext: Context) {
     )
     val customPresetRepository = CustomPresetRepository(
         presetDao = database.customPresetDao(),
+        dispatchers = dispatchers
+    )
+    val libraryOrganizationRepository = LibraryOrganizationRepository(
+        dao = database.libraryOrganizationDao(),
         dispatchers = dispatchers
     )
     val presetDocumentStorage = PresetDocumentStorage(appContext, dispatchers)

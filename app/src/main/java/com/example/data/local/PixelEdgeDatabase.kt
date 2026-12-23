@@ -14,9 +14,12 @@ import com.example.core.common.AppConstants
         ProjectSnapshotEntity::class,
         ExportHistoryEntity::class,
         CustomPresetEntity::class,
-        FavoritePhotoEntity::class
+        FavoritePhotoEntity::class,
+        PhotoMetadataEntity::class,
+        UserAlbumEntity::class,
+        AlbumPhotoCrossRefEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class PixelEdgeDatabase : RoomDatabase() {
@@ -25,6 +28,7 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
     abstract fun exportHistoryDao(): ExportHistoryDao
     abstract fun customPresetDao(): CustomPresetDao
     abstract fun favoritePhotoDao(): FavoritePhotoDao
+    abstract fun libraryOrganizationDao(): LibraryOrganizationDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -132,6 +136,53 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `photo_metadata` (
+                        `photo_uri` TEXT NOT NULL,
+                        `star_rating` INTEGER NOT NULL DEFAULT 0,
+                        `flag` TEXT NOT NULL DEFAULT 'NONE',
+                        `color_label` TEXT NOT NULL DEFAULT 'NONE',
+                        `updated_at_millis` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`photo_uri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_photo_metadata_star_rating` ON `photo_metadata` (`star_rating`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_photo_metadata_flag` ON `photo_metadata` (`flag`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_photo_metadata_color_label` ON `photo_metadata` (`color_label`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_albums` (
+                        `album_id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `created_at_millis` INTEGER NOT NULL,
+                        `sort_order` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`album_id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_user_albums_sort_order` ON `user_albums` (`sort_order`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `album_photo_cross_ref` (
+                        `album_id` TEXT NOT NULL,
+                        `photo_uri` TEXT NOT NULL,
+                        `added_at_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`album_id`, `photo_uri`),
+                        FOREIGN KEY(`album_id`) REFERENCES `user_albums`(`album_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_album_photo_cross_ref_album_id` ON `album_photo_cross_ref` (`album_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_album_photo_cross_ref_photo_uri` ON `album_photo_cross_ref` (`photo_uri`)")
+            }
+        }
+
         fun build(context: Context): PixelEdgeDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -143,7 +194,8 @@ abstract class PixelEdgeDatabase : RoomDatabase() {
                     MIGRATION_2_3,
                     MIGRATION_3_4,
                     MIGRATION_4_5,
-                    MIGRATION_5_6
+                    MIGRATION_5_6,
+                    MIGRATION_6_7
                 )
                 .build()
     }

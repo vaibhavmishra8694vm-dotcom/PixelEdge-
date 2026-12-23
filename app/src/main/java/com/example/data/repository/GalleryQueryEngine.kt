@@ -4,13 +4,19 @@ import com.example.core.common.AppConstants
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
 import com.example.core.graph.PxeIntegrityEngine
+import com.example.domain.model.AdvancedGalleryFilters
 import com.example.domain.model.AlbumFolder
 import com.example.domain.model.GalleryLibraryFilter
 import com.example.domain.model.GallerySortOrder
 import com.example.domain.model.PhotoAsset
+import com.example.domain.model.PhotoColorLabel
+import com.example.domain.model.PhotoFlag
 import com.example.domain.model.PhotoLibraryLinkInfo
+import com.example.domain.model.PhotoMetadata
 import com.example.domain.model.ProjectDraft
 import com.example.domain.model.PxeProjectSummary
+import com.example.domain.model.UserAlbum
+import com.example.domain.model.UserAlbumSummary
 import java.util.Locale
 
 data class GalleryLibraryCounts(
@@ -63,11 +69,16 @@ object GalleryQueryEngine {
         cameraModelCache: Map<String, String> = emptyMap(),
         libraryFilter: GalleryLibraryFilter = GalleryLibraryFilter.ALL,
         favoriteUris: Set<String> = emptySet(),
-        projectLinkedUris: Set<String> = emptySet()
+        projectLinkedUris: Set<String> = emptySet(),
+        metadataByUri: Map<String, PhotoMetadata> = emptyMap(),
+        advancedFilters: AdvancedGalleryFilters = AdvancedGalleryFilters(),
+        albumPhotoUrisById: Map<String, Set<String>> = emptyMap(),
+        hideRejectedInAll: Boolean = false
     ): List<PhotoAsset> {
         val trimmedQuery = searchQuery.trim()
         val hasQuery = trimmedQuery.isNotEmpty()
         val filtered = ArrayList<PhotoAsset>(photos.size)
+        val requiredAlbumUris = advancedFilters.userAlbumId?.let { albumPhotoUrisById[it] ?: emptySet() }
 
         for (i in 0 until photos.size) {
             val photo = photos[i]
@@ -86,6 +97,31 @@ object GalleryQueryEngine {
             }
             if (!matchesLibraryFilter) continue
 
+            val meta = metadataByUri[photo.uriString]
+            val starRating = meta?.starRating ?: 0
+            val flag = meta?.flag ?: PhotoFlag.NONE
+            val color = meta?.colorLabel ?: PhotoColorLabel.NONE
+
+            // Hide rejected photos from main "All" view only when setting is ON and not explicitly filtering Rejects
+            if (hideRejectedInAll &&
+                selectedAlbumId == AppConstants.ALBUM_ALL_ID &&
+                libraryFilter == GalleryLibraryFilter.ALL &&
+                advancedFilters.flagFilter != PhotoFlag.REJECT &&
+                advancedFilters.userAlbumId == null &&
+                flag == PhotoFlag.REJECT
+            ) continue
+
+            val minRating = advancedFilters.minRating
+            if (minRating != null && starRating < minRating) continue
+
+            val reqFlag = advancedFilters.flagFilter
+            if (reqFlag != null && reqFlag != PhotoFlag.NONE && flag != reqFlag) continue
+
+            val reqColor = advancedFilters.colorLabelFilter
+            if (reqColor != null && reqColor != PhotoColorLabel.NONE && color != reqColor) continue
+
+            if (requiredAlbumUris != null && photo.uriString !in requiredAlbumUris) continue
+
             if (hasQuery) {
                 val resolvedModel = photo.cameraModel ?: cameraModelCache[photo.uriString]
                 val matchesQuery = photo.displayName.contains(trimmedQuery, ignoreCase = true) ||
@@ -98,7 +134,24 @@ object GalleryQueryEngine {
             filtered.add(photo)
         }
 
-        return sortPhotos(filtered, sortOrder)
+        return sortPhotos(filtered, sortOrder, metadataByUri)
+    }
+
+    fun buildUserAlbumSummaries(
+        albums: List<UserAlbum>,
+        albumPhotoUrisById: Map<String, Set<String>>,
+        libraryUris: Set<String>
+    ): List<UserAlbumSummary> = albums.map { album ->
+        val memberUris = albumPhotoUrisById[album.albumId]
+            ?.filter { it in libraryUris }
+            ?.toCollection(LinkedHashSet())
+            ?: linkedSetOf()
+        UserAlbumSummary(
+            album = album,
+            photoCount = memberUris.size,
+            coverPhotoUri = memberUris.firstOrNull(),
+            photoUris = memberUris
+        )
     }
 
     fun buildLibraryLinksByUri(
@@ -191,7 +244,8 @@ object GalleryQueryEngine {
 
     fun sortPhotos(
         photos: List<PhotoAsset>,
-        sortOrder: GallerySortOrder
+        sortOrder: GallerySortOrder,
+        metadataByUri: Map<String, PhotoMetadata> = emptyMap()
     ): List<PhotoAsset> = when (sortOrder) {
         GallerySortOrder.DATE_MODIFIED_DESC -> photos.sortedWith(
             compareByDescending<PhotoAsset> { it.dateModifiedSeconds }
@@ -215,6 +269,14 @@ object GalleryQueryEngine {
         )
         GallerySortOrder.NAME_DESC -> photos.sortedWith(
             compareByDescending<PhotoAsset, String>(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                .thenByDescending { it.dateModifiedSeconds }
+        )
+        GallerySortOrder.RATING_DESC -> photos.sortedWith(
+            compareByDescending<PhotoAsset> { metadataByUri[it.uriString]?.starRating ?: 0 }
+                .thenByDescending { it.dateModifiedSeconds }
+        )
+        GallerySortOrder.RATING_ASC -> photos.sortedWith(
+            compareBy<PhotoAsset> { metadataByUri[it.uriString]?.starRating ?: 0 }
                 .thenByDescending { it.dateModifiedSeconds }
         )
     }

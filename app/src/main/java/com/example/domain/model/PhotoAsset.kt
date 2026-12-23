@@ -37,7 +37,9 @@ enum class GallerySortOrder(val key: String) {
     SIZE_DESC("size_desc"),
     SIZE_ASC("size_asc"),
     NAME_ASC("name_asc"),
-    NAME_DESC("name_desc");
+    NAME_DESC("name_desc"),
+    RATING_DESC("rating_desc"),
+    RATING_ASC("rating_asc");
 
     companion object {
         fun fromKey(key: String?): GallerySortOrder =
@@ -83,7 +85,10 @@ data class AppSettings(
     val defaultSortOrder: GallerySortOrder = GallerySortOrder.DATE_MODIFIED_DESC,
     val gridColumns: Int = AppConstants.DEFAULT_GRID_COLUMNS,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val gestureHintUseCount: Int = 0
+    val gestureHintUseCount: Int = 0,
+    val showGridBadges: Boolean = true,
+    val hideRejectedPhotos: Boolean = false,
+    val languageTag: String = ""
 )
 
 enum class MediaPermissionState {

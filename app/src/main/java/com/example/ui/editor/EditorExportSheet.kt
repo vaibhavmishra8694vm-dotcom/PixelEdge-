@@ -91,12 +91,12 @@ fun EditorExportSheet(
 ) {
     if (!visible) return
 
-    val dimPlan = remember(sourceFullWidth, sourceFullHeight, graph, options.scaleMode) {
+    val dimPlan = remember(sourceFullWidth, sourceFullHeight, graph, options.scaleMode, options.targetWidthPx, options.targetHeightPx) {
         ExportPlanner.computeDimensionPlan(
             sourceWidth = sourceFullWidth,
             sourceHeight = sourceFullHeight,
             graph = graph,
-            scaleMode = options.scaleMode
+            options = options
         )
     }
     val estBytes = remember(
@@ -302,6 +302,12 @@ fun EditorExportSheet(
                 metadataMode = options.effectiveMetadataMode,
                 enabled = controlsEnabled,
                 onSelectMode = { mode -> onUpdateOptions { it.withMetadataMode(mode) } }
+            )
+
+            ExportExtrasSection(
+                options = options,
+                enabled = controlsEnabled,
+                onUpdateOptions = onUpdateOptions
             )
 
             ExportNamingAndFolderSection(

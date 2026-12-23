@@ -66,7 +66,14 @@ fun GalleryLibraryFilterBar(
     counts: GalleryLibraryCounts,
     onSelectFilter: (GalleryLibraryFilter) -> Unit,
     onOpenProjectsSheet: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeFilterCount: Int = 0,
+    userAlbumsCount: Int = 0,
+    onOpenFiltersSheet: (() -> Unit)? = null,
+    onResetFilters: (() -> Unit)? = null,
+    onOpenAlbumsSheet: (() -> Unit)? = null,
+    hasCopiedEdits: Boolean = false,
+    onCopiedEditsChipClick: (() -> Unit)? = null
 ) {
     val spacing = LocalStudioSpacing.current
     Row(
@@ -102,6 +109,122 @@ fun GalleryLibraryFilterBar(
             tag = "library_filter_edited",
             onClick = { onSelectFilter(GalleryLibraryFilter.EDITED_PXE) }
         )
+        if (onOpenFiltersSheet != null) {
+            FilterChip(
+                selected = activeFilterCount > 0,
+                onClick = onOpenFiltersSheet,
+                modifier = Modifier.testTag("gallery_open_filters_chip"),
+                label = {
+                    Text(
+                        text = if (activeFilterCount > 0) {
+                            stringResource(R.string.gallery_filters_chip_count, activeFilterCount)
+                        } else {
+                            stringResource(R.string.gallery_filters_chip)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    labelColor = MaterialTheme.colorScheme.onSurface
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = activeFilterCount > 0,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                )
+            )
+        }
+        if (activeFilterCount > 0 && onResetFilters != null) {
+            FilterChip(
+                selected = false,
+                onClick = onResetFilters,
+                modifier = Modifier.testTag("gallery_reset_filters_chip"),
+                label = {
+                    Text(
+                        text = stringResource(R.string.gallery_filters_reset_count, activeFilterCount),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    labelColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = false,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                )
+            )
+        }
+        if (onOpenAlbumsSheet != null) {
+            FilterChip(
+                selected = false,
+                onClick = onOpenAlbumsSheet,
+                modifier = Modifier.testTag("gallery_open_albums_chip"),
+                label = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gallery_albums_chip),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (userAlbumsCount > 0) {
+                            Text(
+                                text = userAlbumsCount.toString(),
+                                style = MonoBadgeStyle,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    labelColor = MaterialTheme.colorScheme.onSurface
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = false,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant
+                )
+            )
+        }
+        if (hasCopiedEdits && onCopiedEditsChipClick != null) {
+            FilterChip(
+                selected = true,
+                onClick = onCopiedEditsChipClick,
+                modifier = Modifier.testTag("gallery_edits_copied_chip"),
+                label = {
+                    Text(
+                        text = stringResource(R.string.copy_edits_copied_chip),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = true,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                    borderColor = MaterialTheme.colorScheme.outlineVariant
+                )
+            )
+        }
         FilterChip(
             selected = false,
             onClick = onOpenProjectsSheet,
