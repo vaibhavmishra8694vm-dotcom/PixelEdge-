@@ -50,15 +50,23 @@ import kotlin.math.abs
 
 class Phase1AiRestoreModelsTest {
 
-    private fun resolveAsset(relPath: String): File = listOf(
+    private fun candidateAssetPaths(relPath: String): List<File> = listOf(
         File("src/main/assets/$relPath"),
         File("app/src/main/assets/$relPath")
-    ).first { it.exists() }
+    )
+
+    private fun resolveAssetOrNull(relPath: String): File? =
+        candidateAssetPaths(relPath).firstOrNull { it.exists() }
 
     @Test
     fun bundledModels_matchManifestSha256SizeAndTfl3Magic() {
-        val manifestFile = resolveAsset("models/models.json")
-        val parsed = AiModelManifestParser.parse(manifestFile.readText(Charsets.UTF_8))
+        val manifestCandidates = candidateAssetPaths("models/models.json")
+        val manifestFile = resolveAssetOrNull("models/models.json")
+        assertNotNull(
+            "Missing model manifest models/models.json. Checked: ${manifestCandidates.map { it.path }}",
+            manifestFile
+        )
+        val parsed = AiModelManifestParser.parse(manifestFile!!.readText(Charsets.UTF_8))
         assertTrue("Manifest parse failed: $parsed", parsed is AppResult.Success)
         val manifest = (parsed as AppResult.Success).data
         assertEquals(2, manifest.schemaVersion)
@@ -76,11 +84,35 @@ class Phase1AiRestoreModelsTest {
         assertEquals(AiTensorLayout.NCHW, esrgan.outputLayout)
         assertEquals(4, esrgan.scale)
 
+        val missingModels = mutableListOf<String>()
+        val presentModels = mutableListOf<Pair<AiModelManifestEntry, File>>()
         for (entry in manifest.models) {
-            val file = resolveAsset("models/${entry.fileName}")
-            assertTrue("Missing asset ${entry.fileName}", file.exists())
+            val relPath = "models/${entry.fileName}"
+            val file = resolveAssetOrNull(relPath)
+            if (file == null || !file.isFile) {
+                missingModels += "- ${entry.fileName} (role=${entry.role}, maxBytes=${entry.maxBytes}, " +
+                    "sha256=${entry.sha256.take(12)}..., checked=${candidateAssetPaths(relPath).map { it.path }})"
+            } else {
+                presentModels += entry to file
+            }
+        }
+        assertTrue(
+            buildString {
+                appendLine("Missing bundled ML model asset(s) declared in assets/models/models.json:")
+                missingModels.forEach { appendLine(it) }
+                append(
+                    "Ensure these files are present in app/src/main/assets/models/ on CI " +
+                        "(note: nafnet_fp16.tflite is ~36.5 MB, which exceeds GitHub's 25 MB browser upload limit; " +
+                        "commit via git CLI / Git LFS or provision it before running tests)."
+                )
+            },
+            missingModels.isEmpty()
+        )
+
+        for ((entry, file) in presentModels) {
             val bytes = file.readBytes()
-            assertTrue("File ${entry.fileName} exceeds maxBytes", bytes.size <= entry.maxBytes)
+            assertTrue("File ${entry.fileName} is too small (${bytes.size} bytes) to contain a TFL3 header", bytes.size >= 8)
+            assertTrue("File ${entry.fileName} exceeds maxBytes (${bytes.size} > ${entry.maxBytes})", bytes.size <= entry.maxBytes)
             assertEquals(
                 "Expected TFL3 magic header in ${entry.fileName}",
                 "TFL3",

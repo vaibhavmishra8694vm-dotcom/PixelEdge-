@@ -71,6 +71,31 @@ jobs:
             echo "KEY_PASSWORD=pixeledgerelease123" >> $GITHUB_ENV
           fi
 
+      - name: Verify bundled ML model assets
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          manifest_path = "app/src/main/assets/models/models.json"
+          if not os.path.isfile(manifest_path):
+              print(f"::error::Missing model manifest: {manifest_path}")
+              sys.exit(1)
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          missing = []
+          for entry in manifest.get("models", []):
+              path = os.path.join("app/src/main/assets/models", entry["fileName"])
+              if not os.path.isfile(path):
+                  missing.append(f"{path} (role={entry.get('role')}, maxBytes={entry.get('maxBytes')})")
+              else:
+                  print(f"Found {path} ({os.path.getsize(path):,} bytes)")
+          if missing:
+              print("::error::Missing bundled ML model asset(s) declared in models.json:")
+              for item in missing:
+                  print(f"  - {item}")
+              print("Tip: nafnet_fp16.tflite is ~36.5 MB (> GitHub 25 MB web upload limit). Push via git CLI or Git LFS.")
+              sys.exit(1)
+          PY
+
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
