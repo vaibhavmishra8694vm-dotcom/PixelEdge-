@@ -107,21 +107,36 @@ fun EditorTelemetryHud(
                     studioColors.warning
                 }
                 val rawInfo = buildString {
-                    append(state.descriptor.rawDecodePath.hudBadge)
+                    val pathLabel = when (state.descriptor.rawDecodePath) {
+                        RawDecodePath.RAW_LINEAR_CAMERA -> stringResource(R.string.editor_raw_badge_linear_camera)
+                        RawDecodePath.RAW_LINEAR -> stringResource(R.string.editor_raw_badge_bayer)
+                        else -> state.descriptor.rawDecodePath.hudBadge
+                    }
+                    append(pathLabel)
                     append(" • ")
                     append(state.descriptor.bitDepth.label)
                     state.descriptor.dngMetadata?.let { meta ->
-                        append(" • ")
-                        append(meta.cfaPattern.label)
+                        if (!meta.isLinearDng) {
+                            append(" • ")
+                            append(meta.cfaPattern.label)
+                        }
                         append(" • ")
                         append(meta.compression.displayName)
+                        if (meta.ignoredExtraChannel) {
+                            append(" • ")
+                            append(stringResource(R.string.editor_raw_ignored_extra_channel))
+                        }
+                        if (meta.hasProfileToneCurve) {
+                            append(" • ")
+                            append(stringResource(R.string.editor_raw_has_profile_tone_curve))
+                        }
                     }
                 }
                 Text(
                     text = rawInfo,
                     style = MonoSpecStyle,
                     color = badgeColor,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("editor_raw_decode_badge")
                 )

@@ -19,6 +19,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -216,6 +217,21 @@ internal fun EditorDockedPanelHost(
                     )
                 }
                 showDockedSheet && uiState.activeSheet == EditorActiveSheet.EXPORT && readyState != null -> {
+                    val uhdrEligibility = remember(readyState.descriptor.rawDecodePath, readyState.descriptor.dngMetadata, readyState.linearRgba16F) {
+                        val isLinearRaw = readyState.descriptor.rawDecodePath.isLinearRaw &&
+                            readyState.descriptor.dngMetadata?.isLossyDng != true
+                        val analysis = if (isLinearRaw && readyState.linearRgba16F != null) {
+                            com.example.core.imaging.UltraHdrGainMapEngine.analyzeHdrHighlights(readyState.linearRgba16F)
+                        } else {
+                            false to 1f
+                        }
+                        com.example.core.imaging.UltraHdrEligibility.evaluate(
+                            sdkInt = android.os.Build.VERSION.SDK_INT,
+                            isLinearRawSource = isLinearRaw,
+                            hasMeaningfulHighlights = analysis.first,
+                            maxHighlightRatio = analysis.second
+                        )
+                    }
                     EditorExportSheet(
                         visible = true,
                         displayName = readyState.displayName,
@@ -238,6 +254,7 @@ internal fun EditorDockedPanelHost(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
+                        ultraHdrEligibility = uhdrEligibility,
                         onCancelExport = viewModel::cancelExport,
                         onClearHistory = viewModel::clearExportHistory,
                         onOpenDiagnostics = { viewModel.openSheet(EditorActiveSheet.HISTORY) },

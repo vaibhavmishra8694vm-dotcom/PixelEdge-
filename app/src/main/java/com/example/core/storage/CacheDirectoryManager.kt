@@ -88,8 +88,13 @@ class CacheDirectoryManager(
                 if (CacheSafetyPolicy.isInsideAllowedRoot(child, context.cacheDir) &&
                     !CacheSafetyPolicy.isProtectedPath(child)
                 ) {
+                    val isOrphanRawMmap = child.name.startsWith(
+                        com.example.core.imaging.raw.DngLinearRawDecoder.MMAP_FILE_PREFIX
+                    )
                     val age = (now - child.lastModified()).coerceAtLeast(0L)
-                    if (age >= maxAgeMillis && runCatching { child.deleteRecursively() }.getOrDefault(false)) {
+                    if ((isOrphanRawMmap || age >= maxAgeMillis) &&
+                        runCatching { child.deleteRecursively() }.getOrDefault(false)
+                    ) {
                         rScratch++
                     }
                 }

@@ -61,7 +61,8 @@ class DngOpcodeParserTest {
         assertTrue("Expected negative B/Y shift from B<G plane", corrections.blueYellowShift < 0f)
 
         val summary = profile.opcodeSummaryParts().joinToString(" • ")
-        assertTrue("Summary must honestly mark GainMap not applied: $summary", summary.contains("not applied"))
+        assertTrue("Summary must report GainMap applied: $summary", summary.contains("applied"))
+        assertTrue("Expected GainMap float table to be applicable", profile.gainMaps.first().isApplicable)
     }
 
     @Test

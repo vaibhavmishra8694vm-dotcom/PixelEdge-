@@ -68,8 +68,90 @@ data class DngGainMapInfo(
     val mapPointsV: Int,
     val mapPointsH: Int,
     val mapPlanes: Int,
-    val sourceTag: Int
-)
+    val sourceTag: Int,
+    val mapSpacingV: Double = 0.0,
+    val mapSpacingH: Double = 0.0,
+    val mapOriginV: Double = 0.0,
+    val mapOriginH: Double = 0.0,
+    val gains: FloatArray? = null
+) {
+    val isApplicable: Boolean
+        get() = gains != null && mapPointsV > 0 && mapPointsH > 0 && mapPlanes > 0 &&
+            gains.size >= mapPointsV * mapPointsH * mapPlanes
+
+    /**
+     * Evaluates the bilinearly interpolated gain factor at image coordinate `(px, py)` for
+     * channel `channel` (`0=R, 1=G, 2=B`). Returns `1.0f` when outside the active opcode region
+     * or when the table is missing / non-applicable.
+     */
+    fun evaluateGain(px: Int, py: Int, channel: Int): Float {
+        val g = gains ?: return 1f
+        if (!isApplicable) return 1f
+        if (channel < plane || channel >= plane + planes) return 1f
+        if (bottom > top && (py < top || py >= bottom)) return 1f
+        if (right > left && (px < left || px >= right)) return 1f
+
+        val regionW = (right - left).takeIf { it > 0 } ?: 1
+        val regionH = (bottom - top).takeIf { it > 0 } ?: 1
+        val u = if (mapSpacingH > 0.0) {
+            ((px.toDouble() - left) / regionW - mapOriginH) / mapSpacingH
+        } else {
+            ((px.toDouble() - left) / regionW) * (mapPointsH - 1).coerceAtLeast(1)
+        }
+        val v = if (mapSpacingV > 0.0) {
+            ((py.toDouble() - top) / regionH - mapOriginV) / mapSpacingV
+        } else {
+            ((py.toDouble() - top) / regionH) * (mapPointsV - 1).coerceAtLeast(1)
+        }
+
+        val cx = u.coerceIn(0.0, (mapPointsH - 1).toDouble())
+        val cy = v.coerceIn(0.0, (mapPointsV - 1).toDouble())
+        val x0 = cx.toInt()
+        val y0 = cy.toInt()
+        val x1 = (x0 + 1).coerceAtMost(mapPointsH - 1)
+        val y1 = (y0 + 1).coerceAtMost(mapPointsV - 1)
+        val fx = (cx - x0).toFloat()
+        val fy = (cy - y0).toFloat()
+        val mp = (channel - plane).coerceIn(0, mapPlanes - 1)
+
+        fun sample(x: Int, y: Int): Float {
+            val idx = (y * mapPointsH + x) * mapPlanes + mp
+            return g[idx].takeIf { it.isFinite() && it > 0f } ?: 1f
+        }
+
+        val g00 = sample(x0, y0)
+        val g10 = sample(x1, y0)
+        val g01 = sample(x0, y1)
+        val g11 = sample(x1, y1)
+        val topG = g00 + (g10 - g00) * fx
+        val botG = g01 + (g11 - g01) * fx
+        return (topG + (botG - topG) * fy).coerceIn(0.05f, 16f)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DngGainMapInfo) return false
+        return top == other.top && left == other.left && bottom == other.bottom &&
+            right == other.right && plane == other.plane && planes == other.planes &&
+            mapPointsV == other.mapPointsV && mapPointsH == other.mapPointsH &&
+            mapPlanes == other.mapPlanes && sourceTag == other.sourceTag &&
+            mapSpacingV == other.mapSpacingV && mapSpacingH == other.mapSpacingH &&
+            mapOriginV == other.mapOriginV && mapOriginH == other.mapOriginH &&
+            (gains?.contentEquals(other.gains) ?: (other.gains == null))
+    }
+
+    override fun hashCode(): Int {
+        var r = top
+        r = 31 * r + left
+        r = 31 * r + bottom
+        r = 31 * r + right
+        r = 31 * r + mapPointsV
+        r = 31 * r + mapPointsH
+        r = 31 * r + mapPlanes
+        r = 31 * r + sourceTag
+        return r
+    }
+}
 
 /**
  * Deterministic corrections mapped from an embedded [DngLensProfile] onto PixelEdge's existing
@@ -179,7 +261,12 @@ data class DngLensProfile(
             add("FixVignetteRadial (vignetting)")
         }
         if (gainMaps.isNotEmpty()) {
-            add("GainMap (${gainMaps.size}, not applied)")
+            val appliedCount = gainMaps.count { it.isApplicable }
+            when (appliedCount) {
+                0 -> add("GainMap (${gainMaps.size}, not applied)")
+                gainMaps.size -> add("GainMap (${gainMaps.size}, applied)")
+                else -> add("GainMap (${gainMaps.size}, $appliedCount applied)")
+            }
         }
         if (skippedOpcodeCount > 0) {
             add("$skippedOpcodeCount skipped")
@@ -385,8 +472,14 @@ object DngOpcodeParser {
         val right = readBeU32(bytes, start + 12).toInt()
         val plane = readBeU32(bytes, start + 16).toInt()
         val planes = readBeU32(bytes, start + 20).toInt()
+        val rowPitch = readBeU32(bytes, start + 24).toInt()
+        val colPitch = readBeU32(bytes, start + 28).toInt()
         val mapPointsV = readBeU32(bytes, start + 32).toInt()
         val mapPointsH = readBeU32(bytes, start + 36).toInt()
+        val mapSpacingV = readBeDouble(bytes, start + 40)
+        val mapSpacingH = readBeDouble(bytes, start + 48)
+        val mapOriginV = readBeDouble(bytes, start + 56)
+        val mapOriginH = readBeDouble(bytes, start + 64)
         val mapPlanes = readBeU32(bytes, start + 72).toInt()
         if (mapPointsV <= 0 || mapPointsH <= 0 || mapPlanes <= 0) return null
 
@@ -394,6 +487,20 @@ object DngOpcodeParser {
         if (floatCount > (length - GAIN_MAP_HEADER_BYTES).toLong() / 4L) {
             return null
         }
+
+        val gains: FloatArray? = if (floatCount <= MAX_GAIN_MAP_FLOATS &&
+            rowPitch <= 1 && colPitch <= 1 &&
+            mapSpacingV.isFinite() && mapSpacingH.isFinite() &&
+            mapOriginV.isFinite() && mapOriginH.isFinite()
+        ) {
+            val tableStart = start + GAIN_MAP_HEADER_BYTES
+            FloatArray(floatCount.toInt()) { i ->
+                java.lang.Float.intBitsToFloat(readBeU32(bytes, tableStart + i * 4).toInt())
+            }
+        } else {
+            null
+        }
+
         return DngGainMapInfo(
             top = max(0, top),
             left = max(0, left),
@@ -404,9 +511,16 @@ object DngOpcodeParser {
             mapPointsV = mapPointsV,
             mapPointsH = mapPointsH,
             mapPlanes = mapPlanes,
-            sourceTag = sourceTag
+            sourceTag = sourceTag,
+            mapSpacingV = mapSpacingV.takeIf { it.isFinite() } ?: 0.0,
+            mapSpacingH = mapSpacingH.takeIf { it.isFinite() } ?: 0.0,
+            mapOriginV = mapOriginV.takeIf { it.isFinite() } ?: 0.0,
+            mapOriginH = mapOriginH.takeIf { it.isFinite() } ?: 0.0,
+            gains = gains
         )
     }
+
+    private const val MAX_GAIN_MAP_FLOATS = 65_536L
 
     private fun readBeU32(b: ByteArray, off: Int): Long =
         ((b[off].toLong() and 0xFFL) shl 24) or

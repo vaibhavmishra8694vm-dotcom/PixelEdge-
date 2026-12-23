@@ -217,12 +217,22 @@ internal fun BoxScope.EditorTopStatusHud(
                         border = BorderStroke(1.dp, border),
                         modifier = Modifier.testTag("editor_raw_path_pill")
                     ) {
+                        val meta = readyCanvas.descriptor.dngMetadata
+                        val labelText = when {
+                            rawPath == RawDecodePath.RAW_LINEAR_CAMERA -> buildString {
+                                append(stringResource(R.string.editor_raw_badge_linear_camera))
+                                append(" • ")
+                                append(readyCanvas.descriptor.bitDepth.label)
+                                if (meta?.isLossyDng == true) {
+                                    append(" • ")
+                                    append(meta.compression.displayName)
+                                }
+                            }
+                            isLinear -> "${stringResource(R.string.editor_raw_badge_bayer)} • ${readyCanvas.descriptor.bitDepth.label}"
+                            else -> stringResource(R.string.editor_raw_badge_fallback)
+                        }
                         Text(
-                            text = if (isLinear) {
-                                "${stringResource(R.string.editor_raw_badge_linear)} • ${readyCanvas.descriptor.bitDepth.label}"
-                            } else {
-                                stringResource(R.string.editor_raw_badge_fallback)
-                            },
+                            text = labelText,
                             style = MonoBadgeStyle,
                             color = contentColor,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

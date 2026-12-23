@@ -437,6 +437,182 @@ object RawColorMath {
         return (srgb * 255f + 0.5f).toInt().coerceIn(0, 255)
     }
 
+    /**
+     * Inverse sRGB EOTF used when decoding 8-bit lossy DNG JPEG tiles back into linear space.
+     */
+    fun srgbByteToLinear(byteValue: Int): Float {
+        val s = (byteValue.coerceIn(0, 255)) / 255f
+        return if (s <= 0.04045f) s / 12.92f else ((s + 0.055f) / 1.055f).pow(2.4f)
+    }
+
+    /**
+     * Converts DNG `AsShotWhiteXY` (CIE xy chromaticity) into camera `AsShotNeutral` RGB values
+     * using the midpoint camera color matrix when available.
+     */
+    fun asShotWhiteXyToNeutral(
+        xy: FloatArray,
+        cm1: FloatArray?,
+        cm2: FloatArray?
+    ): FloatArray {
+        if (xy.size < 2 || !xy[0].isFinite() || !xy[1].isFinite() || xy[1] <= 1e-4f) {
+            return floatArrayOf(1f, 1f, 1f)
+        }
+        val x = xy[0].coerceIn(0.05f, 0.85f)
+        val y = xy[1].coerceIn(0.05f, 0.85f)
+        val xyzX = x / y
+        val xyzY = 1f
+        val xyzZ = (1f - x - y) / y
+        val matrix = when {
+            cm1 != null && cm2 != null -> interpolateMatrices(cm1, cm2, 0.5f)
+            cm1 != null -> cm1
+            cm2 != null -> cm2
+            else -> return floatArrayOf(1f, 1f, 1f)
+        }
+        val cam = mulMat3Vec3(matrix, xyzX, xyzY, xyzZ)
+        val g = cam[1].takeIf { it.isFinite() && it > 1e-5f } ?: return floatArrayOf(1f, 1f, 1f)
+        val r = (cam[0] / g).takeIf { it.isFinite() && it > 1e-4f } ?: 1f
+        val b = (cam[2] / g).takeIf { it.isFinite() && it > 1e-4f } ?: 1f
+        return floatArrayOf(r.coerceIn(0.05f, 20f), 1f, b.coerceIn(0.05f, 20f))
+    }
+
+    /**
+     * Evaluates DNG `ProfileToneCurve` (pairs `[x0, y0, x1, y1, ...]`) using piecewise linear
+     * interpolation. Preserves linear highlight headroom above `1.0` cleanly without hard clipping.
+     */
+    fun evaluateProfileToneCurve(curve: FloatArray, input: Float): Float {
+        if (curve.size < 4 || curve.size % 2 != 0 || !input.isFinite()) return input.coerceAtLeast(0f)
+        val x = input.coerceAtLeast(0f)
+        val count = curve.size / 2
+        if (x <= curve[0]) {
+            val x0 = curve[0]; val y0 = curve[1]
+            val x1 = curve[2]; val y1 = curve[3]
+            val dx = x1 - x0
+            return if (dx > 1e-6f) (y0 + (x - x0) * (y1 - y0) / dx).coerceAtLeast(0f) else y0.coerceAtLeast(0f)
+        }
+        for (i in 0 until count - 1) {
+            val x0 = curve[i * 2]
+            val y0 = curve[i * 2 + 1]
+            val x1 = curve[(i + 1) * 2]
+            val y1 = curve[(i + 1) * 2 + 1]
+            if (x <= x1) {
+                val dx = x1 - x0
+                if (dx <= 1e-6f) return y1.coerceAtLeast(0f)
+                val t = (x - x0) / dx
+                return (y0 + (y1 - y0) * t).coerceAtLeast(0f)
+            }
+        }
+        val lastX = curve[(count - 1) * 2]
+        val lastY = curve[(count - 1) * 2 + 1]
+        // Keep values > last knot smoothly increasing so FP16 HDR highlights remain intact
+        return (lastY + (x - lastX)).coerceAtLeast(0f)
+    }
+
+    /**
+     * Precomputed linear parameters for demosaiced **LinearRaw** DNG development (no demosaic).
+     */
+    data class LinearRawDevelopParams(
+        val blackLevels: FloatArray, // length 3 (R, G, B)
+        val whiteLevels: FloatArray, // length 3 (R, G, B)
+        val wbGains: FloatArray,     // length 3 (R, G, B)
+        val baselineExposureGain: Float,
+        val cameraToWorkingColMajor: FloatArray,
+        val isLossyDngSrgb: Boolean,
+        val gainMaps: List<DngGainMapInfo>,
+        val profileToneCurve: FloatArray?,
+        val applyCameraToneCurve: Boolean
+    )
+
+    fun buildLinearDevelopParams(
+        meta: DngMetadata,
+        target: DisplayColorTarget = DisplayColorTarget.SRGB_DISPLAY,
+        applyCameraToneCurve: Boolean = false
+    ): LinearRawDevelopParams {
+        val bl = FloatArray(3) { ch -> meta.blackLevelForChannel(ch) }
+        val wl = FloatArray(3) { ch -> meta.whiteLevelForChannel(ch) }
+        val wb = if (meta.isLossyDng) floatArrayOf(1f, 1f, 1f) else meta.whiteBalanceMultipliers()
+        val evGain = if (meta.isLossyDng) 1f else baselineExposureGain(meta.baselineExposureEv)
+        val mat = if (meta.isLossyDng) {
+            if (target == DisplayColorTarget.DISPLAY_P3_WIDE) {
+                ColorSpaceManager.MATRIX_LINEAR_SRGB_TO_DISPLAY_P3.copyOf()
+            } else {
+                ColorSpaceManager.MATRIX_IDENTITY.copyOf()
+            }
+        } else {
+            buildCameraToWorkingMatrixColMajor(meta, target)
+        }
+        val applicableMaps = meta.lensProfile?.gainMaps?.filter { it.isApplicable }.orEmpty()
+        return LinearRawDevelopParams(
+            blackLevels = bl,
+            whiteLevels = wl,
+            wbGains = wb,
+            baselineExposureGain = evGain,
+            cameraToWorkingColMajor = mat,
+            isLossyDngSrgb = meta.isLossyDng,
+            gainMaps = applicableMaps,
+            profileToneCurve = meta.profileToneCurve,
+            applyCameraToneCurve = applyCameraToneCurve && meta.hasProfileToneCurve
+        )
+    }
+
+    /**
+     * Develops a single raw RGB sample triplet at image coordinate `(absX, absY)` into linear
+     * working-space RGB (sRGB or Display P3), preserving highlights `> 1.0`.
+     */
+    fun developLinearRgbPixel(
+        rawR: Float,
+        rawG: Float,
+        rawB: Float,
+        absX: Int,
+        absY: Int,
+        params: LinearRawDevelopParams,
+        outRgb: FloatArray
+    ) {
+        var r: Float
+        var g: Float
+        var b: Float
+        if (params.isLossyDngSrgb) {
+            r = rawR.coerceAtLeast(0f)
+            g = rawG.coerceAtLeast(0f)
+            b = rawB.coerceAtLeast(0f)
+        } else {
+            val dR = (params.whiteLevels[0] - params.blackLevels[0]).coerceAtLeast(1e-4f)
+            val dG = (params.whiteLevels[1] - params.blackLevels[1]).coerceAtLeast(1e-4f)
+            val dB = (params.whiteLevels[2] - params.blackLevels[2]).coerceAtLeast(1e-4f)
+            r = ((rawR - params.blackLevels[0]) / dR).coerceAtLeast(0f)
+            g = ((rawG - params.blackLevels[1]) / dG).coerceAtLeast(0f)
+            b = ((rawB - params.blackLevels[2]) / dB).coerceAtLeast(0f)
+
+            if (params.gainMaps.isNotEmpty()) {
+                for (gm in params.gainMaps) {
+                    r *= gm.evaluateGain(absX, absY, 0)
+                    g *= gm.evaluateGain(absX, absY, 1)
+                    b *= gm.evaluateGain(absX, absY, 2)
+                }
+            }
+
+            r *= params.wbGains[0]
+            g *= params.wbGains[1]
+            b *= params.wbGains[2]
+        }
+
+        val m = params.cameraToWorkingColMajor
+        val ev = params.baselineExposureGain
+        var wr = ((m[0] * r + m[3] * g + m[6] * b) * ev).coerceAtLeast(0f)
+        var wg = ((m[1] * r + m[4] * g + m[7] * b) * ev).coerceAtLeast(0f)
+        var wb = ((m[2] * r + m[5] * g + m[8] * b) * ev).coerceAtLeast(0f)
+
+        val curve = params.profileToneCurve
+        if (params.applyCameraToneCurve && curve != null) {
+            wr = evaluateProfileToneCurve(curve, wr)
+            wg = evaluateProfileToneCurve(curve, wg)
+            wb = evaluateProfileToneCurve(curve, wb)
+        }
+
+        outRgb[0] = wr
+        outRgb[1] = wg
+        outRgb[2] = wb
+    }
+
     private fun linearizePlane(region: RawBayerRegion, params: RawDevelopParams): FloatArray {
         val w = region.width
         val h = region.height
@@ -460,7 +636,7 @@ object RawColorMath {
         return plane
     }
 
-    private fun mapOrientedPixel(sx: Int, sy: Int, w: Int, h: Int, orientation: Int): Pair<Int, Int> =
+    internal fun mapOrientedPixel(sx: Int, sy: Int, w: Int, h: Int, orientation: Int): Pair<Int, Int> =
         when (orientation) {
             2 -> (w - 1 - sx) to sy
             3 -> (w - 1 - sx) to (h - 1 - sy)

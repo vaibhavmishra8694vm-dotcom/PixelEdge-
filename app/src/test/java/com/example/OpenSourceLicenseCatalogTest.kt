@@ -21,13 +21,13 @@ class OpenSourceLicenseCatalogTest {
     @Test
     fun catalogHasExpectedCountsAndUniqueIds() {
         val entries = OpenSourceLicenseCatalog.entries
-        assertEquals(13, entries.size)
-        assertEquals(13, entries.map { it.id }.toSet().size)
-        assertEquals(13, entries.map { it.assetPath }.toSet().size)
+        assertEquals(14, entries.size)
+        assertEquals(14, entries.map { it.id }.toSet().size)
+        assertEquals(14, entries.map { it.assetPath }.toSet().size)
 
         assertEquals(10, entries.count { it.category == LicenseCategory.FONTS })
         assertEquals(2, entries.count { it.category == LicenseCategory.ML_MODEL })
-        assertEquals(1, entries.count { it.category == LicenseCategory.LIBRARIES })
+        assertEquals(2, entries.count { it.category == LicenseCategory.LIBRARIES })
     }
 
     @Test

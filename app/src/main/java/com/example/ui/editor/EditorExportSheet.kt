@@ -55,6 +55,8 @@ import com.example.core.imaging.ExportPlanner
 import com.example.core.imaging.ExportPresetProfile
 import com.example.core.imaging.ExportProgressState
 import com.example.core.imaging.ExportScaleMode
+import com.example.core.imaging.HeicCapability
+import com.example.core.imaging.UltraHdrEligibility
 import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
@@ -86,6 +88,11 @@ fun EditorExportSheet(
     onCancelExport: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit = {},
+    ultraHdrEligibility: UltraHdrEligibility = UltraHdrEligibility.evaluate(
+        sdkInt = android.os.Build.VERSION.SDK_INT,
+        isLinearRawSource = false,
+        hasMeaningfulHighlights = false
+    ),
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -180,23 +187,84 @@ fun EditorExportSheet(
                 onSelectPreset = onSelectPreset
             )
 
+            val heicCapability = remember { HeicCapability.detect() }
             ExportSectionLabel(text = stringResource(R.string.editor_export_format))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ExportFormat.entries.forEach { fmt ->
-                    ExportChoiceChip(
-                        label = fmt.displayName,
-                        sublabel = ".${fmt.extension}",
-                        selected = options.format == fmt,
-                        enabled = controlsEnabled,
-                        onClick = { onUpdateOptions { it.copy(format = fmt) } },
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExportFormat.entries.chunked(3).forEach { rowFormats ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowFormats.forEach { fmt ->
+                            val fmtAvailable = when (fmt) {
+                                ExportFormat.HEIC -> heicCapability.supported
+                                ExportFormat.ULTRA_HDR_JPEG -> ultraHdrEligibility.supported
+                                else -> true
+                            }
+                            val sublabel = if (!fmtAvailable) {
+                                stringResource(R.string.export_format_sub_unavailable)
+                            } else {
+                                when (fmt) {
+                                    ExportFormat.JPEG -> stringResource(R.string.export_format_sub_lossy)
+                                    ExportFormat.PNG -> stringResource(R.string.export_format_sub_lossless)
+                                    ExportFormat.WEBP -> stringResource(R.string.export_format_sub_lossy)
+                                    ExportFormat.TIFF_16 -> stringResource(R.string.export_format_sub_tiff16)
+                                    ExportFormat.HEIC -> stringResource(R.string.export_format_sub_heic)
+                                    ExportFormat.ULTRA_HDR_JPEG -> stringResource(R.string.export_format_sub_uhdr)
+                                }
+                            }
+                            ExportChoiceChip(
+                                label = fmt.displayName,
+                                sublabel = sublabel,
+                                selected = options.format == fmt,
+                                enabled = controlsEnabled && fmtAvailable,
+                                onClick = { onUpdateOptions { it.copy(format = fmt) } },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_format_${fmt.name.lowercase()}")
+                            )
+                        }
+                        repeat((3 - rowFormats.size).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                val formatNote: String? = when {
+                    options.format == ExportFormat.HEIC && !heicCapability.supported ->
+                        stringResource(R.string.export_format_note_heic_unsupported)
+                    options.format == ExportFormat.HEIC ->
+                        stringResource(R.string.export_format_note_heic_srgb)
+                    options.format == ExportFormat.ULTRA_HDR_JPEG && ultraHdrEligibility.supported ->
+                        stringResource(R.string.export_format_note_uhdr_ready)
+                    options.format == ExportFormat.ULTRA_HDR_JPEG && !ultraHdrEligibility.hasApiSupport ->
+                        stringResource(R.string.export_format_note_uhdr_needs_api)
+                    options.format == ExportFormat.ULTRA_HDR_JPEG ->
+                        stringResource(R.string.export_format_note_uhdr_needs_raw)
+                    !ultraHdrEligibility.hasApiSupport ->
+                        stringResource(R.string.export_format_note_uhdr_needs_api)
+                    !ultraHdrEligibility.hasRealHdrSource ->
+                        stringResource(R.string.export_format_note_uhdr_needs_raw)
+                    !heicCapability.supported ->
+                        stringResource(R.string.export_format_note_heic_unsupported)
+                    else -> null
+                }
+                if (formatNote != null) {
+                    Text(
+                        text = formatNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("export_format_${fmt.name.lowercase()}")
+                            .padding(horizontal = 4.dp)
+                            .testTag("export_format_capability_note")
                     )
                 }
+                Text(
+                    text = stringResource(R.string.export_format_note_avif_unavailable),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
 
             AnimatedVisibility(visible = options.format.supportsQuality) {

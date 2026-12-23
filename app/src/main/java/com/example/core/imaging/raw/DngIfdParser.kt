@@ -27,17 +27,21 @@ object DngIfdParser {
     const val TAG_SAMPLES_PER_PIXEL = 277
     const val TAG_ROWS_PER_STRIP = 278
     const val TAG_STRIP_BYTE_COUNTS = 279
+    const val TAG_PLANAR_CONFIGURATION = 284
+    const val TAG_PREDICTOR = 317
     const val TAG_TILE_WIDTH = 322
     const val TAG_TILE_LENGTH = 323
     const val TAG_TILE_OFFSETS = 324
     const val TAG_TILE_BYTE_COUNTS = 325
     const val TAG_SUB_IFDS = 330
+    const val TAG_SAMPLE_FORMAT = 339
     const val TAG_CFA_REPEAT_PATTERN_DIM = 33421
     const val TAG_CFA_PATTERN = 33422
     const val TAG_DNG_VERSION = 50706
     const val TAG_COLOR_MATRIX_1 = 50721
     const val TAG_COLOR_MATRIX_2 = 50722
     const val TAG_AS_SHOT_NEUTRAL = 50728
+    const val TAG_AS_SHOT_WHITE_XY = 50729
     const val TAG_BASELINE_EXPOSURE = 50730
     const val TAG_CALIBRATION_ILLUMINANT_1 = 50778
     const val TAG_CALIBRATION_ILLUMINANT_2 = 50779
@@ -47,6 +51,7 @@ object DngIfdParser {
     const val TAG_DEFAULT_CROP_ORIGIN = 50719
     const val TAG_DEFAULT_CROP_SIZE = 50720
     const val TAG_ACTIVE_AREA = 50829
+    const val TAG_PROFILE_TONE_CURVE = 50940
     const val TAG_FORWARD_MATRIX_1 = 50964
     const val TAG_FORWARD_MATRIX_2 = 50965
     const val TAG_OPCODE_LIST_1 = 51008
@@ -261,29 +266,84 @@ object DngIfdParser {
         val photometric = rawIfd.readSingleLong(reader, TAG_PHOTOMETRIC_INTERPRETATION, littleEndian)?.toInt()
             ?: DngMetadata.PHOTOMETRIC_CFA
         val samplesPerPixel = rawIfd.readSingleLong(reader, TAG_SAMPLES_PER_PIXEL, littleEndian)?.toInt() ?: 1
-        if (photometric == DngMetadata.PHOTOMETRIC_LINEAR_RAW) {
-            return AppResult.Error(
-                message = "LinearRaw DNG (${samplesPerPixel}ch, photometric 34892) is not supported; using preview fallback.",
-                reason = ErrorReason.UNSUPPORTED_MIME
-            )
-        }
-        if (photometric != DngMetadata.PHOTOMETRIC_CFA) {
+        val isLinearRaw = photometric == DngMetadata.PHOTOMETRIC_LINEAR_RAW
+        if (photometric != DngMetadata.PHOTOMETRIC_CFA && !isLinearRaw) {
             return AppResult.Error(
                 message = "Unsupported DNG photometric interpretation ($photometric).",
                 reason = ErrorReason.UNSUPPORTED_MIME
             )
         }
-        if (samplesPerPixel != 1) {
+        if (isLinearRaw) {
+            if (samplesPerPixel != 3 && samplesPerPixel != 4) {
+                return AppResult.Error(
+                    message = "LinearRaw DNG with SamplesPerPixel=$samplesPerPixel is not supported; using preview fallback.",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+        } else {
+            // CFA Bayer must remain strictly 1-sample and non-lossy
+            if (samplesPerPixel != 1) {
+                return AppResult.Error(
+                    message = "Non-Bayer DNG with SamplesPerPixel=$samplesPerPixel is not supported; using preview fallback.",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+            if (compression == DngCompression.LOSSY_JPEG) {
+                return AppResult.Error(
+                    message = "Lossy JPEG compression (tag $compressionTag) is only supported for LinearRaw DNGs.",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+        }
+        val ignoredExtraChannel = isLinearRaw && samplesPerPixel == 4
+
+        val sampleFormatArr = rawIfd.readLongs(reader, TAG_SAMPLE_FORMAT, littleEndian)
+        val sampleFormat = sampleFormatArr?.firstOrNull()?.toInt() ?: DngMetadata.SAMPLE_FORMAT_UINT
+        if (isLinearRaw && sampleFormat != DngMetadata.SAMPLE_FORMAT_UINT && sampleFormat != DngMetadata.SAMPLE_FORMAT_FLOAT) {
             return AppResult.Error(
-                message = "Non-Bayer DNG with SamplesPerPixel=$samplesPerPixel is not supported; using preview fallback.",
+                message = "Unsupported LinearRaw SampleFormat ($sampleFormat).",
                 reason = ErrorReason.UNSUPPORTED_MIME
             )
         }
+
         val bpsArray = rawIfd.readLongs(reader, TAG_BITS_PER_SAMPLE, littleEndian)
         val bitsPerSample = bpsArray?.firstOrNull()?.toInt() ?: 16
-        if (bitsPerSample !in 8..16) {
+        if (isLinearRaw) {
+            val validBps = bitsPerSample in setOf(8, 10, 12, 14, 16, 32)
+            if (!validBps) {
+                return AppResult.Error(
+                    message = "Unsupported LinearRaw BitsPerSample ($bitsPerSample).",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+            if (bitsPerSample == 32 && sampleFormat != DngMetadata.SAMPLE_FORMAT_FLOAT) {
+                return AppResult.Error(
+                    message = "32-bit LinearRaw requires IEEE float SampleFormat=3 (got $sampleFormat).",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+            if (sampleFormat == DngMetadata.SAMPLE_FORMAT_FLOAT && bitsPerSample != 16 && bitsPerSample != 32) {
+                return AppResult.Error(
+                    message = "Floating-point LinearRaw only supports 16-bit half or 32-bit float (got $bitsPerSample-bit).",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+        } else {
+            if (bitsPerSample !in 8..16) {
+                return AppResult.Error(
+                    message = "Unsupported DNG BitsPerSample ($bitsPerSample).",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+        }
+
+        val planarConfig = (rawIfd.readSingleLong(reader, TAG_PLANAR_CONFIGURATION, littleEndian)?.toInt()
+            ?: DngMetadata.PLANAR_CHUNKY).let { if (it == DngMetadata.PLANAR_SEPARATE) DngMetadata.PLANAR_SEPARATE else DngMetadata.PLANAR_CHUNKY }
+        val predictor = rawIfd.readSingleLong(reader, TAG_PREDICTOR, littleEndian)?.toInt()
+            ?: DngMetadata.PREDICTOR_NONE
+        if (compression == DngCompression.DEFLATE && predictor !in SUPPORTED_PREDICTORS) {
             return AppResult.Error(
-                message = "Unsupported DNG BitsPerSample ($bitsPerSample).",
+                message = "Unsupported DNG Deflate predictor ($predictor).",
                 reason = ErrorReason.UNSUPPORTED_MIME
             )
         }
@@ -308,14 +368,14 @@ object DngIfdParser {
             ?: ifd0.readFloats(reader, TAG_BLACK_LEVEL, littleEndian)
             ?: floatArrayOf(0f)
 
-        val defaultWhite = ((1 shl bitsPerSample) - 1).toFloat()
+        val defaultWhite = if (sampleFormat == DngMetadata.SAMPLE_FORMAT_FLOAT) {
+            1f
+        } else {
+            ((1 shl bitsPerSample.coerceIn(8, 16)) - 1).toFloat()
+        }
         val whiteLevelRaw = rawIfd.readFloats(reader, TAG_WHITE_LEVEL, littleEndian)
             ?: ifd0.readFloats(reader, TAG_WHITE_LEVEL, littleEndian)
             ?: floatArrayOf(defaultWhite)
-
-        val asShotNeutral = ifd0.readFloats(reader, TAG_AS_SHOT_NEUTRAL, littleEndian)
-            ?: rawIfd.readFloats(reader, TAG_AS_SHOT_NEUTRAL, littleEndian)
-            ?: floatArrayOf(1f, 1f, 1f)
 
         val cm1 = ifd0.readFloats(reader, TAG_COLOR_MATRIX_1, littleEndian)?.takeIf { it.size >= 9 }
         val cm2 = ifd0.readFloats(reader, TAG_COLOR_MATRIX_2, littleEndian)?.takeIf { it.size >= 9 }
@@ -323,6 +383,22 @@ object DngIfdParser {
         val fm2 = ifd0.readFloats(reader, TAG_FORWARD_MATRIX_2, littleEndian)?.takeIf { it.size >= 9 }
         val illum1 = ifd0.readSingleLong(reader, TAG_CALIBRATION_ILLUMINANT_1, littleEndian)?.toInt() ?: 17
         val illum2 = ifd0.readSingleLong(reader, TAG_CALIBRATION_ILLUMINANT_2, littleEndian)?.toInt() ?: 21
+
+        val asShotWhiteXy = (ifd0.readFloats(reader, TAG_AS_SHOT_WHITE_XY, littleEndian)
+            ?: rawIfd.readFloats(reader, TAG_AS_SHOT_WHITE_XY, littleEndian))
+            ?.takeIf { it.size >= 2 && it[0].isFinite() && it[1].isFinite() && it[1] > 1e-4f }
+        val rawAsShotNeutral = ifd0.readFloats(reader, TAG_AS_SHOT_NEUTRAL, littleEndian)
+            ?: rawIfd.readFloats(reader, TAG_AS_SHOT_NEUTRAL, littleEndian)
+        val asShotNeutral = when {
+            rawAsShotNeutral != null && rawAsShotNeutral.size >= 3 -> rawAsShotNeutral
+            asShotWhiteXy != null -> RawColorMath.asShotWhiteXyToNeutral(asShotWhiteXy, cm1, cm2)
+            else -> floatArrayOf(1f, 1f, 1f)
+        }
+
+        val profileToneCurve = (ifd0.readFloats(reader, TAG_PROFILE_TONE_CURVE, littleEndian)
+            ?: rawIfd.readFloats(reader, TAG_PROFILE_TONE_CURVE, littleEndian))
+            ?.takeIf { it.size >= 4 && it.size % 2 == 0 && it.all { v -> v.isFinite() } }
+
         val baselineExposure = ifd0.readFloats(reader, TAG_BASELINE_EXPOSURE, littleEndian)?.firstOrNull()
             ?.takeIf { it.isFinite() }?.coerceIn(-6f, 6f) ?: 0f
 
@@ -354,7 +430,8 @@ object DngIfdParser {
             ?: rawIfd.readSingleLong(reader, TAG_ORIENTATION, littleEndian)?.toInt()
             ?: 1
 
-        val storage = parseStorageLayout(reader, littleEndian, rawIfd, width, height)
+        val planeCount = if (planarConfig == DngMetadata.PLANAR_SEPARATE) samplesPerPixel else 1
+        val storage = parseStorageLayout(reader, littleEndian, rawIfd, width, height, planeCount)
             ?: return AppResult.Error(
                 message = "DNG strip/tile offsets or byte counts are missing or corrupted.",
                 reason = ErrorReason.CORRUPTED_IMAGE
@@ -402,7 +479,13 @@ object DngIfdParser {
                 dngVersion = dngVersion,
                 storage = storage,
                 littleEndian = littleEndian,
-                lensProfile = lensProfile
+                lensProfile = lensProfile,
+                planarConfiguration = planarConfig,
+                predictor = predictor,
+                sampleFormat = sampleFormat,
+                asShotWhiteXy = asShotWhiteXy,
+                profileToneCurve = profileToneCurve,
+                ignoredExtraChannel = ignoredExtraChannel
             )
         )
     }
@@ -412,7 +495,8 @@ object DngIfdParser {
         littleEndian: Boolean,
         rawIfd: ParsedIfd,
         width: Int,
-        height: Int
+        height: Int,
+        planeCount: Int = 1
     ): DngStorageLayout? {
         val tileOffsets = rawIfd.readLongs(reader, TAG_TILE_OFFSETS, littleEndian)
         val tileCounts = rawIfd.readLongs(reader, TAG_TILE_BYTE_COUNTS, littleEndian)
@@ -424,7 +508,8 @@ object DngIfdParser {
             if (tileW <= 0 || tileH <= 0) return null
             val cols = (width + tileW - 1) / tileW
             val rows = (height + tileH - 1) / tileH
-            if (tileOffsets.size < cols * rows) return null
+            val required = cols.toLong() * rows.toLong() * planeCount.coerceAtLeast(1).toLong()
+            if (tileOffsets.size.toLong() < required) return null
             if (tileOffsets.any { it < 0L || it >= reader.size }) return null
             return DngStorageLayout(
                 isTiled = true,
@@ -446,7 +531,8 @@ object DngIfdParser {
                 ?.takeIf { it > 0 } ?: height
             val stripRows = rowsPerStrip.coerceIn(1, height)
             val rows = (height + stripRows - 1) / stripRows
-            if (stripOffsets.size < rows) return null
+            val required = rows.toLong() * planeCount.coerceAtLeast(1).toLong()
+            if (stripOffsets.size.toLong() < required) return null
             if (stripOffsets.any { it < 0L || it >= reader.size }) return null
             return DngStorageLayout(
                 isTiled = false,
@@ -460,6 +546,14 @@ object DngIfdParser {
         }
         return null
     }
+
+    private val SUPPORTED_PREDICTORS = setOf(
+        DngMetadata.PREDICTOR_NONE,
+        DngMetadata.PREDICTOR_HORIZONTAL,
+        DngMetadata.PREDICTOR_FLOATING_POINT,
+        DngMetadata.PREDICTOR_FLOAT_2X,
+        DngMetadata.PREDICTOR_FLOAT_4X
+    )
 
     private data class IfdEntry(
         val tag: Int,

@@ -166,6 +166,13 @@ object OpenSourceLicenseCatalog {
             licenseBadge = "Apache 2.0",
             category = LicenseCategory.LIBRARIES,
             assetPath = "licenses/litert_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
+            id = "androidx_heifwriter",
+            title = "AndroidX HeifWriter (1.2.0)",
+            licenseBadge = "Apache 2.0",
+            category = LicenseCategory.LIBRARIES,
+            assetPath = "licenses/heifwriter_LICENSE.txt"
         )
     )
 

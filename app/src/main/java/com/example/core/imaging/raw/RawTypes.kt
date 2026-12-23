@@ -10,7 +10,8 @@ import java.nio.ShortBuffer
  */
 enum class RawDecodePath(val hudBadge: String, val isLinearRaw: Boolean) {
     STANDARD("Standard", false),
-    RAW_LINEAR("RAW linear", true),
+    RAW_LINEAR("RAW linear (Bayer)", true),
+    RAW_LINEAR_CAMERA("RAW linear (demosaiced, from camera)", true),
     PREVIEW_FALLBACK("Preview fallback", false)
 }
 
@@ -65,9 +66,9 @@ enum class CfaPattern(
 enum class DngCompression(val tagValue: Int, val displayName: String, val isSupported: Boolean) {
     UNCOMPRESSED(1, "Uncompressed", true),
     LOSSLESS_JPEG(7, "Lossless JPEG", true),
-    LOSSY_JPEG(34892, "Lossy DNG (JPEG)", false),
+    LOSSY_JPEG(34892, "8-bit lossy DNG", true),
     JPEG_XL(52546, "JPEG XL", false),
-    DEFLATE(8, "Deflate", false),
+    DEFLATE(8, "Deflate", true),
     OTHER(-1, "Unsupported", false);
 
     companion object {
@@ -164,13 +165,32 @@ data class DngMetadata(
     val dngVersion: String,
     val storage: DngStorageLayout,
     val littleEndian: Boolean = true,
-    val lensProfile: DngLensProfile? = null
+    val lensProfile: DngLensProfile? = null,
+    val planarConfiguration: Int = 1,
+    val predictor: Int = 1,
+    val sampleFormat: Int = 1,
+    val asShotWhiteXy: FloatArray? = null,
+    val profileToneCurve: FloatArray? = null,
+    val ignoredExtraChannel: Boolean = false
 ) {
     val isLinearDng: Boolean
         get() = photometricInterpretation == PHOTOMETRIC_LINEAR_RAW
 
     val isCfaBayer: Boolean
         get() = photometricInterpretation == PHOTOMETRIC_CFA && samplesPerPixel == 1
+
+    val isFloatingPoint: Boolean
+        get() = sampleFormat == SAMPLE_FORMAT_FLOAT
+
+    val isLossyDng: Boolean
+        get() = compression == DngCompression.LOSSY_JPEG
+
+    val hasProfileToneCurve: Boolean
+        get() = profileToneCurve != null && profileToneCurve.size >= 4 && profileToneCurve.size % 2 == 0
+
+    val isRandomAccessFriendly: Boolean
+        get() = (storage.blocksPerRow * storage.blocksPerCol) > 1 && compression != DngCompression.DEFLATE ||
+            (storage.isTiled && (storage.blocksPerRow * storage.blocksPerCol) > 1)
 
     val effectiveWidth: Int
         get() = defaultCropWidth.toInt().coerceIn(1, activeArea.width.coerceAtLeast(1))
@@ -194,9 +214,17 @@ data class DngMetadata(
         return blackLevel[idx]
     }
 
+    fun blackLevelForChannel(channel: Int): Float {
+        if (blackLevel.isEmpty()) return 0f
+        return blackLevel[channel.coerceIn(0, blackLevel.lastIndex)]
+    }
+
     fun whiteLevelForChannel(channel: Int): Float {
-        if (whiteLevel.isEmpty()) return ((1 shl bitsPerSample.coerceIn(8, 16)) - 1).toFloat()
-        return whiteLevel[channel.coerceIn(0, whiteLevel.lastIndex)].coerceAtLeast(1f)
+        if (whiteLevel.isEmpty()) {
+            return if (isFloatingPoint) 1f else ((1 shl bitsPerSample.coerceIn(8, 16)) - 1).toFloat()
+        }
+        val wl = whiteLevel[channel.coerceIn(0, whiteLevel.lastIndex)]
+        return if (isFloatingPoint) wl.coerceAtLeast(1e-4f) else wl.coerceAtLeast(1f)
     }
 
     /**
@@ -213,6 +241,16 @@ data class DngMetadata(
     companion object {
         const val PHOTOMETRIC_LINEAR_RAW = 34892
         const val PHOTOMETRIC_CFA = 32803
+        const val PLANAR_CHUNKY = 1
+        const val PLANAR_SEPARATE = 2
+        const val SAMPLE_FORMAT_UINT = 1
+        const val SAMPLE_FORMAT_SINT = 2
+        const val SAMPLE_FORMAT_FLOAT = 3
+        const val PREDICTOR_NONE = 1
+        const val PREDICTOR_HORIZONTAL = 2
+        const val PREDICTOR_FLOATING_POINT = 3
+        const val PREDICTOR_FLOAT_2X = 34894
+        const val PREDICTOR_FLOAT_4X = 34895
 
         fun swapsAxes(orientation: Int): Boolean =
             orientation == 5 || orientation == 6 || orientation == 7 || orientation == 8
@@ -226,14 +264,21 @@ data class DngMetadata(
             bitsPerSample == other.bitsPerSample &&
             samplesPerPixel == other.samplesPerPixel &&
             compression == other.compression &&
+            photometricInterpretation == other.photometricInterpretation &&
             cfaPattern == other.cfaPattern &&
             activeArea == other.activeArea &&
             orientation == other.orientation &&
             baselineExposureEv == other.baselineExposureEv &&
             storage == other.storage &&
+            planarConfiguration == other.planarConfiguration &&
+            predictor == other.predictor &&
+            sampleFormat == other.sampleFormat &&
+            ignoredExtraChannel == other.ignoredExtraChannel &&
             blackLevel.contentEquals(other.blackLevel) &&
             whiteLevel.contentEquals(other.whiteLevel) &&
-            asShotNeutral.contentEquals(other.asShotNeutral)
+            asShotNeutral.contentEquals(other.asShotNeutral) &&
+            (asShotWhiteXy?.contentEquals(other.asShotWhiteXy) ?: (other.asShotWhiteXy == null)) &&
+            (profileToneCurve?.contentEquals(other.profileToneCurve) ?: (other.profileToneCurve == null))
     }
 
     override fun hashCode(): Int {
@@ -241,9 +286,13 @@ data class DngMetadata(
         r = 31 * r + height
         r = 31 * r + bitsPerSample
         r = 31 * r + compression.hashCode()
+        r = 31 * r + photometricInterpretation
         r = 31 * r + cfaPattern.hashCode()
         r = 31 * r + activeArea.hashCode()
         r = 31 * r + orientation
+        r = 31 * r + planarConfiguration
+        r = 31 * r + predictor
+        r = 31 * r + sampleFormat
         r = 31 * r + storage.hashCode()
         return r
     }

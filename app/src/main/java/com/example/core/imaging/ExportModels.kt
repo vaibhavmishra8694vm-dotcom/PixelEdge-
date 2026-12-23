@@ -44,6 +44,20 @@ enum class ExportFormat(
         mimeType = "image/tiff",
         supportsQuality = false,
         supportsExif = false
+    ),
+    HEIC(
+        displayName = "HEIC",
+        extension = "heic",
+        mimeType = "image/heic",
+        supportsQuality = true,
+        supportsExif = true
+    ),
+    ULTRA_HDR_JPEG(
+        displayName = "Ultra HDR",
+        extension = "jpg",
+        mimeType = "image/jpeg",
+        supportsQuality = true,
+        supportsExif = true
     );
 
     companion object {
@@ -482,11 +496,20 @@ object ExportPlanner {
     fun buildExportColorTransform(
         inputProfile: InputColorProfile,
         options: ExportOptions
-    ): ColorPipelineTransform = ColorSpaceManager.buildTransform(
-        inputProfile = inputProfile,
-        outputTarget = options.colorProfile.displayColorTarget,
-        enableSceneToneMapping = true
-    )
+    ): ColorPipelineTransform {
+        // androidx.heifwriter uses MediaMuxer without public ICC colr box embedding,
+        // so HEIC exports honestly render in sRGB so colors match all viewers.
+        val effectiveTarget = if (options.format == ExportFormat.HEIC) {
+            DisplayColorTarget.SRGB_DISPLAY
+        } else {
+            options.colorProfile.displayColorTarget
+        }
+        return ColorSpaceManager.buildTransform(
+            inputProfile = inputProfile,
+            outputTarget = effectiveTarget,
+            enableSceneToneMapping = true
+        )
+    }
 
     fun estimateOutputBytes(
         outputWidth: Int,
@@ -507,6 +530,14 @@ object ExportPlanner {
             ExportFormat.WEBP -> {
                 val t = (q - 40) / 60.0
                 if (q >= 100) 1.35 else (0.10 + 0.48 * t * t)
+            }
+            ExportFormat.HEIC -> {
+                val t = (q - 40) / 60.0
+                0.08 + 0.36 * t * t
+            }
+            ExportFormat.ULTRA_HDR_JPEG -> {
+                val t = (q - 40) / 60.0
+                (0.14 + 0.68 * t * t) * 1.18
             }
         }
         return (pixels * bpp).toLong().coerceAtLeast(4_096L)

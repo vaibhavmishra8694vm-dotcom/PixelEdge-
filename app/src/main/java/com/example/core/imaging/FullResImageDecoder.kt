@@ -132,59 +132,111 @@ class FullResImageDecoder(
 
         val fis = FileInputStream(pfd.fileDescriptor)
         return FileChannelRandomAccessReader(fis.channel, owner = pfd).use { reader ->
-            val decoder = when (val opened = DngRawDecoder.open(reader)) {
-                is AppResult.Success -> opened.data
-                is AppResult.Error -> return@use opened
+            val parsedMeta = when (val parsed = com.example.core.imaging.raw.DngIfdParser.parse(reader)) {
+                is AppResult.Success -> parsed.data
+                is AppResult.Error -> return@use parsed
                 AppResult.Loading -> return@use AppResult.Loading
             }
-            val meta = decoder.metadata
             val proxyDim = safeMaxDim.coerceIn(1024, 2048)
-            val bayerRes = decoder.decodeSubsampledBayerProxy(
-                targetMaxDim = proxyDim,
-                onProgress = { prog ->
-                    onRawProgress?.invoke(
-                        RawDecodeProgress(
-                            fraction = (0.08f + prog.fraction * 0.72f).coerceIn(0f, 0.85f),
-                            stageLabel = prog.stageLabel
-                        )
+            val target = ColorSpaceManager.detectDisplayTarget(context)
+
+            val decodePath: RawDecodePath
+            val bitDepth: BitDepth
+
+            val linear16F: LinearRgba16FBuffer = if (parsedMeta.isLinearDng) {
+                val decoded = com.example.core.imaging.raw.DngLinearRawDecoder(
+                    reader = reader,
+                    metadata = parsedMeta,
+                    cacheRootDir = context.cacheDir
+                ).use { linearDecoder ->
+                    if (!parsedMeta.isRandomAccessFriendly) {
+                        val cacheRes = linearDecoder.ensureMmapCacheIfNeeded { prog ->
+                            onRawProgress?.invoke(
+                                RawDecodeProgress(
+                                    fraction = (0.06f + prog.fraction * 0.44f).coerceIn(0f, 0.50f),
+                                    stageLabel = prog.stageLabel
+                                )
+                            )
+                        }
+                        if (cacheRes is AppResult.Error) return@use cacheRes
+                    }
+                    val startFrac = if (parsedMeta.isRandomAccessFriendly) 0.08f else 0.52f
+                    val spanFrac = 0.88f - startFrac
+                    linearDecoder.decodeSubsampledLinearProxy(
+                        targetMaxDim = proxyDim,
+                        target = target,
+                        applyCameraToneCurve = false,
+                        onProgress = { prog ->
+                            onRawProgress?.invoke(
+                                RawDecodeProgress(
+                                    fraction = (startFrac + prog.fraction * spanFrac).coerceIn(0f, 0.90f),
+                                    stageLabel = prog.stageLabel
+                                )
+                            )
+                        }
                     )
                 }
-            )
-            val bayer = when (bayerRes) {
-                is AppResult.Success -> bayerRes.data
-                is AppResult.Error -> return@use bayerRes
-                AppResult.Loading -> return@use AppResult.Loading
-            }
+                decodePath = RawDecodePath.RAW_LINEAR_CAMERA
+                bitDepth = if (parsedMeta.isLossyDng) {
+                    BitDepth.BIT_8
+                } else {
+                    BitDepth.fromRawBits(parsedMeta.bitsPerSample)
+                }
+                when (decoded) {
+                    is AppResult.Success -> decoded.data
+                    is AppResult.Error -> return@use decoded
+                    AppResult.Loading -> return@use AppResult.Loading
+                }
+            } else {
+                val decoder = DngRawDecoder(reader, parsedMeta)
+                val bayerRes = decoder.decodeSubsampledBayerProxy(
+                    targetMaxDim = proxyDim,
+                    onProgress = { prog ->
+                        onRawProgress?.invoke(
+                            RawDecodeProgress(
+                                fraction = (0.08f + prog.fraction * 0.72f).coerceIn(0f, 0.85f),
+                                stageLabel = prog.stageLabel
+                            )
+                        )
+                    }
+                )
+                val bayer = when (bayerRes) {
+                    is AppResult.Success -> bayerRes.data
+                    is AppResult.Error -> return@use bayerRes
+                    AppResult.Loading -> return@use AppResult.Loading
+                }
 
-            onRawProgress?.invoke(RawDecodeProgress(0.86f, "Demosaicing 16-bit linear RAW…"))
-            val target = ColorSpaceManager.detectDisplayTarget(context)
-            val devParams = RawColorMath.buildDevelopParams(meta, target)
-            val linear16F = RawColorMath.demosaicToLinearRgba16F(
-                region = bayer,
-                params = devParams,
-                orientation = meta.orientation,
-                useMalvarHeCutler = true
-            )
+                onRawProgress?.invoke(RawDecodeProgress(0.86f, "Demosaicing 16-bit linear RAW…"))
+                val devParams = RawColorMath.buildDevelopParams(parsedMeta, target)
+                decodePath = RawDecodePath.RAW_LINEAR
+                bitDepth = BitDepth.fromRawBits(parsedMeta.bitsPerSample)
+                RawColorMath.demosaicToLinearRgba16F(
+                    region = bayer,
+                    params = devParams,
+                    orientation = parsedMeta.orientation,
+                    useMalvarHeCutler = true
+                )
+            }
 
             onRawProgress?.invoke(RawDecodeProgress(0.96f, "Preparing studio preview…"))
             val previewBitmap = buildPreviewBitmapFromLinear16F(linear16F, maxDim = 1024)
             val descriptor = ImageMetadataDescriptor(
-                width = meta.orientedCropWidth,
-                height = meta.orientedCropHeight,
+                width = parsedMeta.orientedCropWidth,
+                height = parsedMeta.orientedCropHeight,
                 format = ImageFormat.DNG,
-                bitDepth = BitDepth.fromRawBits(meta.bitsPerSample),
+                bitDepth = bitDepth,
                 colorSpace = ColorSpaceDescriptor(
                     name = if (target == DisplayColorTarget.DISPLAY_P3_WIDE) "Linear RAW → Display P3" else "Linear RAW → sRGB",
                     isWideGamut = true,
-                    transferFunction = "Linear 16-bit FP16"
+                    transferFunction = if (parsedMeta.isLossyDng) "8-bit lossy DNG → FP16" else "Linear 16-bit FP16"
                 ),
                 decodedWidth = linear16F.width,
                 decodedHeight = linear16F.height,
-                isSubsampledForPreview = linear16F.width < meta.orientedCropWidth ||
-                    linear16F.height < meta.orientedCropHeight,
-                rawDecodePath = RawDecodePath.RAW_LINEAR,
+                isSubsampledForPreview = linear16F.width < parsedMeta.orientedCropWidth ||
+                    linear16F.height < parsedMeta.orientedCropHeight,
+                rawDecodePath = decodePath,
                 rawFallbackReason = null,
-                dngMetadata = meta
+                dngMetadata = parsedMeta
             )
             AppResult.Success(
                 DecodedPreviewImage(

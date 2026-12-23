@@ -113,7 +113,7 @@ class DngRawPipelineTest {
     }
 
     @Test
-    fun rejectsLinearRawAndMultiSampleDngToPreviewFallback() {
+    fun acceptsLinearRawAndRejectsMultiSampleCfaDng() {
         // Synthetic 3-sample LinearRaw (PhotometricInterpretation = 34892) DNG (e.g., ProRAW-style)
         val linearRaw3Ch = RawTestDngBuilder.build(
             RawTestDngBuilder.Spec(
@@ -126,15 +126,17 @@ class DngRawPipelineTest {
             )
         )
         val parseRes = DngIfdParser.parse(ByteArrayRandomAccessReader(linearRaw3Ch))
-        assertTrue("Expected LinearRaw parse error, got $parseRes", parseRes is AppResult.Error)
-        assertEquals(ErrorReason.UNSUPPORTED_MIME, (parseRes as AppResult.Error).reason)
-        assertTrue(parseRes.message.contains("LinearRaw", ignoreCase = true))
+        assertTrue("Expected LinearRaw parse success, got $parseRes", parseRes is AppResult.Success)
+        val meta = (parseRes as AppResult.Success).data
+        assertTrue(meta.isLinearDng)
+        assertEquals(3, meta.samplesPerPixel)
 
-        val openRes = DngRawDecoder.open(ByteArrayRandomAccessReader(linearRaw3Ch))
-        assertTrue("Expected LinearRaw open error, got $openRes", openRes is AppResult.Error)
-        assertEquals(ErrorReason.UNSUPPORTED_MIME, (openRes as AppResult.Error).reason)
+        // Bayer-only DngRawDecoder.open still refuses LinearRaw so callers route to DngLinearRawDecoder
+        val openBayerRes = DngRawDecoder.open(ByteArrayRandomAccessReader(linearRaw3Ch))
+        assertTrue("Expected Bayer decoder to refuse LinearRaw, got $openBayerRes", openBayerRes is AppResult.Error)
+        assertEquals(ErrorReason.UNSUPPORTED_MIME, (openBayerRes as AppResult.Error).reason)
 
-        // Synthetic CFA photometric with SamplesPerPixel = 3 must also never be decoded as Bayer
+        // Synthetic CFA photometric with SamplesPerPixel = 3 must still never be decoded as Bayer
         val badCfa3Ch = RawTestDngBuilder.build(
             RawTestDngBuilder.Spec(
                 width = 8,

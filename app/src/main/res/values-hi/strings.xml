@@ -1041,4 +1041,26 @@
     <string name="export_watermark_save_preset">प्रीसेट सहेजें</string>
     <string name="export_watermark_preset_name_hint">प्रीसेट नाम</string>
     <string name="export_watermark_save">सहेजें</string>
+
+    <!-- Step 2 Phase 1: LinearRaw DNG -->
+    <string name="editor_raw_badge_bayer">RAW लीनियर (Bayer)</string>
+    <string name="editor_raw_badge_linear_camera">RAW लीनियर (कैमरे से डिमोज़ेक किया गया)</string>
+    <string name="editor_raw_ignored_extra_channel">4th चैनल अनदेखा किया गया</string>
+    <string name="editor_raw_has_profile_tone_curve">कैमरा टोन कर्व उपलब्ध (डिफ़ॉल्ट रूप से बंद)</string>
+    <string name="editor_raw_camera_tone_curve_toggle">कैमरा टोन कर्व</string>
+    <string name="editor_raw_camera_tone_curve_hint">मौजूद होने पर DNG ProfileToneCurve लागू करता है; बंद रहने पर न्यूट्रल टोन रोल-ऑफ़ चलता है</string>
+
+    <!-- Step 2 Phases 2-5: ICC, HEIC, Ultra HDR, Honest Format Notes -->
+    <string name="export_format_note_heic_srgb">HEIC फ़ाइलें sRGB में एक्सपोर्ट होती हैं (Android HeifWriter कस्टम Display P3 ICC प्रोफ़ाइल नहीं जोड़ता)।</string>
+    <string name="export_format_note_heic_unsupported">HEIC उपलब्ध नहीं है: Android 10 (API 29)+ और डिवाइस HEVC/HEIC एनकोडर आवश्यक है।</string>
+    <string name="export_format_note_uhdr_ready">Ultra HDR असली RAW हाइलाइट्स से 3-स्टॉप log2 गेन मैप एम्बेड करता है।</string>
+    <string name="export_format_note_uhdr_needs_api">Ultra HDR के लिए Android 14 (API 34) या नया वर्ज़न आवश्यक है।</string>
+    <string name="export_format_note_uhdr_needs_raw">हाइलाइट डिटेल वाली RAW फ़ोटो आवश्यक है।</string>
+    <string name="export_format_note_avif_unavailable">इस बिल्ड में AVIF एक्सपोर्ट शामिल नहीं है (नेटिव libavif बंडल नहीं है)।</string>
+    <string name="export_format_sub_lossy">8-bit लॉसी</string>
+    <string name="export_format_sub_lossless">लॉसलेस 8-bit</string>
+    <string name="export_format_sub_tiff16">16-bit RGB</string>
+    <string name="export_format_sub_heic">sRGB • API 29+</string>
+    <string name="export_format_sub_uhdr">HDR • API 34+</string>
+    <string name="export_format_sub_unavailable">उपलब्ध नहीं</string>
 </resources>

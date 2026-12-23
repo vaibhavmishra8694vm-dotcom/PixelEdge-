@@ -335,6 +335,31 @@ class FullResExportEngine(
                 )
             }
 
+            if (cleanOptions.format == ExportFormat.ULTRA_HDR_JPEG) {
+                return exportUltraHdrJpeg(
+                    sourceUri = sourceUri,
+                    sourceDisplayName = sourceDisplayName,
+                    sourceInfo = sourceInfo,
+                    regionSource = regionSource,
+                    preparedGraph = preparedGraph,
+                    graphWithoutFrame = graphWithoutFrame,
+                    photoRenderW = photoRenderW,
+                    photoRenderH = photoRenderH,
+                    budget = budget,
+                    colorTransform = colorTransform,
+                    preferHalfFloat = preferHalfFloat,
+                    liveTier = liveTier,
+                    cleanOptions = cleanOptions,
+                    destinationMode = destinationMode,
+                    safDestinationUri = safDestinationUri,
+                    itemSequence = itemSequence,
+                    namingTimestampMillis = namingTimestampMillis,
+                    startTimeMs = startTimeMs,
+                    maxTexSize = hardwareProfile.gpu.maxTextureSize.coerceAtLeast(1024),
+                    onProgress = onProgress
+                )
+            }
+
             outputBitmap = createExportOutputBitmap(
                 width = photoRenderW,
                 height = photoRenderH,
@@ -669,6 +694,313 @@ class FullResExportEngine(
         } finally {
             runCatching { regionSource?.close() }
             recycleSafely(outputBitmap)
+        }
+    }
+
+    /**
+     * Exports an honest Android 14+ Ultra HDR JPEG from a real linear RAW source with
+     * meaningful highlight detail above `1.0`. Never silently outputs a plain SDR JPEG
+     * labeled as Ultra HDR.
+     */
+    private suspend fun exportUltraHdrJpeg(
+        sourceUri: Uri,
+        sourceDisplayName: String,
+        sourceInfo: ProbedSourceInfo,
+        regionSource: ExportSourceAccessor,
+        preparedGraph: EditGraph,
+        graphWithoutFrame: EditGraph,
+        photoRenderW: Int,
+        photoRenderH: Int,
+        budget: TileMemoryBudget,
+        colorTransform: ColorPipelineTransform,
+        preferHalfFloat: Boolean,
+        liveTier: MemoryPressureTier,
+        cleanOptions: ExportOptions,
+        destinationMode: ExportDestinationMode,
+        safDestinationUri: Uri?,
+        itemSequence: Int,
+        namingTimestampMillis: Long,
+        startTimeMs: Long,
+        maxTexSize: Int,
+        onProgress: (ExportProgressState) -> Unit
+    ): AppResult<ExportSuccessResult> {
+        if (Build.VERSION.SDK_INT < UltraHdrEligibility.MIN_ULTRA_HDR_API) {
+            return AppResult.Error(
+                message = "Ultra HDR JPEG export requires Android 14 (API 34) or newer.",
+                reason = ErrorReason.UNSUPPORTED_MIME
+            )
+        }
+        val isRealLinearRaw = sourceInfo.inputProfile == InputColorProfile.RAW_LINEAR &&
+            sourceInfo.dngMetadata != null &&
+            !sourceInfo.dngMetadata.isLossyDng
+        if (!isRealLinearRaw) {
+            return AppResult.Error(
+                message = "Needs a RAW photo with highlight detail.",
+                reason = ErrorReason.UNSUPPORTED_MIME
+            )
+        }
+
+        val maxEdgeCap = UltraHdrGainMapEngine.maxLongEdgeForMemoryTier(liveTier)
+        val rawLongEdge = max(photoRenderW, photoRenderH).coerceAtLeast(1)
+        val capScale = if (rawLongEdge > maxEdgeCap) maxEdgeCap.toDouble() / rawLongEdge.toDouble() else 1.0
+        val targetW = (photoRenderW * capScale).roundToInt().coerceAtLeast(16)
+        val targetH = (photoRenderH * capScale).roundToInt().coerceAtLeast(16)
+        val gainDownscale = UltraHdrGainMapEngine.gainMapDownscaleForMemoryTier(liveTier)
+        val gainW = (targetW / gainDownscale).coerceAtLeast(1)
+        val gainH = (targetH / gainDownscale).coerceAtLeast(1)
+        val gainMapBytes = ByteArray(gainW * gainH)
+
+        val tileGrid = TilePyramidScheduler.buildTileGridPlan(
+            imageWidth = targetW,
+            imageHeight = targetH,
+            tileSizePx = budget.tileSizePx,
+            overlapHaloPx = budget.overlapHaloPx
+        )
+
+        var sdrBitmap: Bitmap? = null
+        var tempFile: File? = null
+        var anyHighlightCount = 0L
+        var totalGainSamples = 0L
+        var maxHighlightPeak = 1f
+
+        return try {
+            sdrBitmap = createExportOutputBitmap(
+                width = targetW,
+                height = targetH,
+                target = colorTransform.outputTarget
+            )
+            val canvas = Canvas(sdrBitmap)
+            val copyPaint = Paint().apply {
+                isFilterBitmap = false
+                isDither = false
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+            }
+            val activeGeomPayload = preparedGraph.nodes
+                .firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled }
+                ?.let { node ->
+                    val geomParams = GeometryTransformParams.fromNode(node)
+                    if (geomParams.isNeutral(ignoreCropWindow = false)) null
+                    else GeometryTransformEngine.compileForGpu(
+                        params = geomParams,
+                        inputWidth = sourceInfo.orientedWidth,
+                        inputHeight = sourceInfo.orientedHeight,
+                        applyCropWindow = true
+                    )
+                }
+
+            val totalTiles = tileGrid.tileCount
+            val renderResult = offscreenTileRenderer.withExportSession(budget = budget) { session ->
+                val compiledPlan = session.compileGraphPlan(
+                    editGraph = graphWithoutFrame,
+                    fullImageWidth = targetW,
+                    fullImageHeight = targetH
+                )
+                for ((index, tile) in tileGrid.tiles.withIndex()) {
+                    coroutineContext.ensureActive()
+                    val outW = targetW.toFloat()
+                    val outH = targetH.toFloat()
+                    val tileMapping = computeSourceMapping(
+                        sourceWidth = sourceInfo.orientedWidth,
+                        sourceHeight = sourceInfo.orientedHeight,
+                        outWidth = targetW,
+                        outHeight = targetH,
+                        paddedOutRect = tile.paddedRect,
+                        outTileUvLeft = (tile.paddedRect.left / outW).coerceIn(0f, 1f),
+                        outTileUvTop = (tile.paddedRect.top / outH).coerceIn(0f, 1f),
+                        outTileUvWidth = (tile.paddedRect.width / outW).coerceIn(1e-4f, 1f),
+                        outTileUvHeight = (tile.paddedRect.height / outH).coerceIn(1e-4f, 1f),
+                        geomPayload = activeGeomPayload
+                    )
+                    val srcTileLinear = withContext(dispatchers.io) {
+                        regionSource.decodeOrientedLinearRegion(
+                            orientedRect = tileMapping.srcRect,
+                            maxTargetDimension = maxTexSize
+                        )
+                    } ?: return@withExportSession AppResult.Error(
+                        message = "Failed to decode linear RAW tile ${index + 1} for Ultra HDR.",
+                        reason = ErrorReason.CORRUPTED_IMAGE
+                    )
+
+                    val sdrTileRes = session.renderTileFromLinearRgba16F(
+                        sourceLinear = srcTileLinear,
+                        tileSpec = tile,
+                        transform = colorTransform,
+                        preferHalfFloat16Bit = preferHalfFloat,
+                        editGraph = graphWithoutFrame,
+                        compiledPlanOverride = compiledPlan,
+                        fullOutputWidth = targetW,
+                        fullOutputHeight = targetH,
+                        geomSourceWindowUv = tileMapping.geomSourceWindow,
+                        sourceCropUv = tileMapping.sourceCropUv
+                    )
+                    val renderedCore = when (sdrTileRes) {
+                        is AppResult.Success -> sdrTileRes.data
+                        is AppResult.Error -> return@withExportSession sdrTileRes
+                        AppResult.Loading -> return@withExportSession AppResult.Error(
+                            message = "Ultra HDR tile render incomplete.",
+                            reason = ErrorReason.IO_FAILURE
+                        )
+                    }
+                    try {
+                        canvas.drawBitmap(
+                            renderedCore,
+                            tile.coreRect.left.toFloat(),
+                            tile.coreRect.top.toFloat(),
+                            copyPaint
+                        )
+                        // Single-pass gain map accumulation inside coreRect at 1/gainDownscale resolution
+                        val coreW = renderedCore.width.coerceAtLeast(1)
+                        val coreH = renderedCore.height.coerceAtLeast(1)
+                        val coreRow = IntArray(coreW)
+                        val gx0 = (tile.coreRect.left / gainDownscale).coerceIn(0, gainW - 1)
+                        val gx1 = ((tile.coreRect.right - 1) / gainDownscale).coerceIn(gx0, gainW - 1)
+                        val gy0 = (tile.coreRect.top / gainDownscale).coerceIn(0, gainH - 1)
+                        val gy1 = ((tile.coreRect.bottom - 1) / gainDownscale).coerceIn(gy0, gainH - 1)
+                        val hw = srcTileLinear.width.coerceAtLeast(1)
+                        val hh = srcTileLinear.height.coerceAtLeast(1)
+                        val half = srcTileLinear.halfFloatRgba
+                        val padW = tile.paddedRect.width.coerceAtLeast(1).toFloat()
+                        val padH = tile.paddedRect.height.coerceAtLeast(1).toFloat()
+
+                        for (gy in gy0..gy1) {
+                            val py = (gy * gainDownscale).coerceIn(tile.coreRect.top, tile.coreRect.bottom - 1)
+                            val localY = (py - tile.coreRect.top).coerceIn(0, coreH - 1)
+                            renderedCore.getPixels(coreRow, 0, coreW, 0, localY, coreW, 1)
+                            val hy = (((py - tile.paddedRect.top) / padH) * hh).toInt().coerceIn(0, hh - 1)
+                            val dstRow = gy * gainW
+                            for (gx in gx0..gx1) {
+                                val px = (gx * gainDownscale).coerceIn(tile.coreRect.left, tile.coreRect.right - 1)
+                                val localX = (px - tile.coreRect.left).coerceIn(0, coreW - 1)
+                                val c = coreRow[localX]
+                                val sdrPeak = max(
+                                    ColorSpaceManager.srgbToLinear(((c ushr 16) and 0xFF) / 255f),
+                                    max(
+                                        ColorSpaceManager.srgbToLinear(((c ushr 8) and 0xFF) / 255f),
+                                        ColorSpaceManager.srgbToLinear((c and 0xFF) / 255f)
+                                    )
+                                )
+                                val hx = (((px - tile.paddedRect.left) / padW) * hw).toInt().coerceIn(0, hw - 1)
+                                val hIdx = (hy * hw + hx) * 4
+                                val hdrPeak = if (hIdx + 2 < half.limit()) {
+                                    max(
+                                        com.example.core.imaging.raw.HalfFloatCodec.halfToFloat(half.get(hIdx)),
+                                        max(
+                                            com.example.core.imaging.raw.HalfFloatCodec.halfToFloat(half.get(hIdx + 1)),
+                                            com.example.core.imaging.raw.HalfFloatCodec.halfToFloat(half.get(hIdx + 2))
+                                        )
+                                    )
+                                } else sdrPeak
+                                if (hdrPeak.isFinite()) {
+                                    if (hdrPeak > maxHighlightPeak) maxHighlightPeak = hdrPeak
+                                    if (hdrPeak > UltraHdrGainMapEngine.HIGHLIGHT_THRESHOLD) {
+                                        anyHighlightCount++
+                                    }
+                                    totalGainSamples++
+                                }
+                                gainMapBytes[dstRow + gx] =
+                                    UltraHdrGainMapEngine.computeGainByte(hdrPeak, sdrPeak).toByte()
+                            }
+                        }
+                    } finally {
+                        recycleSafely(renderedCore)
+                    }
+                    onProgress(
+                        ExportProgressState(
+                            phase = ExportPhase.RENDERING_TILES,
+                            completedTiles = index + 1,
+                            totalTiles = totalTiles,
+                            statusMessage = "Rendering Ultra HDR tile ${index + 1} of $totalTiles…"
+                        )
+                    )
+                }
+                AppResult.Success(Unit)
+            }
+            if (renderResult is AppResult.Error) return renderResult
+
+            val hlFraction = if (totalGainSamples > 0L) anyHighlightCount.toFloat() / totalGainSamples.toFloat() else 0f
+            if (maxHighlightPeak <= UltraHdrGainMapEngine.HIGHLIGHT_THRESHOLD ||
+                hlFraction < UltraHdrGainMapEngine.MIN_HIGHLIGHT_FRACTION
+            ) {
+                return AppResult.Error(
+                    message = "Needs a RAW photo with highlight detail.",
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
+            }
+
+            if (cleanOptions.watermark.isActive) {
+                WatermarkOverlayRenderer.drawWatermarkOnCanvas(
+                    targetCanvas = Canvas(sdrBitmap),
+                    context = context,
+                    config = cleanOptions.watermark,
+                    fullCanvasWidth = sdrBitmap.width,
+                    fullCanvasHeight = sdrBitmap.height,
+                    tileLeft = 0,
+                    tileTop = 0
+                )
+            }
+
+            onProgress(
+                ExportProgressState(
+                    phase = ExportPhase.ENCODING,
+                    completedTiles = totalTiles,
+                    totalTiles = totalTiles,
+                    statusMessage = "Encoding Ultra HDR JPEG…"
+                )
+            )
+            tempFile = File.createTempFile("pixeledge_uhdr_", ".jpg", context.cacheDir)
+            UltraHdrGainMapEngine.encodeUltraHdrJpegToFile(
+                sdrBitmap = sdrBitmap,
+                gainMapWidth = gainW,
+                gainMapHeight = gainH,
+                gainMapBytes = gainMapBytes,
+                quality = cleanOptions.quality,
+                colorTarget = colorTransform.outputTarget,
+                outputFile = tempFile
+            )
+            val suggestedName = ExportPlanner.buildSuggestedFileName(
+                sourceDisplayName = sourceDisplayName,
+                options = cleanOptions,
+                itemSequence = itemSequence,
+                timestampMillis = namingTimestampMillis
+            )
+            when (destinationMode) {
+                ExportDestinationMode.MEDIA_STORE_GALLERY -> exportFileWriter.writePreEncodedTempFileToMediaStore(
+                    tempFile = tempFile,
+                    outputWidth = sdrBitmap.width,
+                    outputHeight = sdrBitmap.height,
+                    fileName = suggestedName,
+                    options = cleanOptions,
+                    startTimeMillis = startTimeMs,
+                    sourceDisplayName = sourceDisplayName,
+                    namingSequence = itemSequence,
+                    namingTimestampMillis = namingTimestampMillis
+                )
+                ExportDestinationMode.SAF_DOCUMENT -> {
+                    val dest = safDestinationUri ?: return AppResult.Error(
+                        message = "No destination document URI selected.",
+                        reason = ErrorReason.UNSUPPORTED_MIME
+                    )
+                    exportFileWriter.writePreEncodedTempFileToSafUri(
+                        tempFile = tempFile,
+                        outputWidth = sdrBitmap.width,
+                        outputHeight = sdrBitmap.height,
+                        destinationUri = dest,
+                        options = cleanOptions,
+                        startTimeMillis = startTimeMs
+                    )
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { tempFile?.delete() }
+            AppResult.Error(
+                message = "Ultra HDR export failed: ${t.localizedMessage ?: "unexpected error"}",
+                cause = t,
+                reason = ErrorReason.IO_FAILURE
+            )
+        } finally {
+            recycleSafely(sdrBitmap)
         }
     }
 
@@ -1160,8 +1492,8 @@ class FullResExportEngine(
                 context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                     FileInputStream(pfd.fileDescriptor).use { fis ->
                         val reader = FileChannelRandomAccessReader(fis.channel)
-                        when (val opened = DngRawDecoder.open(reader)) {
-                            is AppResult.Success -> opened.data.metadata
+                        when (val parsed = com.example.core.imaging.raw.DngIfdParser.parse(reader)) {
+                            is AppResult.Success -> parsed.data
                             else -> null
                         }
                     }
@@ -1211,13 +1543,22 @@ class FullResExportEngine(
                 val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
                 val fis = FileInputStream(pfd.fileDescriptor)
                 val reader = FileChannelRandomAccessReader(fis.channel)
-                val opened = DngRawDecoder.open(reader)
-                if (opened is AppResult.Success) {
-                    DngRawExportAccessor(pfd, fis, opened.data, info)
+                if (info.dngMetadata.isLinearDng) {
+                    val linearDecoder = com.example.core.imaging.raw.DngLinearRawDecoder(
+                        reader = reader,
+                        metadata = info.dngMetadata,
+                        cacheRootDir = context.cacheDir
+                    )
+                    LinearRawDngExportAccessor(pfd, fis, linearDecoder, info)
                 } else {
-                    runCatching { fis.close() }
-                    runCatching { pfd.close() }
-                    null
+                    val opened = DngRawDecoder.open(reader)
+                    if (opened is AppResult.Success) {
+                        DngRawExportAccessor(pfd, fis, opened.data, info)
+                    } else {
+                        runCatching { fis.close() }
+                        runCatching { pfd.close() }
+                        null
+                    }
                 }
             }.getOrNull()
             if (rawAccessor != null) return rawAccessor
@@ -1402,6 +1743,59 @@ class FullResExportEngine(
         override suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? = null
 
         override fun close() {
+            runCatching { fis.close() }
+            runCatching { pfd.close() }
+        }
+    }
+
+    private inner class LinearRawDngExportAccessor(
+        private val pfd: android.os.ParcelFileDescriptor,
+        private val fis: FileInputStream,
+        private val decoder: com.example.core.imaging.raw.DngLinearRawDecoder,
+        private val info: ProbedSourceInfo
+    ) : ExportSourceAccessor {
+
+        private var cachePrepared = false
+
+        override suspend fun decodeOrientedLinearRegion(
+            orientedRect: PixelRect,
+            maxTargetDimension: Int
+        ): LinearRgba16FBuffer? {
+            if (!cachePrepared) {
+                cachePrepared = true
+                if (!decoder.metadata.isRandomAccessFriendly) {
+                    val res = decoder.ensureMmapCacheIfNeeded()
+                    if (res is AppResult.Error) return null
+                }
+            }
+            val meta = decoder.metadata
+            val cropW = meta.effectiveWidth
+            val cropH = meta.effectiveHeight
+            val cropX0 = meta.defaultCropOriginX.roundToInt().coerceIn(0, meta.activeArea.width - 1)
+            val cropY0 = meta.defaultCropOriginY.roundToInt().coerceIn(0, meta.activeArea.height - 1)
+
+            val rawRect = ExifRegionMapper.orientedRectToRawRect(
+                orientedRect = orientedRect,
+                rawWidth = cropW,
+                rawHeight = cropH,
+                exifOrientation = meta.orientation
+            )
+            val regionRes = decoder.decodeLinearRegionToRgba16F(
+                activeLeft = cropX0 + rawRect.left,
+                activeTop = cropY0 + rawRect.top,
+                activeRight = cropX0 + rawRect.right,
+                activeBottom = cropY0 + rawRect.bottom,
+                target = DisplayColorTarget.SRGB_DISPLAY,
+                applyCameraToneCurve = false,
+                orientation = meta.orientation
+            )
+            return (regionRes as? AppResult.Success)?.data
+        }
+
+        override suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? = null
+
+        override fun close() {
+            runCatching { decoder.close() }
             runCatching { fis.close() }
             runCatching { pfd.close() }
         }

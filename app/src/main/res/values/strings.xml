@@ -1040,4 +1040,26 @@
     <string name="export_watermark_save_preset">Save preset</string>
     <string name="export_watermark_preset_name_hint">Preset name</string>
     <string name="export_watermark_save">Save</string>
+
+    <!-- Step 2 Phase 1: LinearRaw DNG -->
+    <string name="editor_raw_badge_bayer">RAW linear (Bayer)</string>
+    <string name="editor_raw_badge_linear_camera">RAW linear (demosaiced, from camera)</string>
+    <string name="editor_raw_ignored_extra_channel">4th channel ignored</string>
+    <string name="editor_raw_has_profile_tone_curve">Camera tone curve available (off by default)</string>
+    <string name="editor_raw_camera_tone_curve_toggle">Camera tone curve</string>
+    <string name="editor_raw_camera_tone_curve_hint">Applies the DNG ProfileToneCurve when present; off uses neutral tone roll-off</string>
+
+    <!-- Step 2 Phases 2-5: ICC, HEIC, Ultra HDR, Honest Format Notes -->
+    <string name="export_format_note_heic_srgb">HEIC exports in sRGB (Android HeifWriter cannot embed Display P3 ICC profiles).</string>
+    <string name="export_format_note_heic_unsupported">HEIC unavailable: requires Android 10 (API 29)+ and a device HEVC/HEIC encoder.</string>
+    <string name="export_format_note_uhdr_ready">Ultra HDR embeds a real 3-stop log2 gain map from RAW highlights.</string>
+    <string name="export_format_note_uhdr_needs_api">Ultra HDR requires Android 14 (API 34) or newer.</string>
+    <string name="export_format_note_uhdr_needs_raw">Needs a RAW photo with highlight detail.</string>
+    <string name="export_format_note_avif_unavailable">AVIF export is not included in this build (no native libavif bundled).</string>
+    <string name="export_format_sub_lossy">8-bit lossy</string>
+    <string name="export_format_sub_lossless">Lossless 8-bit</string>
+    <string name="export_format_sub_tiff16">16-bit RGB</string>
+    <string name="export_format_sub_heic">sRGB • API 29+</string>
+    <string name="export_format_sub_uhdr">HDR • API 34+</string>
+    <string name="export_format_sub_unavailable">Unavailable</string>
 </resources>

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- androidx.heifwriter:1.2.0 declares minSdk 29; all references are strictly gated to API 29+ at runtime. -->
+    <uses-sdk tools:overrideLibrary="androidx.heifwriter" />
 
     <!-- 100% offline media permissions across Android 8 (API 26) to Android 15+ (API 35+) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />

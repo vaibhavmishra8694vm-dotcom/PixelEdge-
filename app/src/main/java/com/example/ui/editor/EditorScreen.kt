@@ -233,6 +233,8 @@ fun EditorScreen(
                     ExportFormat.PNG -> "image/png"
                     ExportFormat.WEBP -> "image/webp"
                     ExportFormat.TIFF_16 -> "image/tiff"
+                    ExportFormat.HEIC -> "image/heic"
+                    ExportFormat.ULTRA_HDR_JPEG -> "image/jpeg"
                 }
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = shareMime

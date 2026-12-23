@@ -484,6 +484,27 @@ class ExportFileWriter(
     ): File {
         val tempFile = File.createTempFile("pixeledge_exp_", ".${options.format.extension}", context.cacheDir)
         try {
+            if (options.format == ExportFormat.HEIC) {
+                val mode = options.effectiveMetadataMode
+                val exifPayload = if (mode != com.example.core.imaging.ExportMetadataMode.STRIP_ALL) {
+                    buildSanitizedExifPayloadForHeic(
+                        sourceUri = sourceUri,
+                        outputWidth = bitmap.width,
+                        outputHeight = bitmap.height,
+                        metadataMode = mode
+                    )
+                } else {
+                    null
+                }
+                com.example.core.imaging.HeicEncoder.encodeBitmapToFile(
+                    bitmap = bitmap,
+                    outputFile = tempFile,
+                    quality = options.quality,
+                    exifPayload = exifPayload
+                )
+                return tempFile
+            }
+
             val compressFormat = resolveCompressFormat(options.format)
             val chosenQuality = if (options.format.supportsQuality && options.targetFileSizeKb > 0) {
                 val targetBytes = options.targetFileSizeKb.toLong() * 1024L
@@ -524,12 +545,47 @@ class ExportFileWriter(
                     metadataMode = mode
                 )
             }
+
+            // Embed ICC profile AFTER ExifInterface.saveAttributes() so headers are never dropped/reordered.
+            com.example.core.imaging.IccEmbedder.embedInFile(
+                file = tempFile,
+                format = options.format,
+                colorTarget = options.colorProfile.displayColorTarget,
+                includePngCicp = true
+            )
             return tempFile
         } catch (t: Throwable) {
             runCatching { tempFile.delete() }
             throw t
         }
     }
+
+    private fun buildSanitizedExifPayloadForHeic(
+        sourceUri: Uri,
+        outputWidth: Int,
+        outputHeight: Int,
+        metadataMode: com.example.core.imaging.ExportMetadataMode
+    ): ByteArray? = runCatching {
+        val dummyJpeg = File.createTempFile("pixeledge_heic_exif_", ".jpg", context.cacheDir)
+        var tiny: Bitmap? = null
+        try {
+            tiny = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            FileOutputStream(dummyJpeg).use { out ->
+                tiny.compress(Bitmap.CompressFormat.JPEG, 50, out)
+            }
+            applySanitizedExifMetadata(
+                sourceUri = sourceUri,
+                destFile = dummyJpeg,
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
+                metadataMode = metadataMode
+            )
+            com.example.core.imaging.HeicEncoder.extractJpegApp1ExifPayload(dummyJpeg.readBytes())
+        } finally {
+            runCatching { tiny?.recycle() }
+            runCatching { dummyJpeg.delete() }
+        }
+    }.getOrNull()
 
     private fun applySanitizedExifMetadata(
         sourceUri: Uri,
@@ -578,6 +634,8 @@ class ExportFileWriter(
             Bitmap.CompressFormat.WEBP
         }
         ExportFormat.TIFF_16 -> throw IllegalStateException("TIFF_16 uses streaming Tiff16Writer, not Bitmap.compress")
+        ExportFormat.HEIC -> throw IllegalStateException("HEIC uses HeifWriter via HeicEncoder, not Bitmap.compress")
+        ExportFormat.ULTRA_HDR_JPEG -> throw IllegalStateException("ULTRA_HDR_JPEG uses UltraHdrGainMapEngine, never plain JPEG compress")
     }
 
     private fun queryExistingMediaStoreNames(relativePath: String): MutableSet<String> {
