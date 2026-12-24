@@ -13,6 +13,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download large AI model
+        run: |
+          DIR=app/src/main/assets/models
+          F="$DIR/nafnet_fp16.tflite"
+          SHA=$(python3 -c "import json;m=json.load(open('$DIR/models.json'));print(next(e['sha256'] for e in m['models'] if e['fileName']=='nafnet_fp16.tflite'))")
+          [ -f "$F" ] || curl -L --fail --retry 3 -o "$F" https://huggingface.co/litert-community/NAFNet-GoPro-width32-LiteRT/resolve/main/nafnet_fp16.tflite
+          echo "$SHA  $F" | sha256sum -c -
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
