@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.core.common.AppResult
 import com.example.core.imaging.raw.DngMetadata
 import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawCameraInfo
 import com.example.core.imaging.raw.RawDecodePath
 import com.example.core.imaging.raw.RawDecodeProgress
 import com.example.domain.model.ImageFormat
@@ -44,7 +45,8 @@ data class ImageMetadataDescriptor(
     val isSubsampledForPreview: Boolean,
     val rawDecodePath: RawDecodePath = RawDecodePath.STANDARD,
     val rawFallbackReason: String? = null,
-    val dngMetadata: DngMetadata? = null
+    val dngMetadata: DngMetadata? = null,
+    val rawCameraInfo: RawCameraInfo? = null
 )
 
 data class DecodedPreviewImage(

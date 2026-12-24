@@ -107,28 +107,47 @@ fun EditorTelemetryHud(
                     studioColors.warning
                 }
                 val rawInfo = buildString {
-                    val pathLabel = when (state.descriptor.rawDecodePath) {
-                        RawDecodePath.RAW_LINEAR_CAMERA -> stringResource(R.string.editor_raw_badge_linear_camera)
-                        RawDecodePath.RAW_LINEAR -> stringResource(R.string.editor_raw_badge_bayer)
+                    val camInfo = state.descriptor.rawCameraInfo
+                    val pathLabel = when {
+                        camInfo?.isXTrans == true -> stringResource(R.string.editor_raw_badge_libraw_xtrans)
+                        state.descriptor.rawDecodePath == RawDecodePath.RAW_LINEAR_CAMERA ->
+                            stringResource(R.string.editor_raw_badge_linear_camera)
+                        state.descriptor.rawDecodePath == RawDecodePath.RAW_LINEAR ->
+                            stringResource(R.string.editor_raw_badge_bayer)
                         else -> state.descriptor.rawDecodePath.hudBadge
                     }
                     append(pathLabel)
                     append(" • ")
                     append(state.descriptor.bitDepth.label)
-                    state.descriptor.dngMetadata?.let { meta ->
-                        if (!meta.isLinearDng) {
+                    if (camInfo != null) {
+                        camInfo.engineLabel?.let { engine ->
                             append(" • ")
-                            append(meta.cfaPattern.label)
+                            append(engine)
                         }
-                        append(" • ")
-                        append(meta.compression.displayName)
-                        if (meta.ignoredExtraChannel) {
+                        camInfo.fullCameraName?.let { cam ->
                             append(" • ")
-                            append(stringResource(R.string.editor_raw_ignored_extra_channel))
+                            append(cam)
                         }
-                        if (meta.hasProfileToneCurve) {
+                        camInfo.lens?.let { lens ->
                             append(" • ")
-                            append(stringResource(R.string.editor_raw_has_profile_tone_curve))
+                            append(lens)
+                        }
+                    } else {
+                        state.descriptor.dngMetadata?.let { meta ->
+                            if (!meta.isLinearDng) {
+                                append(" • ")
+                                append(meta.cfaPattern.label)
+                            }
+                            append(" • ")
+                            append(meta.compression.displayName)
+                            if (meta.ignoredExtraChannel) {
+                                append(" • ")
+                                append(stringResource(R.string.editor_raw_ignored_extra_channel))
+                            }
+                            if (meta.hasProfileToneCurve) {
+                                append(" • ")
+                                append(stringResource(R.string.editor_raw_has_profile_tone_curve))
+                            }
                         }
                     }
                 }

@@ -13,14 +13,18 @@ import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.UriFileHelper
+import com.example.core.gpu.MemoryPressureTier
 import com.example.core.imaging.raw.DngMetadata
 import com.example.core.imaging.raw.DngRawDecoder
 import com.example.core.imaging.raw.FileChannelRandomAccessReader
 import com.example.core.imaging.raw.HalfFloatCodec
+import com.example.core.imaging.raw.LibRawDecodedOutput
+import com.example.core.imaging.raw.LibRawDecoder
 import com.example.core.imaging.raw.LinearRgba16FBuffer
 import com.example.core.imaging.raw.RawColorMath
 import com.example.core.imaging.raw.RawDecodePath
 import com.example.core.imaging.raw.RawDecodeProgress
+import com.example.core.imaging.raw.RawNativeAvailability
 import com.example.domain.model.ImageFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -79,8 +83,29 @@ class FullResImageDecoder(
                     AppResult.Loading -> Unit
                 }
             } else if (validated.format.isRaw) {
-                rawPath = RawDecodePath.PREVIEW_FALLBACK
-                rawFallbackReason = "${validated.format.displayLabel} uses embedded preview fallback (pure-Kotlin decoder supports DNG only)."
+                if (RawNativeAvailability.isAvailable) {
+                    onRawProgress?.invoke(RawDecodeProgress(0.05f, "Inspecting ${validated.format.displayLabel} with LibRaw…"))
+                    val libRawAttempt = tryDecodeLibRawProxy(
+                        uri = uri,
+                        format = validated.format,
+                        displayName = validated.displayName,
+                        safeMaxDim = safeMaxDim,
+                        lowMemoryMode = lowMemoryMode,
+                        onRawProgress = onRawProgress
+                    )
+                    when (libRawAttempt) {
+                        is AppResult.Success -> return@withContext libRawAttempt
+                        is AppResult.Error -> {
+                            rawPath = RawDecodePath.PREVIEW_FALLBACK
+                            rawFallbackReason = libRawAttempt.message
+                            onRawProgress?.invoke(RawDecodeProgress(0.85f, "Using embedded RAW preview…"))
+                        }
+                        AppResult.Loading -> Unit
+                    }
+                } else {
+                    rawPath = RawDecodePath.PREVIEW_FALLBACK
+                    rawFallbackReason = "${validated.format.displayLabel} uses embedded preview fallback (${RawNativeAvailability.unavailableReason ?: "LibRaw not included in this build"})."
+                }
             }
 
             val fallbackRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -246,6 +271,125 @@ class FullResImageDecoder(
                 )
             )
         }
+    }
+
+    private suspend fun tryDecodeLibRawProxy(
+        uri: Uri,
+        format: ImageFormat,
+        displayName: String,
+        safeMaxDim: Int,
+        lowMemoryMode: Boolean,
+        onRawProgress: ((RawDecodeProgress) -> Unit)?
+    ): AppResult<DecodedPreviewImage> {
+        val ext = displayName.substringAfterLast('.', format.name.lowercase()).lowercase()
+        val proxyDim = safeMaxDim.coerceIn(1024, 2048)
+        val memoryTier = if (lowMemoryMode) MemoryPressureTier.LOW_MEMORY else MemoryPressureTier.NONE
+        val target = ColorSpaceManager.detectDisplayTarget(context)
+        val libRawDecoder = LibRawDecoder(cacheRootDir = context.cacheDir)
+
+        val decodedRes = libRawDecoder.withTempRawFile(
+            extension = ext,
+            openStream = { context.contentResolver.openInputStream(uri) }
+        ) { tmpFile ->
+            libRawDecoder.decodeFromFile(
+                filePath = tmpFile.absolutePath,
+                memoryTier = memoryTier,
+                onProgress = onRawProgress
+            )
+        }
+        val decoded = when (decodedRes) {
+            is AppResult.Success -> decodedRes.data
+            is AppResult.Error -> return decodedRes
+            AppResult.Loading -> return AppResult.Loading
+        }
+
+        val decodePath: RawDecodePath
+        val bitDepth: BitDepth
+        val orientedFullW: Int
+        val orientedFullH: Int
+        val dngMetadata: DngMetadata?
+        val linear16F: LinearRgba16FBuffer
+        val colorSpaceName: String
+        val transferLabel: String
+
+        when (decoded) {
+            is LibRawDecodedOutput.Bayer -> {
+                val swaps = DngMetadata.swapsAxes(decoded.orientation)
+                orientedFullW = if (swaps) decoded.region.height else decoded.region.width
+                orientedFullH = if (swaps) decoded.region.width else decoded.region.height
+                onRawProgress?.invoke(RawDecodeProgress(0.86f, "Demosaicing 16-bit Bayer RAW…"))
+                val previewRegion = LibRawDecoder.subsampleBayerForPreview(decoded.region, proxyDim)
+                val devParams = RawColorMath.buildDevelopParams(decoded.metadata, target)
+                linear16F = RawColorMath.demosaicToLinearRgba16F(
+                    region = previewRegion,
+                    params = devParams,
+                    orientation = decoded.orientation,
+                    useMalvarHeCutler = true
+                )
+                decodePath = RawDecodePath.RAW_LINEAR
+                bitDepth = BitDepth.fromRawBits(
+                    decoded.cameraInfo.realBitDepth.takeIf { it > 0 } ?: decoded.metadata.bitsPerSample
+                )
+                dngMetadata = decoded.metadata
+                colorSpaceName = if (target == DisplayColorTarget.DISPLAY_P3_WIDE) {
+                    "LibRaw Bayer → Display P3"
+                } else {
+                    "LibRaw Bayer → sRGB"
+                }
+                transferLabel = "Linear ${bitDepth.label} (LibRaw)"
+            }
+            is LibRawDecodedOutput.LinearRgb16 -> {
+                val swaps = DngMetadata.swapsAxes(decoded.orientation)
+                orientedFullW = if (swaps) decoded.height else decoded.width
+                orientedFullH = if (swaps) decoded.width else decoded.height
+                onRawProgress?.invoke(RawDecodeProgress(0.88f, "Preparing 16-bit linear RAW buffer…"))
+                linear16F = LibRawDecoder.linearRgb16ToRgba16F(
+                    width = decoded.width,
+                    height = decoded.height,
+                    rgb16 = decoded.rgb16,
+                    orientation = decoded.orientation,
+                    targetMaxDim = proxyDim
+                )
+                decodePath = RawDecodePath.RAW_LINEAR_CAMERA
+                bitDepth = BitDepth.fromRawBits(decoded.cameraInfo.realBitDepth.takeIf { it > 0 } ?: 14)
+                dngMetadata = null
+                val kind = if (decoded.cameraInfo.isXTrans) "X-Trans" else "RAW"
+                colorSpaceName = if (target == DisplayColorTarget.DISPLAY_P3_WIDE) {
+                    "LibRaw $kind → Display P3"
+                } else {
+                    "LibRaw $kind → sRGB"
+                }
+                transferLabel = "Linear 16-bit FP16 (LibRaw $kind)"
+            }
+        }
+
+        onRawProgress?.invoke(RawDecodeProgress(0.96f, "Preparing studio preview…"))
+        val previewBitmap = buildPreviewBitmapFromLinear16F(linear16F, maxDim = 1024)
+        val descriptor = ImageMetadataDescriptor(
+            width = orientedFullW.coerceAtLeast(1),
+            height = orientedFullH.coerceAtLeast(1),
+            format = format,
+            bitDepth = bitDepth,
+            colorSpace = ColorSpaceDescriptor(
+                name = colorSpaceName,
+                isWideGamut = true,
+                transferFunction = transferLabel
+            ),
+            decodedWidth = linear16F.width,
+            decodedHeight = linear16F.height,
+            isSubsampledForPreview = linear16F.width < orientedFullW || linear16F.height < orientedFullH,
+            rawDecodePath = decodePath,
+            rawFallbackReason = null,
+            dngMetadata = dngMetadata,
+            rawCameraInfo = decoded.cameraInfo
+        )
+        return AppResult.Success(
+            DecodedPreviewImage(
+                bitmap = previewBitmap,
+                descriptor = descriptor,
+                linearRgba16F = linear16F
+            )
+        )
     }
 
     private fun buildPreviewBitmapFromLinear16F(

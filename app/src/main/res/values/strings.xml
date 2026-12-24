@@ -1078,4 +1078,11 @@
     <string name="export_format_sub_heic">sRGB • API 29+</string>
     <string name="export_format_sub_uhdr">HDR • API 34+</string>
     <string name="export_format_sub_unavailable">Unavailable</string>
+
+    <!-- Step 3 Phase 3: LibRaw 0.22.3 -->
+    <string name="exif_label_lens">Lens</string>
+    <string name="exif_label_bit_depth">Bit Depth</string>
+    <string name="editor_raw_badge_libraw_bayer">RAW linear (LibRaw Bayer)</string>
+    <string name="editor_raw_badge_libraw_xtrans">RAW linear (LibRaw X-Trans)</string>
+    <string name="editor_raw_libraw_fallback">Preview fallback (LibRaw unavailable)</string>
 </resources>

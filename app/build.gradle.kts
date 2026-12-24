@@ -12,12 +12,38 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
+  // Optional LibRaw native RAW decoder: enabled only with -PenableLibRaw=true (default false)
+  // so environments without NDK/CMake continue to build with embedded preview fallback.
+  val enableLibRaw = (project.findProperty("enableLibRaw") as? String)
+    ?.equals("true", ignoreCase = true) == true
+  if (enableLibRaw) {
+    ndkVersion = "28.0.13004108"
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+      }
+    }
+  }
+
   defaultConfig {
     applicationId = "com.aistudio.pixeledge.kvrxmp"
     minSdk = 26
     targetSdk = 35
     versionCode = (project.findProperty("ciVersionCode") as? String)?.toIntOrNull() ?: 1
     versionName = (project.findProperty("ciVersionName") as? String) ?: "1.0"
+
+    if (enableLibRaw) {
+      externalNativeBuild {
+        cmake {
+          abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+          arguments += listOf(
+            "-DANDROID_STL=c++_shared",
+            "-DLIBRAW_ROOT=${rootDir}/third_party/libraw/LibRaw-0.22.3"
+          )
+        }
+      }
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

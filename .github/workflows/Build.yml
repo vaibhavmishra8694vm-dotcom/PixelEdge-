@@ -38,6 +38,25 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
+      - name: Install NDK r28 and CMake for LibRaw
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" "ndk;28.0.13004108" "cmake;3.22.1"
+
+      - name: Download and verify LibRaw 0.22.3 source
+        run: |
+          set -euo pipefail
+          LIBRAW_VERSION="0.22.3"
+          LIBRAW_URL="https://www.libraw.org/data/LibRaw-${LIBRAW_VERSION}.tar.gz"
+          LIBRAW_SHA256="789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4"
+          mkdir -p third_party/libraw
+          curl -fSL --retry 3 --retry-delay 2 -o "/tmp/LibRaw-${LIBRAW_VERSION}.tar.gz" "$LIBRAW_URL"
+          echo "${LIBRAW_SHA256}  /tmp/LibRaw-${LIBRAW_VERSION}.tar.gz" | sha256sum -c -
+          tar -xzf "/tmp/LibRaw-${LIBRAW_VERSION}.tar.gz" -C third_party/libraw
+          test -d "third_party/libraw/LibRaw-${LIBRAW_VERSION}/src"
+          rm -f "/tmp/LibRaw-${LIBRAW_VERSION}.tar.gz"
+
       - name: Restore fixed debug key
         id: keycache
         uses: actions/cache@v4
@@ -110,12 +129,14 @@ jobs:
       - name: Build debug APK
         run: >
           ./gradlew assembleDebug --no-daemon
+          -PenableLibRaw=true
           -PciVersionCode=${{ github.run_number }}
           -PciVersionName=1.0.${{ github.run_number }}
 
       - name: Build release APK
         run: >
           ./gradlew assembleRelease --no-daemon
+          -PenableLibRaw=true
           -PciVersionCode=${{ github.run_number }}
           -PciVersionName=1.0.${{ github.run_number }}
 

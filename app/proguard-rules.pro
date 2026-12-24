@@ -80,3 +80,14 @@
     public static int v(...);
     public static int d(...);
 }
+
+# LibRaw 0.22.3 thin JNI bridge transfer objects and progress callback
+-keep class com.example.core.imaging.raw.JniLibRawBridge { *; }
+-keep class com.example.core.imaging.raw.RawNativeProbeData { *; }
+-keep class com.example.core.imaging.raw.RawNativeBayerResult { *; }
+-keep class com.example.core.imaging.raw.RawNativeLinearRgbResult { *; }
+-keep interface com.example.core.imaging.raw.RawNativeProgressCallback { *; }
+-keepclassmembers class * implements com.example.core.imaging.raw.RawNativeProgressCallback {
+    public void onProgress(int, java.lang.String);
+    public boolean isCancelled();
+}

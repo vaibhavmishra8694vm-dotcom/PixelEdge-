@@ -194,6 +194,13 @@ object OpenSourceLicenseCatalog {
             licenseBadge = "Apache 2.0",
             category = LicenseCategory.LIBRARIES,
             assetPath = "licenses/heifwriter_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
+            id = "libraw_0_22_3",
+            title = "LibRaw 0.22.3 (Camera RAW decoder)",
+            licenseBadge = "CDDL-1.0",
+            category = LicenseCategory.LIBRARIES,
+            assetPath = "licenses/libraw_CDDL_1_0_LICENSE.txt"
         )
     )
 

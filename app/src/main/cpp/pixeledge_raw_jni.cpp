@@ -1,0 +1,603 @@
+#include <jni.h>
+#include <android/log.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "libraw/libraw.h"
+
+namespace {
+
+constexpr const char* kTag = "PixelEdgeLibRaw";
+
+// Safe hard cap against malicious/corrupt dimensions causing integer overflow or OOM.
+constexpr int64_t kMaxRawPixels = 100'000'000LL; // 100 MP guard
+
+struct LibRawDeleter {
+    void operator()(libraw_data_t* ptr) const noexcept {
+        if (ptr != nullptr) {
+            libraw_close(ptr);
+        }
+    }
+};
+
+using UniqueLibRaw = std::unique_ptr<libraw_data_t, LibRawDeleter>;
+
+struct ProgressContext {
+    JNIEnv* env = nullptr;
+    jobject callback = nullptr;
+    jmethodID onProgressMethod = nullptr;
+    jmethodID isCancelledMethod = nullptr;
+    std::atomic<bool> cancelled{false};
+};
+
+int MapProgressPercent(enum LibRaw_progress stage, int iteration, int expected) {
+    float frac = 0.0f;
+    float local = (expected > 0)
+        ? std::clamp(static_cast<float>(iteration) / static_cast<float>(expected), 0.0f, 1.0f)
+        : 0.0f;
+    switch (stage) {
+        case LIBRAW_PROGRESS_OPEN:
+        case LIBRAW_PROGRESS_IDENTIFY:
+            frac = 0.05f;
+            break;
+        case LIBRAW_PROGRESS_LOAD_RAW:
+            frac = 0.10f + local * 0.35f;
+            break;
+        case LIBRAW_PROGRESS_RAW2_IMAGE:
+        case LIBRAW_PROGRESS_REMOVE_ZEROES:
+        case LIBRAW_PROGRESS_SCALE_COLORS:
+            frac = 0.50f;
+            break;
+        case LIBRAW_PROGRESS_PRE_INTERPOLATE:
+        case LIBRAW_PROGRESS_INTERPOLATE:
+            frac = 0.55f + local * 0.30f;
+            break;
+        case LIBRAW_PROGRESS_CONVERT_RGB:
+            frac = 0.88f + local * 0.07f;
+            break;
+        default:
+            return -1;
+    }
+    return static_cast<int>(std::clamp(frac * 100.0f, 0.0f, 99.0f));
+}
+
+int NativeProgressCallback(void* data, enum LibRaw_progress stage, int iteration, int expected) {
+    auto* ctx = static_cast<ProgressContext*>(data);
+    if (ctx == nullptr) return 0;
+    if (ctx->cancelled.load(std::memory_order_relaxed)) return 1;
+    if (ctx->env == nullptr || ctx->callback == nullptr) return 0;
+
+    if (ctx->isCancelledMethod != nullptr) {
+        jboolean isCancelled = ctx->env->CallBooleanMethod(ctx->callback, ctx->isCancelledMethod);
+        if (ctx->env->ExceptionCheck()) {
+            ctx->env->ExceptionClear();
+            ctx->cancelled.store(true, std::memory_order_relaxed);
+            return 1;
+        }
+        if (isCancelled) {
+            ctx->cancelled.store(true, std::memory_order_relaxed);
+            return 1;
+        }
+    }
+
+    int pct = MapProgressPercent(stage, iteration, expected);
+    if (pct >= 0 && ctx->onProgressMethod != nullptr) {
+        const char* stageName = libraw_strprogress(stage);
+        jstring stageStr = ctx->env->NewStringUTF(stageName ? stageName : "Decoding RAW");
+        if (stageStr != nullptr) {
+            ctx->env->CallVoidMethod(ctx->callback, ctx->onProgressMethod, pct, stageStr);
+            ctx->env->DeleteLocalRef(stageStr);
+            if (ctx->env->ExceptionCheck()) {
+                ctx->env->ExceptionClear();
+                ctx->cancelled.store(true, std::memory_order_relaxed);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+ProgressContext MakeProgressContext(JNIEnv* env, jobject callbackObj) {
+    ProgressContext ctx;
+    if (env == nullptr || callbackObj == nullptr) return ctx;
+    jclass cls = env->GetObjectClass(callbackObj);
+    if (cls == nullptr) {
+        env->ExceptionClear();
+        return ctx;
+    }
+    ctx.env = env;
+    ctx.callback = callbackObj;
+    ctx.onProgressMethod = env->GetMethodID(cls, "onProgress", "(ILjava/lang/String;)V");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        ctx.onProgressMethod = nullptr;
+    }
+    ctx.isCancelledMethod = env->GetMethodID(cls, "isCancelled", "()Z");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        ctx.isCancelledMethod = nullptr;
+    }
+    env->DeleteLocalRef(cls);
+    return ctx;
+}
+
+std::string SafeJStringToUtf8(JNIEnv* env, jstring str) {
+    if (env == nullptr || str == nullptr) return {};
+    const char* chars = env->GetStringUTFChars(str, nullptr);
+    if (chars == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return {};
+    }
+    std::string out(chars);
+    env->ReleaseStringUTFChars(str, chars);
+    return out;
+}
+
+jstring SafeNewString(JNIEnv* env, const char* s) {
+    return env->NewStringUTF(s != nullptr ? s : "");
+}
+
+bool ValidateDimensions(int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    return static_cast<int64_t>(w) * static_cast<int64_t>(h) <= kMaxRawPixels;
+}
+
+jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
+    jclass cls = env->FindClass("com/example/core/imaging/raw/RawNativeProbeData");
+    if (cls == nullptr) {
+        return nullptr;
+    }
+    jmethodID ctor = env->GetMethodID(
+        cls,
+        "<init>",
+        "(IIIIIIIII[I[F[F[F[FIIIIFFFFLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+    );
+    if (ctor == nullptr) {
+        env->DeleteLocalRef(cls);
+        return nullptr;
+    }
+
+    jintArray cfa4 = env->NewIntArray(4);
+    jfloatArray black4 = env->NewFloatArray(4);
+    jfloatArray camMul4 = env->NewFloatArray(4);
+    jfloatArray camXyz9 = env->NewFloatArray(9);
+    jfloatArray rgbCam9 = env->NewFloatArray(9);
+    if (!cfa4 || !black4 || !camMul4 || !camXyz9 || !rgbCam9) {
+        if (cfa4) env->DeleteLocalRef(cfa4);
+        if (black4) env->DeleteLocalRef(black4);
+        if (camMul4) env->DeleteLocalRef(camMul4);
+        if (camXyz9) env->DeleteLocalRef(camXyz9);
+        if (rgbCam9) env->DeleteLocalRef(rgbCam9);
+        env->DeleteLocalRef(cls);
+        return nullptr;
+    }
+
+    jint cfaVals[4] = {-1, -1, -1, -1};
+    jfloat blackVals[4] = {0.f, 0.f, 0.f, 0.f};
+    jfloat mulVals[4] = {0.f, 0.f, 0.f, 0.f};
+    jfloat camXyzVals[9] = {0.f};
+    jfloat rgbCamVals[9] = {0.f};
+
+    int isBayer = 0;
+    int isXTrans = 0;
+    int isFoveon = 0;
+    int colors = 0;
+    int rawW = 0, rawH = 0, w = 0, h = 0, topM = 0, leftM = 0;
+    int maxLevel = 0;
+    int flip = 0;
+    float iso = 0.f, shutter = 0.f, aperture = 0.f, focal = 0.f;
+    const char* make = "";
+    const char* model = "";
+    const char* lens = "";
+
+    if (lr != nullptr && errorCode == LIBRAW_SUCCESS) {
+        colors = lr->idata.colors;
+        isFoveon = lr->idata.is_foveon != 0 ? 1 : 0;
+        isXTrans = (lr->idata.filters == 9) ? 1 : 0;
+        isBayer = (!isFoveon && !isXTrans && lr->idata.filters > 1000 && colors == 3) ? 1 : 0;
+
+        rawW = lr->sizes.raw_width;
+        rawH = lr->sizes.raw_height;
+        w = lr->sizes.width;
+        h = lr->sizes.height;
+        topM = lr->sizes.top_margin;
+        leftM = lr->sizes.left_margin;
+        flip = lr->sizes.flip;
+        maxLevel = static_cast<int>(lr->color.maximum > 0 ? lr->color.maximum : lr->color.data_maximum);
+
+        if (isBayer) {
+            auto* mutableLr = const_cast<libraw_data_t*>(lr);
+            // Active-area coordinates (0,0)..(1,1); map LibRaw channel 3 (G2) -> 1 (G).
+            for (int row = 0; row < 2; ++row) {
+                for (int col = 0; col < 2; ++col) {
+                    int c = libraw_COLOR(mutableLr, row, col);
+                    if (c == 3) c = 1;
+                    cfaVals[row * 2 + col] = c;
+                }
+            }
+        }
+
+        // Compute effective 2x2 black level matching LibRaw adjust_bl():
+        // base black + per-channel cblack[0..3] + optional 2x2 pattern cblack[6..9].
+        const bool has2x2Repeat = (lr->color.cblack[4] == 2 && lr->color.cblack[5] == 2);
+        const float baseBlack = static_cast<float>(lr->color.black);
+        for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < 2; ++col) {
+                int idx = row * 2 + col;
+                int ch = isBayer ? cfaVals[idx] : idx;
+                if (ch < 0 || ch > 3) ch = 0;
+                float b = baseBlack + static_cast<float>(lr->color.cblack[ch]);
+                if (has2x2Repeat) {
+                    b += static_cast<float>(lr->color.cblack[6 + idx]);
+                } else if (lr->color.cblack[4] == 1 && lr->color.cblack[5] == 1) {
+                    b += static_cast<float>(lr->color.cblack[6]);
+                }
+                blackVals[idx] = b;
+            }
+        }
+
+        for (int i = 0; i < 4; ++i) {
+            mulVals[i] = lr->color.cam_mul[i] > 0.f ? lr->color.cam_mul[i] : lr->color.pre_mul[i];
+        }
+        // LibRaw cam_xyz[3][3] maps XYZ (D65) -> Camera RGB (matches DNG ColorMatrix1 with D65=21).
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                camXyzVals[r * 3 + c] = lr->color.cam_xyz[r][c];
+                rgbCamVals[r * 3 + c] = lr->color.rgb_cam[r][c];
+            }
+        }
+
+        iso = lr->other.iso_speed;
+        shutter = lr->other.shutter;
+        aperture = lr->other.aperture;
+        focal = lr->other.focal_len;
+        make = lr->idata.make;
+        model = lr->idata.model;
+        lens = lr->lens.Lens;
+    }
+
+    env->SetIntArrayRegion(cfa4, 0, 4, cfaVals);
+    env->SetFloatArrayRegion(black4, 0, 4, blackVals);
+    env->SetFloatArrayRegion(camMul4, 0, 4, mulVals);
+    env->SetFloatArrayRegion(camXyz9, 0, 9, camXyzVals);
+    env->SetFloatArrayRegion(rgbCam9, 0, 9, rgbCamVals);
+
+    jstring makeStr = SafeNewString(env, make);
+    jstring modelStr = SafeNewString(env, model);
+    jstring lensStr = SafeNewString(env, lens);
+
+    jobject result = env->NewObject(
+        cls,
+        ctor,
+        static_cast<jint>(errorCode),
+        static_cast<jint>(rawW),
+        static_cast<jint>(rawH),
+        static_cast<jint>(w),
+        static_cast<jint>(h),
+        static_cast<jint>(topM),
+        static_cast<jint>(leftM),
+        static_cast<jint>(isBayer),
+        static_cast<jint>(isXTrans),
+        cfa4,
+        black4,
+        camMul4,
+        camXyz9,
+        rgbCam9,
+        static_cast<jint>(maxLevel),
+        static_cast<jint>(flip),
+        static_cast<jint>(colors),
+        static_cast<jint>(isFoveon),
+        static_cast<jfloat>(iso),
+        static_cast<jfloat>(shutter),
+        static_cast<jfloat>(aperture),
+        static_cast<jfloat>(focal),
+        makeStr,
+        modelStr,
+        lensStr
+    );
+
+    env->DeleteLocalRef(makeStr);
+    env->DeleteLocalRef(modelStr);
+    env->DeleteLocalRef(lensStr);
+    env->DeleteLocalRef(cfa4);
+    env->DeleteLocalRef(black4);
+    env->DeleteLocalRef(camMul4);
+    env->DeleteLocalRef(camXyz9);
+    env->DeleteLocalRef(rgbCam9);
+    env->DeleteLocalRef(cls);
+    return result;
+}
+
+jobject MakeBayerResult(JNIEnv* env, int errorCode, int width, int height, jshortArray samples, jobject probe) {
+    jclass cls = env->FindClass("com/example/core/imaging/raw/RawNativeBayerResult");
+    if (cls == nullptr) return nullptr;
+    jmethodID ctor = env->GetMethodID(
+        cls,
+        "<init>",
+        "(III[SLcom/example/core/imaging/raw/RawNativeProbeData;)V"
+    );
+    if (ctor == nullptr) {
+        env->DeleteLocalRef(cls);
+        return nullptr;
+    }
+    jobject obj = env->NewObject(cls, ctor, errorCode, width, height, samples, probe);
+    env->DeleteLocalRef(cls);
+    return obj;
+}
+
+jobject MakeLinearRgbResult(JNIEnv* env, int errorCode, int width, int height, jshortArray rgb16, jobject probe) {
+    jclass cls = env->FindClass("com/example/core/imaging/raw/RawNativeLinearRgbResult");
+    if (cls == nullptr) return nullptr;
+    jmethodID ctor = env->GetMethodID(
+        cls,
+        "<init>",
+        "(III[SLcom/example/core/imaging/raw/RawNativeProbeData;)V"
+    );
+    if (ctor == nullptr) {
+        env->DeleteLocalRef(cls);
+        return nullptr;
+    }
+    jobject obj = env->NewObject(cls, ctor, errorCode, width, height, rgb16, probe);
+    env->DeleteLocalRef(cls);
+    return obj;
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL
+Java_com_example_core_imaging_raw_JniLibRawBridge_nativeGetVersion(JNIEnv* env, jobject /* thiz */) {
+    return env->NewStringUTF(libraw_version());
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_example_core_imaging_raw_JniLibRawBridge_nativeProbeFile(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring filePath
+) {
+    try {
+        std::string path = SafeJStringToUtf8(env, filePath);
+        if (path.empty()) return MakeProbeObject(env, nullptr, LIBRAW_IO_ERROR);
+
+        UniqueLibRaw lr(libraw_init(0));
+        if (!lr) return MakeProbeObject(env, nullptr, LIBRAW_UNSUFFICIENT_MEMORY);
+
+        int rc = libraw_open_file(lr.get(), path.c_str());
+        if (rc != LIBRAW_SUCCESS) return MakeProbeObject(env, lr.get(), rc);
+
+        rc = libraw_adjust_sizes_info_only(lr.get());
+        if (rc != LIBRAW_SUCCESS) return MakeProbeObject(env, lr.get(), rc);
+
+        if (!ValidateDimensions(lr->sizes.raw_width, lr->sizes.raw_height) ||
+            !ValidateDimensions(lr->sizes.width, lr->sizes.height)) {
+            return MakeProbeObject(env, lr.get(), LIBRAW_TOO_BIG);
+        }
+
+        return MakeProbeObject(env, lr.get(), LIBRAW_SUCCESS);
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "Exception inside nativeProbeFile");
+        return MakeProbeObject(env, nullptr, LIBRAW_UNSPECIFIED_ERROR);
+    }
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeBayer(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring filePath,
+    jobject progressCallback
+) {
+    try {
+        std::string path = SafeJStringToUtf8(env, filePath);
+        if (path.empty()) return MakeBayerResult(env, LIBRAW_IO_ERROR, 0, 0, nullptr, nullptr);
+
+        UniqueLibRaw lr(libraw_init(0));
+        if (!lr) return MakeBayerResult(env, LIBRAW_UNSUFFICIENT_MEMORY, 0, 0, nullptr, nullptr);
+
+        ProgressContext pctx = MakeProgressContext(env, progressCallback);
+        libraw_set_progress_handler(lr.get(), NativeProgressCallback, &pctx);
+
+        int rc = libraw_open_file(lr.get(), path.c_str());
+        if (rc != LIBRAW_SUCCESS) return MakeBayerResult(env, rc, 0, 0, nullptr, nullptr);
+
+        if (!ValidateDimensions(lr->sizes.raw_width, lr->sizes.raw_height) ||
+            !ValidateDimensions(lr->sizes.width, lr->sizes.height)) {
+            return MakeBayerResult(env, LIBRAW_TOO_BIG, 0, 0, nullptr, nullptr);
+        }
+
+        if (lr->idata.is_foveon != 0 || lr->idata.filters == 9 ||
+            lr->idata.filters <= 1000 || lr->idata.colors != 3) {
+            return MakeBayerResult(env, LIBRAW_FILE_UNSUPPORTED, 0, 0, nullptr, MakeProbeObject(env, lr.get(), LIBRAW_SUCCESS));
+        }
+
+        rc = libraw_unpack(lr.get());
+        if (rc != LIBRAW_SUCCESS) return MakeBayerResult(env, rc, 0, 0, nullptr, nullptr);
+
+        if (lr->rawdata.raw_image == nullptr) {
+            return MakeBayerResult(env, LIBRAW_DATA_ERROR, 0, 0, nullptr, nullptr);
+        }
+
+        const int rawW = lr->sizes.raw_width;
+        const int rawH = lr->sizes.raw_height;
+        const int topM = std::clamp<int>(lr->sizes.top_margin, 0, std::max(0, rawH - 1));
+        const int leftM = std::clamp<int>(lr->sizes.left_margin, 0, std::max(0, rawW - 1));
+        const int w = std::min<int>(lr->sizes.width, rawW - leftM);
+        const int h = std::min<int>(lr->sizes.height, rawH - topM);
+        if (!ValidateDimensions(w, h)) {
+            return MakeBayerResult(env, LIBRAW_TOO_BIG, 0, 0, nullptr, nullptr);
+        }
+
+        const int64_t totalPixels = static_cast<int64_t>(w) * static_cast<int64_t>(h);
+        if (totalPixels > std::numeric_limits<jsize>::max()) {
+            return MakeBayerResult(env, LIBRAW_TOO_BIG, 0, 0, nullptr, nullptr);
+        }
+
+        const size_t pitchBytes = lr->sizes.raw_pitch > 0
+            ? static_cast<size_t>(lr->sizes.raw_pitch)
+            : static_cast<size_t>(rawW) * sizeof(ushort);
+        const size_t strideShorts = pitchBytes / sizeof(ushort);
+        if (strideShorts < static_cast<size_t>(leftM + w)) {
+            return MakeBayerResult(env, LIBRAW_DATA_ERROR, 0, 0, nullptr, nullptr);
+        }
+
+        jshortArray samples = env->NewShortArray(static_cast<jsize>(totalPixels));
+        if (samples == nullptr) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return MakeBayerResult(env, LIBRAW_UNSUFFICIENT_MEMORY, 0, 0, nullptr, nullptr);
+        }
+
+        const ushort* src = lr->rawdata.raw_image;
+        // Handle rare >2x2 per-pixel black pattern residuals safely row-by-row without allocating a full duplicate buffer.
+        const unsigned patH = lr->color.cblack[4];
+        const unsigned patW = lr->color.cblack[5];
+        const bool hasLargePattern = (patH > 0 && patW > 0 && !(patH == 2 && patW == 2) && !(patH == 1 && patW == 1));
+        int minPat = 0;
+        if (hasLargePattern) {
+            minPat = static_cast<int>(lr->color.cblack[6]);
+            const unsigned count = std::min(patH * patW, static_cast<unsigned>(LIBRAW_CBLACK_SIZE - 6));
+            for (unsigned i = 1; i < count; ++i) {
+                minPat = std::min(minPat, static_cast<int>(lr->color.cblack[6 + i]));
+            }
+        }
+
+        std::vector<jshort> rowBuf(static_cast<size_t>(w));
+        for (int y = 0; y < h; ++y) {
+            if ((y & 63) == 0 && pctx.cancelled.load(std::memory_order_relaxed)) {
+                env->DeleteLocalRef(samples);
+                return MakeBayerResult(env, LIBRAW_CANCELLED_BY_CALLBACK, 0, 0, nullptr, nullptr);
+            }
+            const ushort* srcRow = src + static_cast<size_t>(topM + y) * strideShorts + static_cast<size_t>(leftM);
+            if (!hasLargePattern) {
+                static_assert(sizeof(jshort) == sizeof(ushort), "Expected 16-bit short");
+                env->SetShortArrayRegion(samples, y * w, w, reinterpret_cast<const jshort*>(srcRow));
+            } else {
+                const unsigned py = static_cast<unsigned>(y) % patH;
+                for (int x = 0; x < w; ++x) {
+                    const unsigned px = static_cast<unsigned>(x) % patW;
+                    const unsigned idx = 6 + py * patW + px;
+                    const int delta = (idx < LIBRAW_CBLACK_SIZE)
+                        ? static_cast<int>(lr->color.cblack[idx]) - minPat
+                        : 0;
+                    const int adj = std::clamp(static_cast<int>(srcRow[x]) - delta, 0, 65535);
+                    rowBuf[static_cast<size_t>(x)] = static_cast<jshort>(adj);
+                }
+                env->SetShortArrayRegion(samples, y * w, w, rowBuf.data());
+            }
+        }
+
+        jobject probe = MakeProbeObject(env, lr.get(), LIBRAW_SUCCESS);
+        // Release LibRaw memory before returning Java array.
+        lr.reset();
+        return MakeBayerResult(env, LIBRAW_SUCCESS, w, h, samples, probe);
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "Exception inside nativeDecodeBayer");
+        return MakeBayerResult(env, LIBRAW_UNSPECIFIED_ERROR, 0, 0, nullptr, nullptr);
+    }
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeLinearRgb16(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring filePath,
+    jobject progressCallback
+) {
+    try {
+        std::string path = SafeJStringToUtf8(env, filePath);
+        if (path.empty()) return MakeLinearRgbResult(env, LIBRAW_IO_ERROR, 0, 0, nullptr, nullptr);
+
+        UniqueLibRaw lr(libraw_init(0));
+        if (!lr) return MakeLinearRgbResult(env, LIBRAW_UNSUFFICIENT_MEMORY, 0, 0, nullptr, nullptr);
+
+        ProgressContext pctx = MakeProgressContext(env, progressCallback);
+        libraw_set_progress_handler(lr.get(), NativeProgressCallback, &pctx);
+
+        int rc = libraw_open_file(lr.get(), path.c_str());
+        if (rc != LIBRAW_SUCCESS) return MakeLinearRgbResult(env, rc, 0, 0, nullptr, nullptr);
+
+        if (!ValidateDimensions(lr->sizes.raw_width, lr->sizes.raw_height) ||
+            !ValidateDimensions(lr->sizes.width, lr->sizes.height)) {
+            return MakeLinearRgbResult(env, LIBRAW_TOO_BIG, 0, 0, nullptr, nullptr);
+        }
+
+        // Configure strictly linear 16-bit sRGB output without auto-brightness or orientation flip.
+        lr->params.output_bps = 16;
+        lr->params.output_color = 1; // sRGB
+        lr->params.gamm[0] = 1.0;    // linear power
+        lr->params.gamm[1] = 1.0;    // linear slope
+        lr->params.no_auto_bright = 1;
+        lr->params.use_camera_wb = 1;
+        lr->params.use_camera_matrix = 1;
+        lr->params.user_flip = 0;    // orientation applied uniformly in Kotlin pipeline
+
+        rc = libraw_unpack(lr.get());
+        if (rc != LIBRAW_SUCCESS) return MakeLinearRgbResult(env, rc, 0, 0, nullptr, nullptr);
+
+        // Capture metadata (including original sizes.flip & black levels) BEFORE dcraw_process() mutates them.
+        jobject probe = MakeProbeObject(env, lr.get(), LIBRAW_SUCCESS);
+        // Force unrotated output pixels so orientation is applied exactly once in Kotlin.
+        lr->sizes.flip = 0;
+
+        rc = libraw_dcraw_process(lr.get());
+        if (rc != LIBRAW_SUCCESS) {
+            return MakeLinearRgbResult(env, rc, 0, 0, nullptr, probe);
+        }
+
+        int memErr = LIBRAW_SUCCESS;
+        libraw_processed_image_t* img = libraw_dcraw_make_mem_image(lr.get(), &memErr);
+        // Immediately release LibRaw internal full image buffers before allocating output array.
+        lr.reset();
+
+        if (img == nullptr || memErr != LIBRAW_SUCCESS) {
+            if (img != nullptr) libraw_dcraw_clear_mem(img);
+            return MakeLinearRgbResult(env, memErr != LIBRAW_SUCCESS ? memErr : LIBRAW_DATA_ERROR, 0, 0, nullptr, probe);
+        }
+
+        if (img->type != LIBRAW_IMAGE_BITMAP || img->colors != 3 || img->bits != 16 ||
+            !ValidateDimensions(img->width, img->height)) {
+            libraw_dcraw_clear_mem(img);
+            return MakeLinearRgbResult(env, LIBRAW_DATA_ERROR, 0, 0, nullptr, probe);
+        }
+
+        const int64_t expectedShorts = static_cast<int64_t>(img->width) * static_cast<int64_t>(img->height) * 3LL;
+        const size_t expectedBytes = static_cast<size_t>(expectedShorts) * sizeof(uint16_t);
+        if (expectedShorts > std::numeric_limits<jsize>::max() || img->data_size < expectedBytes) {
+            libraw_dcraw_clear_mem(img);
+            return MakeLinearRgbResult(env, LIBRAW_DATA_ERROR, 0, 0, nullptr, probe);
+        }
+
+        jshortArray outArr = env->NewShortArray(static_cast<jsize>(expectedShorts));
+        if (outArr == nullptr) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            libraw_dcraw_clear_mem(img);
+            return MakeLinearRgbResult(env, LIBRAW_UNSUFFICIENT_MEMORY, 0, 0, nullptr, probe);
+        }
+
+        const int w = img->width;
+        const int h = img->height;
+        env->SetShortArrayRegion(
+            outArr,
+            0,
+            static_cast<jsize>(expectedShorts),
+            reinterpret_cast<const jshort*>(img->data)
+        );
+        libraw_dcraw_clear_mem(img);
+
+        return MakeLinearRgbResult(env, LIBRAW_SUCCESS, w, h, outArr, probe);
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "Exception inside nativeDecodeLinearRgb16");
+        return MakeLinearRgbResult(env, LIBRAW_UNSPECIFIED_ERROR, 0, 0, nullptr, nullptr);
+    }
+}
+
+} // extern "C"

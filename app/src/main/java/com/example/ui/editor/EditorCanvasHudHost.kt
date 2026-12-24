@@ -218,7 +218,12 @@ internal fun BoxScope.EditorTopStatusHud(
                         modifier = Modifier.testTag("editor_raw_path_pill")
                     ) {
                         val meta = readyCanvas.descriptor.dngMetadata
+                        val camInfo = readyCanvas.descriptor.rawCameraInfo
                         val labelText = when {
+                            camInfo?.isXTrans == true ->
+                                "${stringResource(R.string.editor_raw_badge_libraw_xtrans)} • ${readyCanvas.descriptor.bitDepth.label}"
+                            camInfo != null && rawPath == RawDecodePath.RAW_LINEAR ->
+                                "${stringResource(R.string.editor_raw_badge_libraw_bayer)} • ${readyCanvas.descriptor.bitDepth.label}"
                             rawPath == RawDecodePath.RAW_LINEAR_CAMERA -> buildString {
                                 append(stringResource(R.string.editor_raw_badge_linear_camera))
                                 append(" • ")

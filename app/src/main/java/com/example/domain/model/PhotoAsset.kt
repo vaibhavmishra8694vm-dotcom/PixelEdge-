@@ -61,7 +61,10 @@ data class ExifSummary(
     val focalLength: String?,
     val dateTimeOriginal: String?,
     val filePath: String?,
-    val orientationDegrees: Int = 0
+    val orientationDegrees: Int = 0,
+    val lensModel: String? = null,
+    val bitDepthLabel: String? = null,
+    val rawPipelineLabel: String? = null
 ) {
     val cameraFullName: String?
         get() = listOfNotNull(

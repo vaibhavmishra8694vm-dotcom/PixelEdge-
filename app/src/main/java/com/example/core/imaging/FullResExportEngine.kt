@@ -34,8 +34,16 @@ import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.raw.DngMetadata
 import com.example.core.imaging.raw.DngRawDecoder
 import com.example.core.imaging.raw.FileChannelRandomAccessReader
+import com.example.core.imaging.raw.HalfFloatCodec
+import com.example.core.imaging.raw.JniLibRawBridge
+import com.example.core.imaging.raw.LibRawDecodedOutput
+import com.example.core.imaging.raw.LibRawDecoder
+import com.example.core.imaging.raw.LibRawMetadataMapper
 import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawBayerRegion
 import com.example.core.imaging.raw.RawColorMath
+import com.example.core.imaging.raw.RawNativeAvailability
+import com.example.core.imaging.raw.RawNativeProbeData
 import com.example.core.ml.DeviceHardwareProfile
 import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.ExportFileWriter
@@ -308,7 +316,8 @@ class FullResExportEngine(
                 openSourceAccessor(
                     uri = sourceUri,
                     info = sourceInfo,
-                    fallbackMaxDim = if (budget.tileSizePx <= 512) 2560 else 4096
+                    fallbackMaxDim = if (budget.tileSizePx <= 512) 2560 else 4096,
+                    memoryTier = liveTier
                 )
             }
 
@@ -1433,7 +1442,7 @@ class FullResExportEngine(
         }
     }.getOrNull()
 
-    private fun probeSourceImage(uri: Uri): AppResult<ProbedSourceInfo> {
+    private suspend fun probeSourceImage(uri: Uri): AppResult<ProbedSourceInfo> {
         val validated = when (val res = UriFileHelper.validateImageUri(context, uri)) {
             is AppResult.Success -> res.data
             is AppResult.Error -> return res
@@ -1480,6 +1489,40 @@ class FullResExportEngine(
             }
         }
 
+        if (validated.format.isRaw && validated.format != ImageFormat.DNG && RawNativeAvailability.isAvailable) {
+            val ext = validated.displayName.substringAfterLast('.', validated.format.name.lowercase()).lowercase()
+            val libRaw = LibRawDecoder(cacheRootDir = context.cacheDir)
+            val probeRes = libRaw.withTempRawFile(
+                extension = ext,
+                openStream = { context.contentResolver.openInputStream(uri) }
+            ) { tmpFile ->
+                val p = JniLibRawBridge.probeFile(tmpFile.absolutePath)
+                if (p.isSuccess && p.width > 0 && p.height > 0) {
+                    AppResult.Success(p)
+                } else {
+                    AppResult.Error("LibRaw probe unavailable", reason = ErrorReason.CORRUPTED_IMAGE)
+                }
+            }
+            val lrProbe = (probeRes as? AppResult.Success)?.data
+            if (lrProbe != null) {
+                val lrOri = LibRawMetadataMapper.libRawFlipToExifOrientation(lrProbe.flip)
+                val (lrOrientedW, lrOrientedH) = ExifRegionMapper.orientedDimensions(lrProbe.width, lrProbe.height, lrOri)
+                return AppResult.Success(
+                    ProbedSourceInfo(
+                        format = validated.format,
+                        rawWidth = lrProbe.width.coerceAtLeast(1),
+                        rawHeight = lrProbe.height.coerceAtLeast(1),
+                        orientedWidth = lrOrientedW.coerceAtLeast(1),
+                        orientedHeight = lrOrientedH.coerceAtLeast(1),
+                        exifOrientation = lrOri,
+                        inputProfile = InputColorProfile.RAW_LINEAR,
+                        displayName = validated.displayName,
+                        libRawProbe = lrProbe
+                    )
+                )
+            }
+        }
+
         if (orientedW <= 0 || orientedH <= 0) {
             return AppResult.Error(
                 message = "Unable to read image dimensions for export.",
@@ -1509,7 +1552,8 @@ class FullResExportEngine(
                         orientedHeight = dngProbe.orientedCropHeight.coerceAtLeast(1),
                         exifOrientation = dngProbe.orientation,
                         inputProfile = InputColorProfile.RAW_LINEAR,
-                        dngMetadata = dngProbe
+                        dngMetadata = dngProbe,
+                        displayName = validated.displayName
                     )
                 )
             }
@@ -1528,15 +1572,17 @@ class FullResExportEngine(
                 orientedWidth = orientedW.coerceAtLeast(1),
                 orientedHeight = orientedH.coerceAtLeast(1),
                 exifOrientation = exifOrientation,
-                inputProfile = inputProfile
+                inputProfile = inputProfile,
+                displayName = validated.displayName
             )
         )
     }
 
-    private fun openSourceAccessor(
+    private suspend fun openSourceAccessor(
         uri: Uri,
         info: ProbedSourceInfo,
-        fallbackMaxDim: Int = 4096
+        fallbackMaxDim: Int = 4096,
+        memoryTier: MemoryPressureTier = MemoryPressureTier.NONE
     ): ExportSourceAccessor {
         if (info.format == ImageFormat.DNG && info.dngMetadata != null) {
             val rawAccessor = runCatching {
@@ -1562,6 +1608,14 @@ class FullResExportEngine(
                 }
             }.getOrNull()
             if (rawAccessor != null) return rawAccessor
+        }
+        if (info.format.isRaw && info.format != ImageFormat.DNG && info.libRawProbe != null && RawNativeAvailability.isAvailable) {
+            return LibRawExportAccessor(
+                uri = uri,
+                info = info,
+                fallbackMaxDim = fallbackMaxDim.coerceIn(1024, 4096),
+                memoryTier = memoryTier
+            )
         }
         val regionDecoder: BitmapRegionDecoder? = if (!info.format.isRaw) {
             createRegionDecoder(uri)
@@ -1651,7 +1705,9 @@ class FullResExportEngine(
         val orientedHeight: Int,
         val exifOrientation: Int,
         val inputProfile: InputColorProfile,
-        val dngMetadata: DngMetadata? = null
+        val dngMetadata: DngMetadata? = null,
+        val displayName: String = "",
+        val libRawProbe: RawNativeProbeData? = null
     )
 
     private interface ExportSourceAccessor : AutoCloseable {
@@ -1857,6 +1913,183 @@ class FullResExportEngine(
 
         override fun close() {
             runCatching { decoder.recycle() }
+        }
+    }
+
+    private inner class LibRawExportAccessor(
+        private val uri: Uri,
+        private val info: ProbedSourceInfo,
+        private val fallbackMaxDim: Int,
+        private val memoryTier: MemoryPressureTier
+    ) : ExportSourceAccessor {
+
+        private var initialized = false
+        private var bayerOutput: LibRawDecodedOutput.Bayer? = null
+        private var bayerParams: RawColorMath.RawDevelopParams? = null
+        private var linearOutput: LibRawDecodedOutput.LinearRgb16? = null
+        private var fallbackBitmap: Bitmap? = null
+
+        private suspend fun ensureDecoded() {
+            if (initialized) return
+            initialized = true
+            val ext = info.displayName.substringAfterLast('.', info.format.name.lowercase()).lowercase()
+            val libRaw = LibRawDecoder(cacheRootDir = context.cacheDir)
+            val res = libRaw.withTempRawFile(
+                extension = ext,
+                openStream = { context.contentResolver.openInputStream(uri) }
+            ) { tmpFile ->
+                libRaw.decodeFromFile(
+                    filePath = tmpFile.absolutePath,
+                    memoryTier = memoryTier
+                )
+            }
+            when (res) {
+                is AppResult.Success -> when (val out = res.data) {
+                    is LibRawDecodedOutput.Bayer -> {
+                        bayerOutput = out
+                        bayerParams = RawColorMath.buildDevelopParams(out.metadata)
+                    }
+                    is LibRawDecodedOutput.LinearRgb16 -> {
+                        linearOutput = out
+                    }
+                }
+                is AppResult.Error -> {
+                    fallbackBitmap = decodeFullOrientedFallback(uri, fallbackMaxDim)
+                }
+                AppResult.Loading -> {
+                    fallbackBitmap = decodeFullOrientedFallback(uri, fallbackMaxDim)
+                }
+            }
+        }
+
+        override suspend fun decodeOrientedLinearRegion(
+            orientedRect: PixelRect,
+            maxTargetDimension: Int
+        ): LinearRgba16FBuffer? {
+            ensureDecoded()
+            val bayer = bayerOutput
+            val params = bayerParams
+            if (bayer != null && params != null) {
+                val srcW = bayer.region.width
+                val srcH = bayer.region.height
+                val rawRect = ExifRegionMapper.orientedRectToRawRect(
+                    orientedRect = orientedRect,
+                    rawWidth = srcW,
+                    rawHeight = srcH,
+                    exifOrientation = bayer.orientation
+                )
+                val padL = (rawRect.left - 2).coerceIn(0, srcW - 1) and 1.inv()
+                val padT = (rawRect.top - 2).coerceIn(0, srcH - 1) and 1.inv()
+                val padR = (rawRect.right + 2).coerceIn(padL + 1, srcW)
+                val padB = (rawRect.bottom + 2).coerceIn(padT + 1, srcH)
+                val padW = (padR - padL).coerceAtLeast(1)
+                val padH = (padB - padT).coerceAtLeast(1)
+                val tileSamples = ShortArray(padW * padH)
+                for (y in 0 until padH) {
+                    System.arraycopy(bayer.region.samples, (padT + y) * srcW + padL, tileSamples, y * padW, padW)
+                }
+                val tileRegion = RawBayerRegion(padW, padH, padL, padT, tileSamples)
+                val demosaiced = RawColorMath.demosaicToLinearRgba16F(
+                    region = tileRegion,
+                    params = params,
+                    orientation = 1,
+                    useMalvarHeCutler = true
+                )
+                val subL = (rawRect.left - padL).coerceIn(0, demosaiced.width - 1)
+                val subT = (rawRect.top - padT).coerceIn(0, demosaiced.height - 1)
+                val subW = rawRect.width.coerceIn(1, demosaiced.width - subL)
+                val subH = rawRect.height.coerceIn(1, demosaiced.height - subT)
+                val swaps = DngMetadata.swapsAxes(bayer.orientation)
+                val dstW = if (swaps) subH else subW
+                val dstH = if (swaps) subW else subH
+                val out = LinearRgba16FBuffer.allocateDirect(dstW, dstH)
+                val srcBuf = demosaiced.halfFloatRgba
+                val dstBuf = out.halfFloatRgba
+                for (sy in 0 until subH) {
+                    for (sx in 0 until subW) {
+                        val srcIdx = ((subT + sy) * demosaiced.width + (subL + sx)) * 4
+                        val (dx, dy) = mapOrientedCoords(sx, sy, subW, subH, bayer.orientation)
+                        val dstIdx = (dy * dstW + dx) * 4
+                        dstBuf.put(dstIdx, srcBuf.get(srcIdx))
+                        dstBuf.put(dstIdx + 1, srcBuf.get(srcIdx + 1))
+                        dstBuf.put(dstIdx + 2, srcBuf.get(srcIdx + 2))
+                        dstBuf.put(dstIdx + 3, srcBuf.get(srcIdx + 3))
+                    }
+                }
+                dstBuf.position(0)
+                return out
+            }
+
+            val lin = linearOutput ?: return null
+            val rawRect = ExifRegionMapper.orientedRectToRawRect(
+                orientedRect = orientedRect,
+                rawWidth = lin.width,
+                rawHeight = lin.height,
+                exifOrientation = lin.orientation
+            )
+            val subL = rawRect.left.coerceIn(0, lin.width - 1)
+            val subT = rawRect.top.coerceIn(0, lin.height - 1)
+            val subW = rawRect.width.coerceIn(1, lin.width - subL)
+            val subH = rawRect.height.coerceIn(1, lin.height - subT)
+            val swaps = DngMetadata.swapsAxes(lin.orientation)
+            val dstW = if (swaps) subH else subW
+            val dstH = if (swaps) subW else subH
+            val out = LinearRgba16FBuffer.allocateDirect(dstW, dstH)
+            val dst = out.halfFloatRgba
+            val oneHalf = HalfFloatCodec.floatToHalf(1f)
+            val inv65535 = 1f / 65535f
+            for (sy in 0 until subH) {
+                val srcRow = (subT + sy) * lin.width
+                for (sx in 0 until subW) {
+                    val sIdx = (srcRow + subL + sx) * 3
+                    val r = (lin.rgb16[sIdx].toInt() and 0xFFFF) * inv65535
+                    val g = (lin.rgb16[sIdx + 1].toInt() and 0xFFFF) * inv65535
+                    val b = (lin.rgb16[sIdx + 2].toInt() and 0xFFFF) * inv65535
+                    val (dx, dy) = mapOrientedCoords(sx, sy, subW, subH, lin.orientation)
+                    val dIdx = (dy * dstW + dx) * 4
+                    dst.put(dIdx, HalfFloatCodec.floatToHalf(r))
+                    dst.put(dIdx + 1, HalfFloatCodec.floatToHalf(g))
+                    dst.put(dIdx + 2, HalfFloatCodec.floatToHalf(b))
+                    dst.put(dIdx + 3, oneHalf)
+                }
+            }
+            dst.position(0)
+            return out
+        }
+
+        override suspend fun decodeOrientedRegion(orientedRect: PixelRect, maxTargetDimension: Int): Bitmap? {
+            ensureDecoded()
+            val src = fallbackBitmap ?: return null
+            if (src.isRecycled) return null
+            val scaleX = src.width.toFloat() / info.orientedWidth.coerceAtLeast(1).toFloat()
+            val scaleY = src.height.toFloat() / info.orientedHeight.coerceAtLeast(1).toFloat()
+            val l = (orientedRect.left * scaleX).toInt().coerceIn(0, src.width - 1)
+            val t = (orientedRect.top * scaleY).toInt().coerceIn(0, src.height - 1)
+            val r = ceil(orientedRect.right * scaleX.toDouble()).toInt().coerceIn(l + 1, src.width)
+            val b = ceil(orientedRect.bottom * scaleY.toDouble()).toInt().coerceIn(t + 1, src.height)
+            return runCatching {
+                Bitmap.createBitmap(src, l, t, (r - l).coerceAtLeast(1), (b - t).coerceAtLeast(1))
+            }.getOrNull()
+        }
+
+        private fun mapOrientedCoords(sx: Int, sy: Int, subW: Int, subH: Int, orientation: Int): Pair<Int, Int> =
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> (subH - 1 - sy) to sx
+                ExifInterface.ORIENTATION_ROTATE_180 -> (subW - 1 - sx) to (subH - 1 - sy)
+                ExifInterface.ORIENTATION_ROTATE_270 -> sy to (subW - 1 - sx)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> (subW - 1 - sx) to sy
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> sx to (subH - 1 - sy)
+                ExifInterface.ORIENTATION_TRANSPOSE -> sy to sx
+                ExifInterface.ORIENTATION_TRANSVERSE -> (subH - 1 - sy) to (subW - 1 - sx)
+                else -> sx to sy
+            }
+
+        override fun close() {
+            bayerOutput = null
+            bayerParams = null
+            linearOutput = null
+            recycleSafely(fallbackBitmap)
+            fallbackBitmap = null
         }
     }
 

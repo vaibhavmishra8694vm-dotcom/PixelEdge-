@@ -250,6 +250,24 @@ private fun ExifMetadataContent(summary: ExifSummary) {
                 stringResource(R.string.exif_label_camera),
                 summary.cameraFullName ?: unknown
             )
+            summary.lensModel?.let { lens ->
+                ExifKeyValueRow(
+                    stringResource(R.string.exif_label_lens),
+                    lens
+                )
+            }
+            summary.bitDepthLabel?.let { bitDepth ->
+                ExifKeyValueRow(
+                    stringResource(R.string.exif_label_bit_depth),
+                    bitDepth
+                )
+            }
+            summary.rawPipelineLabel?.let { pipeline ->
+                ExifKeyValueRow(
+                    stringResource(R.string.exif_label_raw_pipeline),
+                    pipeline
+                )
+            }
             ExifKeyValueRow(
                 stringResource(R.string.exif_label_date),
                 summary.dateTimeOriginal ?: unknown

@@ -7,6 +7,9 @@ import androidx.exifinterface.media.ExifInterface
 import com.example.core.common.AppResult
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.UriFileHelper
+import com.example.core.imaging.raw.LibRawDecoder
+import com.example.core.imaging.raw.RawCameraInfo
+import com.example.core.imaging.raw.RawNativeAvailability
 import com.example.domain.model.ExifSummary
 import com.example.domain.model.ImageFormat
 import com.example.domain.model.PhotoAsset
@@ -72,17 +75,55 @@ class ExifMetadataReader(
         val orientedHeight = if (orientation == 90 || orientation == 270) width else height
 
         val format = if (fallbackFormat != ImageFormat.UNKNOWN) fallbackFormat else validated.format
-        val colorSpaceName = resolveColorSpaceTag(exif, format)
-        val make = exif?.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }
-        val model = exif?.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
-        val iso = exif?.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+        val isNonDngRaw = format.isRaw && format != ImageFormat.DNG
+        val rawProbeResult = if (isNonDngRaw && RawNativeAvailability.isAvailable) {
+            val ext = validated.displayName.substringAfterLast('.', format.name.lowercase()).lowercase()
+            val libRaw = LibRawDecoder(cacheRootDir = context.cacheDir)
+            libRaw.withTempRawFile(
+                extension = ext,
+                openStream = { context.contentResolver.openInputStream(uri) }
+            ) { tmpFile ->
+                libRaw.probeMetadataFromFile(tmpFile.absolutePath)
+            }
+        } else {
+            null
+        }
+        val rawInfo: RawCameraInfo? = (rawProbeResult as? AppResult.Success)?.data
+
+        val colorSpaceName = resolveColorSpaceTag(exif, format, rawInfo)
+        val make = rawInfo?.make
+            ?: exif?.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }
+        val model = rawInfo?.model
+            ?: exif?.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
+        val lens = rawInfo?.lens
+            ?: exif?.getAttribute(ExifInterface.TAG_LENS_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
+        val isoVal = rawInfo?.iso?.toString()
+            ?: exif?.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
             ?: exif?.getAttribute(ExifInterface.TAG_ISO_SPEED)
-        val shutter = formatExposureTime(exif?.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, -1.0))
-        val aperture = formatAperture(exif?.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0))
-        val focal = formatFocalLength(exif?.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0))
+        val shutter = rawInfo?.shutterSeconds?.let { formatExposureTime(it.toDouble()) }
+            ?: formatExposureTime(exif?.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, -1.0))
+        val aperture = rawInfo?.apertureFNumber?.let { formatAperture(it.toDouble()) }
+            ?: formatAperture(exif?.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0))
+        val focal = rawInfo?.focalLengthMm?.let { formatFocalLength(it.toDouble()) }
+            ?: formatFocalLength(exif?.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0))
         val dateTaken = exif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
             ?: exif?.getAttribute(ExifInterface.TAG_DATETIME)
             ?: formatEpochSeconds(fallbackDateSeconds)
+
+        val bitDepthLabel = when {
+            rawInfo != null && rawInfo.realBitDepth > 0 -> "${rawInfo.realBitDepth}-bit RAW"
+            format.isRaw && format != ImageFormat.DNG -> "8-bit preview"
+            else -> null
+        }
+        val rawPipelineLabel = when {
+            format == ImageFormat.DNG -> "RAW (DNG pure-Kotlin 16F)"
+            isNonDngRaw && rawInfo != null -> {
+                val kind = if (rawInfo.isXTrans) "X-Trans" else "RAW"
+                "RAW (${rawInfo.engineLabel ?: "LibRaw ${RawNativeAvailability.LIBRAW_VERSION_PINNED}"} • $kind)"
+            }
+            isNonDngRaw -> "Preview fallback (LibRaw unavailable)"
+            else -> null
+        }
 
         AppResult.Success(
             ExifSummary(
@@ -93,13 +134,16 @@ class ExifMetadataReader(
                 colorSpaceName = colorSpaceName,
                 cameraMake = make,
                 cameraModel = model,
-                iso = iso?.let { "ISO $it" },
+                iso = isoVal?.let { "ISO $it" },
                 shutterSpeed = shutter,
                 aperture = aperture,
                 focalLength = focal,
                 dateTimeOriginal = dateTaken,
                 filePath = fallbackPath ?: uri.path ?: uri.toString(),
-                orientationDegrees = orientation
+                orientationDegrees = orientation,
+                lensModel = lens,
+                bitDepthLabel = bitDepthLabel,
+                rawPipelineLabel = rawPipelineLabel
             )
         )
     }
@@ -114,9 +158,20 @@ class ExifMetadataReader(
         }.getOrDefault(0 to 0)
     }
 
-    private fun resolveColorSpaceTag(exif: ExifInterface?, format: ImageFormat): String? {
+    private fun resolveColorSpaceTag(
+        exif: ExifInterface?,
+        format: ImageFormat,
+        rawInfo: RawCameraInfo? = null
+    ): String? {
         if (format == ImageFormat.DNG) return "Linear DNG RAW (pure-Kotlin 16F)"
-        if (format.isRaw) return "Embedded Preview Fallback (non-DNG RAW)"
+        if (format.isRaw) {
+            return if (rawInfo != null) {
+                val kind = if (rawInfo.isXTrans) "X-Trans linear" else "Linear RAW"
+                "$kind (${rawInfo.engineLabel ?: "LibRaw ${RawNativeAvailability.LIBRAW_VERSION_PINNED}"})"
+            } else {
+                "Embedded Preview Fallback (LibRaw unavailable)"
+            }
+        }
         val csTag = exif?.getAttributeInt(ExifInterface.TAG_COLOR_SPACE, -1) ?: -1
         return when (csTag) {
             ExifInterface.COLOR_SPACE_S_RGB -> "sRGB IEC61966-2.1"

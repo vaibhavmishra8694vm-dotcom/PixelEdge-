@@ -106,7 +106,8 @@ class CacheDirectoryManager(
         }
         val rRestore = com.example.core.ai.RestoreDerivedAssetStore(context.cacheDir)
             .pruneOrphans(activeKeys = emptySet(), maxAgeMs = maxAgeMillis, nowMs = now)
-        rOrphan + rScratch + rRestore
+        val rLibRaw = com.example.core.imaging.raw.LibRawDecoder.cleanupOrphanedTempFiles(context.cacheDir)
+        rOrphan + rScratch + rRestore + rLibRaw
     }
 
     suspend fun pruneOrphanedRestoreAssets(activeKeys: Set<String>): Int = withContext(dispatchers.io) {

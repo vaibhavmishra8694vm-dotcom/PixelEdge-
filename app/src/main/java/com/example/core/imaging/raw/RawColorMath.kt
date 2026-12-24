@@ -654,7 +654,7 @@ object RawColorMath {
         return FloatArray(9) { i -> a[i] * inv + b[i] * t }
     }
 
-    private fun mulMat3(a: FloatArray, b: FloatArray): FloatArray {
+    internal fun mulMat3(a: FloatArray, b: FloatArray): FloatArray {
         val out = FloatArray(9)
         for (r in 0 until 3) {
             for (c in 0 until 3) {
@@ -686,7 +686,7 @@ object RawColorMath {
         m[6] * x + m[7] * y + m[8] * z
     )
 
-    private fun invert3x3(m: FloatArray): FloatArray? {
+    internal fun invert3x3(m: FloatArray): FloatArray? {
         val det = m[0] * (m[4] * m[8] - m[5] * m[7]) -
             m[1] * (m[3] * m[8] - m[5] * m[6]) +
             m[2] * (m[3] * m[7] - m[4] * m[6])

@@ -53,12 +53,16 @@ class GalleryQueryAndFormatTest {
         val rawCases = listOf(
             "IMG_1.dng" to ImageFormat.DNG,
             "DSC001.ARW" to ImageFormat.ARW,
+            "DSC002.sr2" to ImageFormat.SR2,
             "IMG_2.CR2" to ImageFormat.CR2,
             "IMG_3.cr3" to ImageFormat.CR3,
             "DSC_04.NEF" to ImageFormat.NEF,
+            "DSCN01.NRW" to ImageFormat.NRW,
             "P101.ORF" to ImageFormat.ORF,
+            "IMGP01.PEF" to ImageFormat.PEF,
             "DSCF1.RAF" to ImageFormat.RAF,
-            "P102.RW2" to ImageFormat.RW2
+            "P102.RW2" to ImageFormat.RW2,
+            "SAM_01.srw" to ImageFormat.SRW
         )
         rawCases.forEach { (filename, expected) ->
             val detected = ImageFormat.detect("application/octet-stream", filename)

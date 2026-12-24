@@ -30,6 +30,10 @@ This document lists bundled open-source models, datasets, libraries, and fonts i
 ## Libraries
 - **LiteRT (`com.google.ai.edge.litert:litert`, `litert-gpu` 2.4.1):** Apache License 2.0 (`app/src/main/assets/licenses/litert_LICENSE.txt`).
 - **AndroidX HeifWriter (`androidx.heifwriter:heifwriter` 1.2.0):** Apache License 2.0 (`app/src/main/assets/licenses/heifwriter_LICENSE.txt`).
+- **LibRaw `0.22.3` (`libraw.so`):** CDDL-1.0 (`app/src/main/assets/licenses/libraw_CDDL_1_0_LICENSE.txt`).
+  - **Source:** `https://www.libraw.org/data/LibRaw-0.22.3.tar.gz`
+  - **SHA-256:** `789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4`
+  - **Integration:** Unmodified LibRaw source compiled into a separate dynamically linked shared library (`libraw.so`) with no GPL demosaic packs, loaded by PixelEdge's thin JNI wrapper (`libpixeledge_raw.so`). Enabled in CI builds with `-PenableLibRaw=true`; omitted cleanly when `-PenableLibRaw=false` (embedded preview fallback).
 
 ## Bundled Fonts (`app/src/main/assets/licenses/font_*_LICENSE.txt`)
 Bebas Neue, DM Serif Display, Inter, JetBrains Mono, Lora, Noto Sans Devanagari, Oswald, Pacifico, Playfair Display, Space Grotesk — all licensed under **SIL Open Font License 1.1**.
