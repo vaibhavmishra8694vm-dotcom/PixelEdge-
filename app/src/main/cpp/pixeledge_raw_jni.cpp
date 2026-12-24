@@ -32,10 +32,49 @@ using UniqueLibRaw = std::unique_ptr<libraw_data_t, LibRawDeleter>;
 
 struct ProgressContext {
     JNIEnv* env = nullptr;
-    jobject callback = nullptr;
+    jobject callback = nullptr; // owned JNI global reference
     jmethodID onProgressMethod = nullptr;
     jmethodID isCancelledMethod = nullptr;
     std::atomic<bool> cancelled{false};
+
+    ProgressContext() = default;
+    ProgressContext(const ProgressContext&) = delete;
+    ProgressContext& operator=(const ProgressContext&) = delete;
+    ProgressContext(ProgressContext&&) = delete;
+    ProgressContext& operator=(ProgressContext&&) = delete;
+
+    ~ProgressContext() noexcept {
+        Release();
+    }
+
+    void Release() noexcept {
+        if (env != nullptr && callback != nullptr) {
+            env->DeleteGlobalRef(callback);
+        }
+        callback = nullptr;
+        onProgressMethod = nullptr;
+        isCancelledMethod = nullptr;
+        env = nullptr;
+    }
+};
+
+struct ProgressHandlerGuard {
+    libraw_data_t* lr = nullptr;
+
+    explicit ProgressHandlerGuard(libraw_data_t* ptr) noexcept : lr(ptr) {}
+    ProgressHandlerGuard(const ProgressHandlerGuard&) = delete;
+    ProgressHandlerGuard& operator=(const ProgressHandlerGuard&) = delete;
+
+    void clear() noexcept {
+        if (lr != nullptr) {
+            libraw_set_progress_handler(lr, nullptr, nullptr);
+            lr = nullptr;
+        }
+    }
+
+    ~ProgressHandlerGuard() noexcept {
+        clear();
+    }
 };
 
 int MapProgressPercent(enum LibRaw_progress stage, int iteration, int expected) {
@@ -69,24 +108,28 @@ int MapProgressPercent(enum LibRaw_progress stage, int iteration, int expected) 
     return static_cast<int>(std::clamp(frac * 100.0f, 0.0f, 99.0f));
 }
 
+bool CheckCancelled(ProgressContext& ctx) {
+    if (ctx.cancelled.load(std::memory_order_relaxed)) return true;
+    if (ctx.env == nullptr || ctx.callback == nullptr || ctx.isCancelledMethod == nullptr) return false;
+
+    jboolean isCancelled = ctx.env->CallBooleanMethod(ctx.callback, ctx.isCancelledMethod);
+    if (ctx.env->ExceptionCheck()) {
+        ctx.env->ExceptionClear();
+        ctx.cancelled.store(true, std::memory_order_relaxed);
+        return true;
+    }
+    if (isCancelled) {
+        ctx.cancelled.store(true, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
 int NativeProgressCallback(void* data, enum LibRaw_progress stage, int iteration, int expected) {
     auto* ctx = static_cast<ProgressContext*>(data);
     if (ctx == nullptr) return 0;
-    if (ctx->cancelled.load(std::memory_order_relaxed)) return 1;
+    if (CheckCancelled(*ctx)) return 1;
     if (ctx->env == nullptr || ctx->callback == nullptr) return 0;
-
-    if (ctx->isCancelledMethod != nullptr) {
-        jboolean isCancelled = ctx->env->CallBooleanMethod(ctx->callback, ctx->isCancelledMethod);
-        if (ctx->env->ExceptionCheck()) {
-            ctx->env->ExceptionClear();
-            ctx->cancelled.store(true, std::memory_order_relaxed);
-            return 1;
-        }
-        if (isCancelled) {
-            ctx->cancelled.store(true, std::memory_order_relaxed);
-            return 1;
-        }
-    }
 
     int pct = MapProgressPercent(stage, iteration, expected);
     if (pct >= 0 && ctx->onProgressMethod != nullptr) {
@@ -100,21 +143,34 @@ int NativeProgressCallback(void* data, enum LibRaw_progress stage, int iteration
                 ctx->cancelled.store(true, std::memory_order_relaxed);
                 return 1;
             }
+        } else if (ctx->env->ExceptionCheck()) {
+            ctx->env->ExceptionClear();
         }
     }
     return 0;
 }
 
-ProgressContext MakeProgressContext(JNIEnv* env, jobject callbackObj) {
-    ProgressContext ctx;
-    if (env == nullptr || callbackObj == nullptr) return ctx;
+void InitProgressContext(ProgressContext& ctx, JNIEnv* env, jobject callbackObj) noexcept {
+    ctx.Release();
+    ctx.cancelled.store(false, std::memory_order_relaxed);
+    if (env == nullptr || callbackObj == nullptr) return;
+
     jclass cls = env->GetObjectClass(callbackObj);
     if (cls == nullptr) {
-        env->ExceptionClear();
-        return ctx;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return;
     }
+
+    jobject globalCallback = env->NewGlobalRef(callbackObj);
+    if (globalCallback == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        return;
+    }
+
     ctx.env = env;
-    ctx.callback = callbackObj;
+    ctx.callback = globalCallback;
+
     ctx.onProgressMethod = env->GetMethodID(cls, "onProgress", "(ILjava/lang/String;)V");
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
@@ -126,7 +182,6 @@ ProgressContext MakeProgressContext(JNIEnv* env, jobject callbackObj) {
         ctx.isCancelledMethod = nullptr;
     }
     env->DeleteLocalRef(cls);
-    return ctx;
 }
 
 std::string SafeJStringToUtf8(JNIEnv* env, jstring str) {
@@ -401,11 +456,13 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeBayer(
         std::string path = SafeJStringToUtf8(env, filePath);
         if (path.empty()) return MakeBayerResult(env, LIBRAW_IO_ERROR, 0, 0, nullptr, nullptr);
 
+        ProgressContext pctx;
         UniqueLibRaw lr(libraw_init(0));
         if (!lr) return MakeBayerResult(env, LIBRAW_UNSUFFICIENT_MEMORY, 0, 0, nullptr, nullptr);
 
-        ProgressContext pctx = MakeProgressContext(env, progressCallback);
+        InitProgressContext(pctx, env, progressCallback);
         libraw_set_progress_handler(lr.get(), NativeProgressCallback, &pctx);
+        ProgressHandlerGuard progressGuard(lr.get());
 
         int rc = libraw_open_file(lr.get(), path.c_str());
         if (rc != LIBRAW_SUCCESS) return MakeBayerResult(env, rc, 0, 0, nullptr, nullptr);
@@ -472,7 +529,7 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeBayer(
 
         std::vector<jshort> rowBuf(static_cast<size_t>(w));
         for (int y = 0; y < h; ++y) {
-            if ((y & 63) == 0 && pctx.cancelled.load(std::memory_order_relaxed)) {
+            if ((y & 63) == 0 && CheckCancelled(pctx)) {
                 env->DeleteLocalRef(samples);
                 return MakeBayerResult(env, LIBRAW_CANCELLED_BY_CALLBACK, 0, 0, nullptr, nullptr);
             }
@@ -496,7 +553,8 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeBayer(
         }
 
         jobject probe = MakeProbeObject(env, lr.get(), LIBRAW_SUCCESS);
-        // Release LibRaw memory before returning Java array.
+        // Unregister progress handler before freeing LibRaw memory and returning Java array.
+        progressGuard.clear();
         lr.reset();
         return MakeBayerResult(env, LIBRAW_SUCCESS, w, h, samples, probe);
     } catch (...) {
@@ -516,11 +574,13 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeLinearRgb16(
         std::string path = SafeJStringToUtf8(env, filePath);
         if (path.empty()) return MakeLinearRgbResult(env, LIBRAW_IO_ERROR, 0, 0, nullptr, nullptr);
 
+        ProgressContext pctx;
         UniqueLibRaw lr(libraw_init(0));
         if (!lr) return MakeLinearRgbResult(env, LIBRAW_UNSUFFICIENT_MEMORY, 0, 0, nullptr, nullptr);
 
-        ProgressContext pctx = MakeProgressContext(env, progressCallback);
+        InitProgressContext(pctx, env, progressCallback);
         libraw_set_progress_handler(lr.get(), NativeProgressCallback, &pctx);
+        ProgressHandlerGuard progressGuard(lr.get());
 
         int rc = libraw_open_file(lr.get(), path.c_str());
         if (rc != LIBRAW_SUCCESS) return MakeLinearRgbResult(env, rc, 0, 0, nullptr, nullptr);
@@ -553,14 +613,24 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeLinearRgb16(
             return MakeLinearRgbResult(env, rc, 0, 0, nullptr, probe);
         }
 
+        if (CheckCancelled(pctx)) {
+            return MakeLinearRgbResult(env, LIBRAW_CANCELLED_BY_CALLBACK, 0, 0, nullptr, probe);
+        }
+
         int memErr = LIBRAW_SUCCESS;
         libraw_processed_image_t* img = libraw_dcraw_make_mem_image(lr.get(), &memErr);
-        // Immediately release LibRaw internal full image buffers before allocating output array.
+        // Unregister progress handler and immediately release LibRaw buffers before allocating output array.
+        progressGuard.clear();
         lr.reset();
 
         if (img == nullptr || memErr != LIBRAW_SUCCESS) {
             if (img != nullptr) libraw_dcraw_clear_mem(img);
             return MakeLinearRgbResult(env, memErr != LIBRAW_SUCCESS ? memErr : LIBRAW_DATA_ERROR, 0, 0, nullptr, probe);
+        }
+
+        if (CheckCancelled(pctx)) {
+            libraw_dcraw_clear_mem(img);
+            return MakeLinearRgbResult(env, LIBRAW_CANCELLED_BY_CALLBACK, 0, 0, nullptr, probe);
         }
 
         if (img->type != LIBRAW_IMAGE_BITMAP || img->colors != 3 || img->bits != 16 ||
