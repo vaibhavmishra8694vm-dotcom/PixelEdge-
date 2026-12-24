@@ -477,7 +477,8 @@ internal fun BoxScope.EditorFloatingBottomControls(
     isDetectingFaces: Boolean = false,
     hasScannedFaces: Boolean = false,
     onCancelFaceDetect: () -> Unit = {},
-    onRescanFaces: () -> Unit = {}
+    onRescanFaces: () -> Unit = {},
+    onImportLensXml: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -634,6 +635,9 @@ internal fun BoxScope.EditorFloatingBottomControls(
             val lensDistortion = cropNode?.floatParam(EditGraph.PARAM_LENS_DISTORTION, 0f) ?: 0f
             val vignetteAmount = vignetteNode?.floatParam(EditGraph.PARAM_VIGNETTE_AMOUNT, 0f) ?: 0f
             val lensProfile = readyState.descriptor.dngMetadata?.lensProfile
+            androidx.compose.runtime.LaunchedEffect(uiState.uriString, selectedNode.id) {
+                viewModel.refreshLensProfileMatch()
+            }
             AnimatedVisibility(
                 visible = !uiState.gestureOverlay.isDragging,
                 enter = fadeIn(),
@@ -645,6 +649,7 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     lensDistortion = lensDistortion,
                     vignetteAmount = vignetteAmount,
                     lensProfile = lensProfile,
+                    lensProfileState = uiState.lensProfileState,
                     isAnalyzingCa = uiState.isAnalyzingChromaticAberration,
                     mode = if (uiState.activeToolId == StudioToolId.OPTICS) {
                         OpticsPanelMode.OPTICS_ONLY
@@ -654,6 +659,13 @@ internal fun BoxScope.EditorFloatingBottomControls(
                     onToggleAutoCa = viewModel::toggleAutoChromaticAberration,
                     onCaParamChange = viewModel::setOpticsCaParam,
                     onToggleLensProfile = viewModel::toggleEmbeddedLensProfile,
+                    onOpenLensPicker = viewModel::openLensProfilePicker,
+                    onDismissLensPicker = viewModel::dismissLensProfilePicker,
+                    onSearchLensProfiles = viewModel::searchLensProfiles,
+                    onSelectLensProfile = viewModel::selectLensProfile,
+                    onClearLensProfile = viewModel::clearLensProfileSelection,
+                    onImportLensXml = onImportLensXml,
+                    onRemoveImportedXml = viewModel::removeImportedLensProfile,
                     onDistortionChange = viewModel::setLensDistortion,
                     onVignetteChange = viewModel::setOpticsVignette,
                     onReset = viewModel::resetOptics

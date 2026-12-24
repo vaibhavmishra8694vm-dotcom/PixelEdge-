@@ -44,6 +44,8 @@ import com.example.core.imaging.MaskRefinementParams
 import com.example.core.imaging.MaskToolMode
 import com.example.core.imaging.NormalizedCropRect
 import com.example.core.imaging.PyramidProxyGenerator
+import com.example.core.imaging.lens.LensProfileEntry
+import com.example.core.imaging.lens.LensProfileRepository
 import com.example.core.imaging.StudioLookEngine
 import com.example.core.imaging.FrameBorderParams
 import com.example.core.imaging.StudioLookPreset
@@ -91,7 +93,8 @@ class EditorViewModel(
     aiRuntimeManager: AiRuntimeManager,
     val memoryPressureEvents: SharedFlow<Int>,
     private val savedStateHandle: SavedStateHandle,
-    restoreDerivedAssetStore: RestoreDerivedAssetStore? = null
+    restoreDerivedAssetStore: RestoreDerivedAssetStore? = null,
+    lensProfileRepository: LensProfileRepository? = null
 ) : ViewModel() {
 
     private val stateStore = EditorSavedStateStore(savedStateHandle)
@@ -276,7 +279,8 @@ class EditorViewModel(
         effects = _effects,
         historyManager = historyManager,
         proxyBitmapLeases = proxyBitmapLeases,
-        syncHistoryToUiState = ::syncHistoryToUiState
+        syncHistoryToUiState = ::syncHistoryToUiState,
+        lensProfileRepository = lensProfileRepository
     )
 
     private val layerController = EditorLayerSelectionController(
@@ -1035,7 +1039,15 @@ class EditorViewModel(
 
     fun toggleAutoChromaticAberration(enabled: Boolean) = opticsController.toggleAutoChromaticAberration(enabled)
     fun setOpticsCaParam(key: String, value: Float) = opticsController.setOpticsCaParam(key, value)
-    fun toggleEmbeddedLensProfile(enabled: Boolean) = opticsController.toggleEmbeddedLensProfile(enabled)
+    fun toggleEmbeddedLensProfile(enabled: Boolean) = opticsController.toggleLensProfile(enabled)
+    fun refreshLensProfileMatch() = opticsController.refreshLensProfileMatch()
+    fun openLensProfilePicker() = opticsController.openLensProfilePicker()
+    fun dismissLensProfilePicker() = opticsController.dismissLensProfilePicker()
+    fun searchLensProfiles(query: String) = opticsController.searchLensProfiles(query)
+    fun selectLensProfile(entry: LensProfileEntry) = opticsController.selectLensProfile(entry)
+    fun clearLensProfileSelection() = opticsController.clearLensProfileSelection()
+    fun importLensProfileXml(uri: android.net.Uri) = opticsController.importLensProfileXml(uri)
+    fun removeImportedLensProfile(fileName: String) = opticsController.removeImportedLensProfile(fileName)
     fun setLensDistortion(value: Float) = opticsController.setLensDistortion(value)
     fun setOpticsVignette(value: Float) = opticsController.setOpticsVignette(value)
     fun resetOptics() = opticsController.resetOptics()
@@ -1202,7 +1214,8 @@ class EditorViewModel(
             hardwareProfileInspector: HardwareProfileInspector,
             aiRuntimeManager: AiRuntimeManager,
             memoryPressureEvents: SharedFlow<Int>,
-            restoreDerivedAssetStore: RestoreDerivedAssetStore? = null
+            restoreDerivedAssetStore: RestoreDerivedAssetStore? = null,
+            lensProfileRepository: LensProfileRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
@@ -1220,7 +1233,8 @@ class EditorViewModel(
                     aiRuntimeManager = aiRuntimeManager,
                     memoryPressureEvents = memoryPressureEvents,
                     savedStateHandle = extras.createSavedStateHandle(),
-                    restoreDerivedAssetStore = restoreDerivedAssetStore
+                    restoreDerivedAssetStore = restoreDerivedAssetStore,
+                    lensProfileRepository = lensProfileRepository
                 ) as T
         }
     }

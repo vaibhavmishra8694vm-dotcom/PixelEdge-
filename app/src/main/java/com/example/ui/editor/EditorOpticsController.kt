@@ -1,13 +1,20 @@
 package com.example.ui.editor
 
 import android.graphics.Bitmap
+import android.net.Uri
+import com.example.R
+import com.example.core.common.AppResult
 import com.example.core.common.ResourceLeaseManager
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
-import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.graph.NodeParamValue
 import com.example.core.imaging.ChromaticAberrationEstimator
+import com.example.core.imaging.lens.LensMatchQuery
+import com.example.core.imaging.lens.LensProfileEntry
+import com.example.core.imaging.lens.LensProfileRepository
+import com.example.core.imaging.lens.LensProfileSource
+import com.example.core.imaging.raw.DngOpticsCorrections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,9 +30,12 @@ import kotlin.math.abs
 /**
  * Coordinates the global "Optics" tool:
  * - One-shot cancellable automatic lateral Chromatic Aberration analysis (`ChromaticAberrationEstimator`)
- * - Embedded DNG lens profile toggle (`WarpRectilinear` / `FixVignetteRadial`, honest `GainMap` reporting)
+ * - Lens profile resolution in priority order:
+ *   1. Embedded DNG opcodes (`WarpRectilinear` / `FixVignetteRadial`, honest `GainMap` reporting)
+ *   2. User-imported Lensfun XML files (`filesDir/lens_profiles/`)
+ *   3. Bundled official Lensfun database (`assets/lens_profiles/lensfun_db.xml.gz`, CC BY-SA 3.0)
  * - Synced Distortion Correction (`CROP_TRANSFORM.lensDistortion`) & Vignetting (`VIGNETTE_OPTICS.amount`)
- * - Deterministic undoable mutations and clean Reset.
+ * - Deterministic undoable mutations saved in drafts, snapshots, and `.pxe` recipes.
  */
 internal class EditorOpticsController(
     private val scope: CoroutineScope,
@@ -33,9 +43,197 @@ internal class EditorOpticsController(
     private val effects: MutableSharedFlow<EditorEffect>,
     private val historyManager: EditGraphHistoryManager,
     private val proxyBitmapLeases: ResourceLeaseManager<Bitmap>,
-    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit
+    private val syncHistoryToUiState: (scheduleAutoSave: Boolean) -> Unit,
+    private val lensProfileRepository: LensProfileRepository? = null
 ) {
     private var caAnalysisJob: Job? = null
+    private var lensMatchJob: Job? = null
+    private var lensSearchJob: Job? = null
+
+    fun refreshLensProfileMatch(force: Boolean = false) {
+        val repo = lensProfileRepository ?: return
+        val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return
+        val uriKey = uiState.value.uriString
+        if (!force && uiState.value.lensProfileState.matchResolvedForUri == uriKey) return
+
+        lensMatchJob?.cancel()
+        uiState.update {
+            it.copy(lensProfileState = it.lensProfileState.copy(isLoadingMatch = true))
+        }
+        lensMatchJob = scope.launch {
+            val summary = repo.getSummary()
+            val camInfo = ready.descriptor.rawCameraInfo
+            val aspect = ready.descriptor.width.toFloat() /
+                ready.descriptor.height.coerceAtLeast(1).toFloat()
+            val query = LensMatchQuery(
+                cameraMake = camInfo?.make,
+                cameraModel = camInfo?.model,
+                lensModel = camInfo?.lens,
+                focalLengthMm = camInfo?.focalLengthMm,
+                apertureFNumber = camInfo?.apertureFNumber,
+                imageAspect = aspect
+            )
+            val result = repo.matchForPhoto(query, ready.descriptor.dngMetadata?.lensProfile)
+            uiState.update {
+                it.copy(
+                    lensProfileState = it.lensProfileState.copy(
+                        isLoadingMatch = false,
+                        matchResolvedForUri = uriKey,
+                        databaseSummary = summary,
+                        autoMatchedLens = result.bestMatch?.lens,
+                        autoMatchCandidates = result.candidates
+                    )
+                )
+            }
+        }
+    }
+
+    fun openLensProfilePicker() {
+        val initialQuery = (uiState.value.canvasState as? EditorCanvasState.Ready)
+            ?.descriptor?.rawCameraInfo?.lens.orEmpty()
+        uiState.update {
+            it.copy(
+                lensProfileState = it.lensProfileState.copy(
+                    isPickerOpen = true,
+                    pickerQuery = initialQuery
+                )
+            )
+        }
+        refreshLensProfileMatch(force = false)
+        searchLensProfiles(initialQuery)
+    }
+
+    fun dismissLensProfilePicker() {
+        lensSearchJob?.cancel()
+        uiState.update {
+            it.copy(
+                lensProfileState = it.lensProfileState.copy(
+                    isPickerOpen = false,
+                    isSearchingPicker = false
+                )
+            )
+        }
+    }
+
+    fun searchLensProfiles(query: String) {
+        val repo = lensProfileRepository ?: return
+        uiState.update {
+            it.copy(
+                lensProfileState = it.lensProfileState.copy(
+                    pickerQuery = query,
+                    isSearchingPicker = true
+                )
+            )
+        }
+        lensSearchJob?.cancel()
+        lensSearchJob = scope.launch {
+            val matches = repo.searchLenses(query = query, limit = 40)
+            uiState.update {
+                it.copy(
+                    lensProfileState = it.lensProfileState.copy(
+                        pickerResults = matches,
+                        isSearchingPicker = false
+                    )
+                )
+            }
+        }
+    }
+
+    fun selectLensProfile(entry: LensProfileEntry) {
+        val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return
+        val camInfo = ready.descriptor.rawCameraInfo
+        val aspect = ready.descriptor.width.toFloat() /
+            ready.descriptor.height.coerceAtLeast(1).toFloat()
+        val corr = entry.toOpticsCorrections(
+            focalLengthMm = camInfo?.focalLengthMm,
+            apertureFNumber = camInfo?.apertureFNumber,
+            imageAspect = aspect
+        )
+        applyOpticsProfileDelta(
+            enabled = true,
+            corrections = corr,
+            profileId = entry.id,
+            profileSource = entry.source,
+            profileLabel = entry.displayName,
+            actionLabel = "Apply Lens Profile"
+        )
+        dismissLensProfilePicker()
+        scope.launch {
+            effects.emit(
+                EditorEffect.ShowStringRes(
+                    R.string.editor_optics_lensfun_applied_msg,
+                    listOf(entry.displayName)
+                )
+            )
+        }
+    }
+
+    fun clearLensProfileSelection() {
+        applyOpticsProfileDelta(
+            enabled = false,
+            corrections = DngOpticsCorrections(),
+            profileId = "",
+            profileSource = LensProfileSource.NONE,
+            profileLabel = "",
+            actionLabel = "Clear Lens Profile"
+        )
+        dismissLensProfilePicker()
+        scope.launch {
+            effects.emit(EditorEffect.ShowStringRes(R.string.editor_optics_profile_cleared_msg))
+        }
+    }
+
+    fun importLensProfileXml(uri: Uri) {
+        val repo = lensProfileRepository ?: return
+        uiState.update {
+            it.copy(lensProfileState = it.lensProfileState.copy(isImportingXml = true))
+        }
+        scope.launch {
+            when (val res = repo.importXmlFromUri(uri)) {
+                is AppResult.Success -> {
+                    uiState.update {
+                        it.copy(lensProfileState = it.lensProfileState.copy(isImportingXml = false))
+                    }
+                    refreshLensProfileMatch(force = true)
+                    if (uiState.value.lensProfileState.isPickerOpen) {
+                        searchLensProfiles(uiState.value.lensProfileState.pickerQuery)
+                    }
+                    effects.emit(
+                        EditorEffect.ShowStringRes(
+                            R.string.editor_optics_import_success,
+                            listOf(res.data.lenses.size, res.data.sourceLabel)
+                        )
+                    )
+                }
+                is AppResult.Error -> {
+                    uiState.update {
+                        it.copy(lensProfileState = it.lensProfileState.copy(isImportingXml = false))
+                    }
+                    effects.emit(EditorEffect.ShowMessage(res.message))
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun removeImportedLensProfile(fileName: String) {
+        val repo = lensProfileRepository ?: return
+        scope.launch {
+            val removed = repo.removeImportedFile(fileName)
+            if (removed) {
+                refreshLensProfileMatch(force = true)
+                if (uiState.value.lensProfileState.isPickerOpen) {
+                    searchLensProfiles(uiState.value.lensProfileState.pickerQuery)
+                }
+                effects.emit(
+                    EditorEffect.ShowStringRes(
+                        R.string.editor_optics_import_removed,
+                        listOf(fileName)
+                    )
+                )
+            }
+        }
+    }
 
     fun toggleAutoChromaticAberration(enabled: Boolean) {
         if (!enabled) {
@@ -155,13 +353,86 @@ internal class EditorOpticsController(
         syncHistoryToUiState(true)
     }
 
-    fun toggleEmbeddedLensProfile(enabled: Boolean) {
+    /**
+     * Toggles the best available lens profile using the honest priority order:
+     * 1. Embedded DNG opcode (`WarpRectilinear` / `FixVignetteRadial`)
+     * 2. Previously selected Lensfun profile stored on the node (re-resolved by ID)
+     * 3. Auto-matched Lensfun profile (user-imported XML first, then bundled Lensfun DB)
+     */
+    fun toggleLensProfile(enabled: Boolean) {
         val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return
-        val profile = ready.descriptor.dngMetadata?.lensProfile
-        if (enabled && (profile == null || !profile.hasApplicableCorrections)) {
+        val dngProfile = ready.descriptor.dngMetadata?.lensProfile
+        val lensState = uiState.value.lensProfileState
+        val aspect = ready.descriptor.width.toFloat() /
+            ready.descriptor.height.coerceAtLeast(1).toFloat()
+        val camInfo = ready.descriptor.rawCameraInfo
+
+        if (!enabled) {
+            applyOpticsProfileDelta(
+                enabled = false,
+                corrections = DngOpticsCorrections(),
+                profileId = "",
+                profileSource = LensProfileSource.NONE,
+                profileLabel = "",
+                actionLabel = "Disable Lens Corrections"
+            )
+            scope.launch {
+                effects.emit(EditorEffect.ShowStringRes(R.string.editor_optics_profile_cleared_msg))
+            }
             return
         }
 
+        if (dngProfile?.hasApplicableCorrections == true) {
+            val corr = dngProfile.toOpticsCorrections(aspect)
+            applyOpticsProfileDelta(
+                enabled = true,
+                corrections = corr,
+                profileId = "embedded_dng",
+                profileSource = LensProfileSource.EMBEDDED_DNG,
+                profileLabel = "Embedded DNG opcode",
+                actionLabel = "Enable Lens Corrections"
+            )
+            scope.launch {
+                effects.emit(EditorEffect.ShowStringRes(R.string.editor_optics_profile_applied_msg))
+            }
+            return
+        }
+
+        val currentCa = historyManager.state().currentGraph.nodes
+            .firstOrNull { it.kind == EditNodeKind.CHROMATIC_ABERRATION }
+        val storedId = currentCa?.stringParam(EditGraph.PARAM_OPTICS_PROFILE_ID).orEmpty()
+
+        val matched = lensState.autoMatchedLens
+        if (matched != null && (storedId.isEmpty() || storedId == matched.id)) {
+            selectLensProfile(matched)
+            return
+        }
+        val repo = lensProfileRepository
+        if (repo != null && storedId.isNotEmpty()) {
+            scope.launch {
+                val found = repo.findById(storedId)
+                if (found != null) {
+                    selectLensProfile(found)
+                } else if (matched != null) {
+                    selectLensProfile(matched)
+                } else {
+                    openLensProfilePicker()
+                }
+            }
+            return
+        }
+        // No auto match yet -> open the searchable offline Lensfun picker
+        openLensProfilePicker()
+    }
+
+    private fun applyOpticsProfileDelta(
+        enabled: Boolean,
+        corrections: DngOpticsCorrections,
+        profileId: String,
+        profileSource: LensProfileSource,
+        profileLabel: String,
+        actionLabel: String
+    ) {
         val current = historyManager.state().currentGraph
         val (withCa, caId) = EditorGraphMutations.selectOrInsertToolNode(
             current,
@@ -173,17 +444,10 @@ internal class EditorOpticsController(
         val oldProfCaR = caNode.floatParam(EditGraph.PARAM_OPTICS_PROFILE_CA_R, 0f)
         val oldProfCaB = caNode.floatParam(EditGraph.PARAM_OPTICS_PROFILE_CA_B, 0f)
 
-        val aspect = ready.descriptor.width.toFloat() /
-            ready.descriptor.height.coerceAtLeast(1).toFloat()
-        val corr = if (enabled && profile != null) {
-            profile.toOpticsCorrections(aspect)
-        } else {
-            null
-        }
-        val newProfDist = corr?.lensDistortion ?: 0f
-        val newProfVig = corr?.vignetteAmount ?: 0f
-        val newProfCaR = corr?.redCyanShift ?: 0f
-        val newProfCaB = corr?.blueYellowShift ?: 0f
+        val newProfDist = if (enabled) corrections.lensDistortion else 0f
+        val newProfVig = if (enabled) corrections.vignetteAmount else 0f
+        val newProfCaR = if (enabled) corrections.redCyanShift else 0f
+        val newProfCaB = if (enabled) corrections.blueYellowShift else 0f
 
         var nextGraph = withCa.updateNode(caId) { node ->
             val curR = node.floatParam(EditGraph.PARAM_CA_RED_CYAN, 0f)
@@ -194,6 +458,12 @@ internal class EditorOpticsController(
                 put(EditGraph.PARAM_OPTICS_PROFILE_VIGNETTE, NodeParamValue.FloatValue(newProfVig))
                 put(EditGraph.PARAM_OPTICS_PROFILE_CA_R, NodeParamValue.FloatValue(newProfCaR))
                 put(EditGraph.PARAM_OPTICS_PROFILE_CA_B, NodeParamValue.FloatValue(newProfCaB))
+                put(EditGraph.PARAM_OPTICS_PROFILE_ID, NodeParamValue.StringValue(if (enabled) profileId else ""))
+                put(
+                    EditGraph.PARAM_OPTICS_PROFILE_SOURCE,
+                    NodeParamValue.StringValue(if (enabled) profileSource.code else LensProfileSource.NONE.code)
+                )
+                put(EditGraph.PARAM_OPTICS_PROFILE_LABEL, NodeParamValue.StringValue(if (enabled) profileLabel else ""))
                 put(
                     EditGraph.PARAM_CA_RED_CYAN,
                     NodeParamValue.FloatValue((curR - oldProfCaR + newProfCaR).coerceIn(-1f, 1f))
@@ -237,18 +507,8 @@ internal class EditorOpticsController(
             }
         }
 
-        historyManager.commit(
-            nextGraph,
-            actionLabel = if (enabled) "Enable Lens Corrections" else "Disable Lens Corrections"
-        )
+        historyManager.commit(nextGraph, actionLabel = actionLabel)
         syncHistoryToUiState(true)
-        scope.launch {
-            effects.emit(
-                EditorEffect.ShowMessage(
-                    if (enabled) "Embedded DNG lens profile applied" else "Embedded DNG lens profile turned off"
-                )
-            )
-        }
     }
 
     fun setLensDistortion(value: Float) {
@@ -327,6 +587,10 @@ internal class EditorOpticsController(
     fun cancelAnalysis() {
         caAnalysisJob?.cancel()
         caAnalysisJob = null
+        lensMatchJob?.cancel()
+        lensMatchJob = null
+        lensSearchJob?.cancel()
+        lensSearchJob = null
         uiState.update { it.copy(isAnalyzingChromaticAberration = false) }
     }
 }

@@ -602,6 +602,28 @@
     <string name="editor_optics_profile_applied_msg">Embedded DNG lens profile applied</string>
     <string name="editor_optics_profile_cleared_msg">Embedded DNG lens profile turned off</string>
     <string name="editor_optics_reset_msg">Optics reset</string>
+    <string name="editor_optics_profile_lensfun_bundled">Lensfun DB (CC BY-SA 3.0): %1$s</string>
+    <string name="editor_optics_profile_lensfun_user">Imported Lensfun XML: %1$s</string>
+    <string name="editor_optics_profile_match_bundled">Match found (Lensfun DB): %1$s</string>
+    <string name="editor_optics_profile_match_user">Match found (Imported XML): %1$s</string>
+    <string name="editor_optics_profile_matching">Matching lens metadata…</string>
+    <string name="editor_optics_profile_no_auto_match">No automatic lens match — pick manually or import XML</string>
+    <string name="editor_optics_db_ready_summary">Offline Lensfun DB ready (%1$d lenses, CC BY-SA 3.0)</string>
+    <string name="editor_optics_db_user_only_summary">Imported Lensfun XML ready (%1$d lenses)</string>
+    <string name="editor_optics_choose_lens">Choose Lens</string>
+    <string name="editor_optics_import_xml">Import XML</string>
+    <string name="editor_optics_remove_xml">Remove imported XML</string>
+    <string name="editor_optics_clear_profile">Clear</string>
+    <string name="editor_optics_picker_title">Select Lens Profile</string>
+    <string name="editor_optics_picker_search_hint">Search camera mount or lens (e.g. 24-70, Sony, Canon)</string>
+    <string name="editor_optics_picker_clear_search">Clear search</string>
+    <string name="editor_optics_picker_empty">No matching lenses found in the offline database.</string>
+    <string name="editor_optics_imported_files_label">Imported Lensfun XML files</string>
+    <string name="editor_optics_source_bundled_db">Lensfun DB</string>
+    <string name="editor_optics_source_user_xml">Imported XML</string>
+    <string name="editor_optics_lensfun_applied_msg">Applied lens profile: %1$s</string>
+    <string name="editor_optics_import_success">Imported %1$d lens profiles from %2$s</string>
+    <string name="editor_optics_import_removed">Removed imported XML: %1$s</string>
 
     <!-- Bottom navigation -->
     <string name="nav_home">Home</string>

@@ -603,6 +603,28 @@
     <string name="editor_optics_profile_applied_msg">एम्बेडेड DNG लेंस प्रोफ़ाइल लागू हुई</string>
     <string name="editor_optics_profile_cleared_msg">एम्बेडेड DNG लेंस प्रोफ़ाइल बंद हुई</string>
     <string name="editor_optics_reset_msg">ऑप्टिक्स रीसेट हुआ</string>
+    <string name="editor_optics_profile_lensfun_bundled">Lensfun DB (CC BY-SA 3.0): %1$s</string>
+    <string name="editor_optics_profile_lensfun_user">आयातित Lensfun XML: %1$s</string>
+    <string name="editor_optics_profile_match_bundled">मिलान मिला (Lensfun DB): %1$s</string>
+    <string name="editor_optics_profile_match_user">मिलान मिला (आयातित XML): %1$s</string>
+    <string name="editor_optics_profile_matching">लेंस मेटाडेटा का मिलान हो रहा है…</string>
+    <string name="editor_optics_profile_no_auto_match">ऑटो लेंस मिलान नहीं मिला — मैनुअली चुनें या XML आयात करें</string>
+    <string name="editor_optics_db_ready_summary">ऑफ़लाइन Lensfun DB तैयार (%1$d लेंस, CC BY-SA 3.0)</string>
+    <string name="editor_optics_db_user_only_summary">आयातित Lensfun XML तैयार (%1$d लेंस)</string>
+    <string name="editor_optics_choose_lens">लेंस चुनें</string>
+    <string name="editor_optics_import_xml">XML आयात करें</string>
+    <string name="editor_optics_remove_xml">आयातित XML हटाएँ</string>
+    <string name="editor_optics_clear_profile">हटाएँ</string>
+    <string name="editor_optics_picker_title">लेंस प्रोफ़ाइल चुनें</string>
+    <string name="editor_optics_picker_search_hint">माउंट या लेंस खोजें (जैसे 24-70, Sony, Canon)</string>
+    <string name="editor_optics_picker_clear_search">खोज साफ़ करें</string>
+    <string name="editor_optics_picker_empty">ऑफ़लाइन डेटाबेस में कोई मेल खाने वाला लेंस नहीं मिला।</string>
+    <string name="editor_optics_imported_files_label">आयातित Lensfun XML फ़ाइलें</string>
+    <string name="editor_optics_source_bundled_db">Lensfun DB</string>
+    <string name="editor_optics_source_user_xml">आयातित XML</string>
+    <string name="editor_optics_lensfun_applied_msg">लेंस प्रोफ़ाइल लागू हुई: %1$s</string>
+    <string name="editor_optics_import_success">%2$s से %1$d लेंस प्रोफ़ाइल आयात हुईं</string>
+    <string name="editor_optics_import_removed">आयातित XML हटाई गई: %1$s</string>
 
     <!-- Bottom navigation -->
     <string name="nav_home">होम</string>

@@ -35,5 +35,13 @@ This document lists bundled open-source models, datasets, libraries, and fonts i
   - **SHA-256:** `789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4`
   - **Integration:** Unmodified LibRaw source compiled into a separate dynamically linked shared library (`libraw.so`) with no GPL demosaic packs, loaded by PixelEdge's thin JNI wrapper (`libpixeledge_raw.so`). Enabled in CI builds with `-PenableLibRaw=true`; omitted cleanly when `-PenableLibRaw=false` (embedded preview fallback).
 
+## Bundled Lens Profile Database (`app/src/main/assets/lens_profiles/lensfun_db.xml.gz`)
+- **Source:** `https://github.com/lensfun/lensfun/tree/4305b30012fc9fff7fe167dafd140116837be698/data/db` (commit date `2026-12-21T11:30:23Z`, upstream `timestamp.txt`: `1577948414`).
+- **Contents:** Merged verbatim from all 56 official Lensfun database v2 XML files (52 mounts, 1,062 cameras, 1,583 lenses). No calibration values were modified.
+- **Size:** 527,425 bytes compressed (5,200,987 bytes uncompressed XML).
+- **SHA-256:** `afe583f1665377f292710b30a37dae31fc830dad082fb3820240515a13eb8d48`
+- **License:** Creative Commons Attribution-ShareAlike 3.0 Unported (**CC BY-SA 3.0**). Full text: `app/src/main/assets/licenses/lensfun_CC_BY_SA_3_0_LICENSE.txt`.
+- **Attribution:** Lensfun Project contributors (`https://lensfun.github.io/`) and the original open-source PTLens database by Tom Niemann. PixelEdge implements its own pure-Kotlin XML parser and does **not** link the LGPL-3.0 `liblensfun` C++ library.
+
 ## Bundled Fonts (`app/src/main/assets/licenses/font_*_LICENSE.txt`)
 Bebas Neue, DM Serif Display, Inter, JetBrains Mono, Lora, Noto Sans Devanagari, Oswald, Pacifico, Playfair Display, Space Grotesk — all licensed under **SIL Open Font License 1.1**.

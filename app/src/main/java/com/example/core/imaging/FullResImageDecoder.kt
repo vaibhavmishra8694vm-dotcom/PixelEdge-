@@ -21,6 +21,7 @@ import com.example.core.imaging.raw.HalfFloatCodec
 import com.example.core.imaging.raw.LibRawDecodedOutput
 import com.example.core.imaging.raw.LibRawDecoder
 import com.example.core.imaging.raw.LinearRgba16FBuffer
+import com.example.core.imaging.raw.RawCameraInfo
 import com.example.core.imaging.raw.RawColorMath
 import com.example.core.imaging.raw.RawDecodePath
 import com.example.core.imaging.raw.RawDecodeProgress
@@ -261,7 +262,8 @@ class FullResImageDecoder(
                     linear16F.height < parsedMeta.orientedCropHeight,
                 rawDecodePath = decodePath,
                 rawFallbackReason = null,
-                dngMetadata = parsedMeta
+                dngMetadata = parsedMeta,
+                rawCameraInfo = readCameraExifInfo(uri)
             )
             AppResult.Success(
                 DecodedPreviewImage(
@@ -472,7 +474,8 @@ class FullResImageDecoder(
             decodedHeight = bitmap.height,
             isSubsampledForPreview = isSubsampled,
             rawDecodePath = rawDecodePath,
-            rawFallbackReason = rawFallbackReason
+            rawFallbackReason = rawFallbackReason,
+            rawCameraInfo = readCameraExifInfo(uri)
         )
         return AppResult.Success(DecodedPreviewImage(bitmap = bitmap, descriptor = descriptor))
     }
@@ -526,7 +529,8 @@ class FullResImageDecoder(
             decodedHeight = orientedBitmap.height,
             isSubsampledForPreview = sampleSize > 1,
             rawDecodePath = rawDecodePath,
-            rawFallbackReason = rawFallbackReason
+            rawFallbackReason = rawFallbackReason,
+            rawCameraInfo = readCameraExifInfo(uri)
         )
         return AppResult.Success(DecodedPreviewImage(bitmap = orientedBitmap, descriptor = descriptor))
     }
@@ -616,4 +620,28 @@ class FullResImageDecoder(
             transferFunction = transfer
         )
     }
+
+    private fun readCameraExifInfo(uri: Uri): RawCameraInfo? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val exif = ExifInterface(stream)
+            val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }
+            val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
+            val lens = exif.getAttribute(ExifInterface.TAG_LENS_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
+            val focal = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0)
+                .takeIf { it.isFinite() && it > 0.0 }?.toFloat()
+            val fNum = exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0)
+                .takeIf { it.isFinite() && it > 0.0 }?.toFloat()
+            if (make == null && model == null && lens == null && focal == null && fNum == null) {
+                null
+            } else {
+                RawCameraInfo(
+                    make = make,
+                    model = model,
+                    lens = lens,
+                    focalLengthMm = focal,
+                    apertureFNumber = fNum
+                )
+            }
+        }
+    }.getOrNull()
 }

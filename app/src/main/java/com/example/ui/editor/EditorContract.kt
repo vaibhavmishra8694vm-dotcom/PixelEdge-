@@ -229,6 +229,7 @@ data class EditorUiState(
     val recoveryBanner: DraftRecoveryBannerState = DraftRecoveryBannerState(),
     val aiRestoreState: AiRestoreSessionState = AiRestoreSessionState(),
     val isAnalyzingChromaticAberration: Boolean = false,
+    val lensProfileState: LensProfileUiState = LensProfileUiState(),
     val rawDecodeProgress: RawDecodeProgress? = null,
     val gestureHintUseCount: Int = 0,
     val activeLayerId: String? = null,
@@ -287,6 +288,20 @@ data class EditorUiState(
         val COMMON_LAYER_MASK_HOST_NODE_ID = EditNodeId("__common_layer_mask_host__")
     }
 }
+
+data class LensProfileUiState(
+    val isLoadingMatch: Boolean = false,
+    val matchResolvedForUri: String? = null,
+    val databaseSummary: com.example.core.imaging.lens.LensDatabaseSummary =
+        com.example.core.imaging.lens.LensDatabaseSummary(),
+    val autoMatchedLens: com.example.core.imaging.lens.LensProfileEntry? = null,
+    val autoMatchCandidates: List<com.example.core.imaging.lens.LensMatchCandidate> = emptyList(),
+    val isPickerOpen: Boolean = false,
+    val pickerQuery: String = "",
+    val pickerResults: List<com.example.core.imaging.lens.LensProfileEntry> = emptyList(),
+    val isSearchingPicker: Boolean = false,
+    val isImportingXml: Boolean = false
+)
 
 sealed interface EditorEffect {
     data class ShowMessage(val message: String) : EditorEffect

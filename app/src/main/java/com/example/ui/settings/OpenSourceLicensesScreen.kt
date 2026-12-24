@@ -201,6 +201,13 @@ object OpenSourceLicenseCatalog {
             licenseBadge = "CDDL-1.0",
             category = LicenseCategory.LIBRARIES,
             assetPath = "licenses/libraw_CDDL_1_0_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
+            id = "lensfun_db_cc_by_sa_3",
+            title = "Lensfun Lens Database (1,583 lenses)",
+            licenseBadge = "CC BY-SA 3.0",
+            category = LicenseCategory.LIBRARIES,
+            assetPath = "licenses/lensfun_CC_BY_SA_3_0_LICENSE.txt"
         )
     )
 

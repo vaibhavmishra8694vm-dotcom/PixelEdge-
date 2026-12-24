@@ -173,6 +173,10 @@ fun EditorScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) viewModel.relinkCurrentProjectUri(uri) }
 
+    val importLensXmlLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.importLensProfileXml(uri) }
+
     val doubleExposurePhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -948,6 +952,9 @@ fun EditorScreen(
                     },
                     onRescanFaces = {
                         faceScanTrigger++
+                    },
+                    onImportLensXml = {
+                        importLensXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
                     }
                 )
             }

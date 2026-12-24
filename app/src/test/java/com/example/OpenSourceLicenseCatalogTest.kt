@@ -21,13 +21,13 @@ class OpenSourceLicenseCatalogTest {
     @Test
     fun catalogHasExpectedCountsAndUniqueIds() {
         val entries = OpenSourceLicenseCatalog.entries
-        assertEquals(18, entries.size)
-        assertEquals(18, entries.map { it.id }.toSet().size)
-        assertEquals(18, entries.map { it.assetPath }.toSet().size)
+        assertEquals(19, entries.size)
+        assertEquals(19, entries.map { it.id }.toSet().size)
+        assertEquals(19, entries.map { it.assetPath }.toSet().size)
 
         assertEquals(10, entries.count { it.category == LicenseCategory.FONTS })
         assertEquals(5, entries.count { it.category == LicenseCategory.ML_MODEL })
-        assertEquals(3, entries.count { it.category == LicenseCategory.LIBRARIES })
+        assertEquals(4, entries.count { it.category == LicenseCategory.LIBRARIES })
     }
 
     @Test
@@ -56,6 +56,7 @@ class OpenSourceLicenseCatalogTest {
                         content.contains("MIT License", ignoreCase = true) ||
                         content.contains("BSD 3-Clause License", ignoreCase = true) ||
                         content.contains("CC BY 4.0", ignoreCase = true) ||
+                        content.contains("CC BY-SA 3.0", ignoreCase = true) ||
                         content.contains("COMMON DEVELOPMENT AND DISTRIBUTION LICENSE", ignoreCase = true) ||
                         content.contains("CDDL-1.0", ignoreCase = true)
                     assertTrue(

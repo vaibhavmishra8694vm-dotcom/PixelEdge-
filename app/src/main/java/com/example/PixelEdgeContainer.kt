@@ -20,6 +20,7 @@ import com.example.core.imaging.FullResExportEngine
 import com.example.core.imaging.FullResImageDecoder
 import com.example.core.imaging.ImageDecoderContract
 import com.example.core.imaging.PyramidProxyGenerator
+import com.example.core.imaging.lens.LensProfileRepository
 import com.example.core.ml.AndroidMlDelegateDetector
 import com.example.core.ml.HardwareProfileInspector
 import com.example.core.storage.CacheDirectoryManager
@@ -148,6 +149,7 @@ class PixelEdgeContainer(appContext: Context) {
         thermalStatusProvider = thermalStatusProvider
     )
     val restoreDerivedAssetStore = RestoreDerivedAssetStore(appContext.cacheDir)
+    val lensProfileRepository = LensProfileRepository(appContext)
 
     private val _memoryPressureEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val memoryPressureEvents: SharedFlow<Int> = _memoryPressureEvents.asSharedFlow()

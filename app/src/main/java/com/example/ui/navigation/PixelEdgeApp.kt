@@ -272,7 +272,8 @@ fun PixelEdgeApp(
                             hardwareProfileInspector = container.hardwareProfileInspector,
                             aiRuntimeManager = container.aiRuntimeManager,
                             memoryPressureEvents = container.memoryPressureEvents,
-                            restoreDerivedAssetStore = container.restoreDerivedAssetStore
+                            restoreDerivedAssetStore = container.restoreDerivedAssetStore,
+                            lensProfileRepository = container.lensProfileRepository
                         )
                     )
                     EditorScreen(
