@@ -78,12 +78,49 @@ object EditorGestureEngine {
     const val MIN_ZOOM = 1f
     const val MAX_ZOOM = 6f
     const val DOUBLE_TAP_ZOOM = 2.5f
+    const val DEFAULT_AXIS_SLOP_DP = 28f
     const val DEFAULT_AXIS_SLOP_PX = 18f
     const val AXIS_DOMINANCE_RATIO = 1.15f
+    const val DEFAULT_VERTICAL_STEP_DP = 110f
     const val DEFAULT_VERTICAL_STEP_PX = 76f
-    const val HORIZONTAL_SWEEP_FRACTION = 0.82f
+    const val HORIZONTAL_SWEEP_FACTOR = 1.8f
+    const val HORIZONTAL_SWEEP_FRACTION = HORIZONTAL_SWEEP_FACTOR
     const val LONG_PRESS_COMPARE_DELAY_MS = 300L
     const val PARAM_KEY_OPACITY = "__node_opacity__"
+
+    /**
+     * Explicit single-finger gesture ownership check so Snapseed-style parameter swipes never
+     * intercept active overlay tools (brush painting, non-refine masking, healing, selective pins,
+     * crop handles, double exposure positioning, expand handles, text overlay, or portrait manual box).
+     */
+    fun canStartParameterSwipe(
+        isMaskEditingMode: Boolean,
+        activeMaskTool: com.example.core.imaging.MaskToolMode,
+        isLooksMode: Boolean,
+        interactionMode: EditorInteractionMode,
+        selectedNodeKind: EditNodeKind?,
+        activeToolId: StudioToolId? = null,
+        showCropFrameOverlay: Boolean = false,
+        hasPortraitManualRegion: Boolean = false
+    ): Boolean {
+        if (interactionMode != EditorInteractionMode.TUNE) return false
+        if (isMaskEditingMode) {
+            return activeMaskTool == com.example.core.imaging.MaskToolMode.REFINE
+        }
+        if (isLooksMode) return true
+        return when (selectedNodeKind) {
+            EditNodeKind.BRUSH_ADJUST,
+            EditNodeKind.HEAL_RETOUCH,
+            EditNodeKind.SELECTIVE_POINTS,
+            EditNodeKind.DOUBLE_EXPOSURE,
+            EditNodeKind.CANVAS_EXPAND,
+            EditNodeKind.TEXT_OVERLAY -> false
+            EditNodeKind.CROP_TRANSFORM ->
+                activeToolId == StudioToolId.PERSPECTIVE || !showCropFrameOverlay
+            EditNodeKind.PORTRAIT_RETOUCH -> !hasPortraitManualRegion
+            else -> true
+        }
+    }
 
     /**
      * Returns true only when a stationary 1-finger hold on the canvas will not conflict with
@@ -1059,6 +1096,24 @@ object EditorGestureEngine {
         )
     }
 
+    /**
+     * Computes parameter index directly from the gesture start index and total vertical drag delta
+     * (truncating toward zero and clamping to valid bounds) to prevent frame-by-frame drift.
+     */
+    fun selectIndexFromTotalDelta(
+        startIndex: Int,
+        paramCount: Int,
+        totalDyPx: Float,
+        stepThresholdPx: Float
+    ): Int {
+        if (paramCount <= 1 || !stepThresholdPx.isFinite() || stepThresholdPx <= 1f || !totalDyPx.isFinite()) {
+            return 0.coerceAtMost((paramCount - 1).coerceAtLeast(0))
+        }
+        val safeStart = startIndex.coerceIn(0, paramCount - 1)
+        val steps = (totalDyPx / stepThresholdPx).toInt()
+        return (safeStart + steps).coerceIn(0, paramCount - 1)
+    }
+
     fun effectiveHorizontalSweepCanvasWidth(
         canvasWidthPx: Float,
         maxReferenceWidthPx: Float
@@ -1073,7 +1128,7 @@ object EditorGestureEngine {
         totalDxPx: Float,
         canvasWidthPx: Float,
         spec: AdjustableParamSpec,
-        sweepFraction: Float = HORIZONTAL_SWEEP_FRACTION
+        sweepFraction: Float = HORIZONTAL_SWEEP_FACTOR
     ): Float {
         val effectiveWidth = (canvasWidthPx * sweepFraction).coerceAtLeast(180f)
         val normalizedDelta = totalDxPx / effectiveWidth

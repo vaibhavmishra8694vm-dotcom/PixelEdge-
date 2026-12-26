@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -38,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,8 @@ fun EditorToolActionBar(
     onOpenMaskOptions: () -> Unit,
     onOpenSimpleLayers: () -> Unit,
     onApply: () -> Unit,
+    paramIndex: Int = 0,
+    paramCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -117,32 +121,68 @@ fun EditorToolActionBar(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = activeSpec.label,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, studioColors.overlayBorder.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = onResetParam
-                                )
-                                .semantics { contentDescription = resetDesc }
-                                .testTag("editor_tool_param_value_reset")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = formattedValue,
-                                style = MonoBadgeStyle,
-                                color = colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                text = activeSpec.label,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                color = colorScheme.onSurface,
+                                maxLines = 1
                             )
+                            if (paramCount > 1) {
+                                Text(
+                                    text = "${paramIndex + 1}/$paramCount",
+                                    style = MonoBadgeStyle,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, studioColors.overlayBorder.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = onResetParam
+                                    )
+                                    .semantics { contentDescription = resetDesc }
+                                    .testTag("editor_tool_param_value_reset")
+                            ) {
+                                Text(
+                                    text = formattedValue,
+                                    style = MonoBadgeStyle,
+                                    color = if (!EditorGestureEngine.isNearDefault(activeSpec, currentValue)) {
+                                        colorScheme.primary
+                                    } else {
+                                        colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onResetParam,
+                                enabled = !EditorGestureEngine.isNearDefault(activeSpec, currentValue),
+                                modifier = Modifier.testTag("editor_tool_param_reset_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.RestartAlt,
+                                    contentDescription = resetDesc,
+                                    tint = if (!EditorGestureEngine.isNearDefault(activeSpec, currentValue)) {
+                                        colorScheme.onSurfaceVariant
+                                    } else {
+                                        colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                     Slider(
@@ -156,6 +196,10 @@ fun EditorToolActionBar(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .semantics {
+                                contentDescription = activeSpec.label
+                                stateDescription = formattedValue
+                            }
                             .testTag("editor_tool_param_slider")
                     )
                 }

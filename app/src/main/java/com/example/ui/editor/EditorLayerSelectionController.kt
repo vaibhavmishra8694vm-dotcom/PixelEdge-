@@ -1,6 +1,7 @@
 package com.example.ui.editor
 
 import com.example.core.graph.BlendMode
+import com.example.core.graph.EditGraph
 import com.example.core.graph.EditGraphHistoryManager
 import com.example.core.graph.EditLayer
 import com.example.core.graph.EditNodeId
@@ -32,6 +33,31 @@ internal class EditorLayerSelectionController(
     private val onGestureUsed: () -> Unit = {},
     private val onResetOptics: () -> Unit = {}
 ) {
+    private var preToolSessionGraph: EditGraph? = null
+    private var preToolSessionLabel: String? = null
+
+    fun beginToolSession(label: String? = null) {
+        val currentGraph = historyManager.state().currentGraph
+        preToolSessionGraph = currentGraph
+        preToolSessionLabel = label
+    }
+
+    fun applyToolSession() {
+        preToolSessionGraph = null
+        preToolSessionLabel = null
+    }
+
+    fun cancelToolSession() {
+        val snapshot = preToolSessionGraph ?: return
+        val label = preToolSessionLabel ?: "Tool"
+        preToolSessionGraph = null
+        preToolSessionLabel = null
+        val currentGraph = historyManager.state().currentGraph
+        if (currentGraph != snapshot) {
+            historyManager.commit(snapshot, actionLabel = "Cancel $label")
+            syncHistoryToUiState(true)
+        }
+    }
 
     fun selectNode(nodeId: EditNodeId) {
         val currentState = uiState.value
@@ -92,6 +118,8 @@ internal class EditorLayerSelectionController(
             return
         }
         val currentGraph = historyManager.state().currentGraph
+        preToolSessionGraph = currentGraph
+        preToolSessionLabel = kind.displayName
         val (nextGraph, targetId) = EditorGraphMutations.selectOrInsertToolNode(
             graph = currentGraph,
             kind = kind,

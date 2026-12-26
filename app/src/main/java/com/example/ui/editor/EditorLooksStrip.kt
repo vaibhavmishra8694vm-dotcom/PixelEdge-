@@ -412,21 +412,24 @@ private fun LookNeutralCard(
         color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
         modifier = Modifier
-            .width(88.dp)
+            .width(92.dp)
+            .height(118.dp)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("look_card_neutral")
     ) {
         Column(
-            modifier = Modifier.padding(6.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(64.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         Brush.linearGradient(
@@ -450,12 +453,14 @@ private fun LookNeutralCard(
             Text(
                 text = stringResource(R.string.editor_looks_none),
                 style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     lineHeight = 13.sp
                 ),
                 color = if (isSelected) accent else colorScheme.onSurface,
                 textAlign = TextAlign.Center,
-                maxLines = 2
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = stringResource(R.string.editor_look_raw_tag),
@@ -488,6 +493,7 @@ private fun LookPresetCard(
         border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
         modifier = Modifier
             .width(108.dp)
+            .height(118.dp)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
@@ -499,10 +505,10 @@ private fun LookPresetCard(
             )
             .testTag("look_card_${look.id}")
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -513,7 +519,7 @@ private fun LookPresetCard(
                         photoBitmap = photoBitmap,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(64.dp)
                     )
                     if (isFavorite && onManageCustom != null) {
                         Box(
@@ -537,12 +543,14 @@ private fun LookPresetCard(
                 Text(
                     text = look.name,
                     style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         lineHeight = 13.sp
                     ),
                     color = colorScheme.onSurface,
                     textAlign = TextAlign.Center,
-                    maxLines = 2
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (look.isBuiltIn) {

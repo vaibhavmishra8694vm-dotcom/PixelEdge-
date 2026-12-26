@@ -91,6 +91,7 @@ import com.example.core.imaging.CurveChannel
 import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoSpecStyle
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -113,6 +114,7 @@ fun EditorFloatingTopBar(
     showCurveMiniGraph: Boolean = false,
     isZoomed: Boolean = false,
     hasCopiedEdits: Boolean = false,
+    activeContextTitle: String? = null,
     onNavigateBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -195,7 +197,19 @@ fun EditorFloatingTopBar(
                             tint = if (historyState.canRedo) onSurface else disabledTint
                         )
                     }
-                    if (draftSaveStatus == DraftAutoSaveStatus.PENDING ||
+                    if (!activeContextTitle.isNullOrBlank()) {
+                        Text(
+                            text = activeContextTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(start = 4.dp, end = 6.dp)
+                                .weight(1f, fill = false)
+                                .testTag("editor_active_context_title")
+                        )
+                    } else if (draftSaveStatus == DraftAutoSaveStatus.PENDING ||
                         draftSaveStatus == DraftAutoSaveStatus.SAVED
                     ) {
                         Surface(
@@ -790,7 +804,7 @@ fun EditorFloatingParamPill(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = spec.label,
+                        text = spec.label.uppercase(Locale.US),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colorScheme.onSurface,
                         maxLines = 1,
@@ -831,30 +845,46 @@ fun EditorFloatingParamPill(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(10.dp)
             ) {
-                val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                val trackH = 3.dp.toPx().coerceAtLeast(2f)
+                val trackTop = (size.height - trackH) / 2f
+                val centerY = size.height / 2f
+                val dotRadius = 4.2.dp.toPx().coerceAtMost(size.height / 2f)
+                val usableW = (size.width - dotRadius * 2f).coerceAtLeast(1f)
+                val trackRadius = CornerRadius(trackH / 2f, trackH / 2f)
                 drawRoundRect(
                     color = colorScheme.surfaceContainerHighest,
-                    topLeft = Offset.Zero,
-                    size = size,
+                    topLeft = Offset(dotRadius, trackTop),
+                    size = Size(usableW, trackH),
                     cornerRadius = trackRadius
                 )
-                val startX = min(normDefault, normValue) * size.width
-                val endX = max(normDefault, normValue) * size.width
+                val anchorX = dotRadius + normDefault * usableW
+                val valueX = dotRadius + normValue * usableW
+                val startX = min(anchorX, valueX)
+                val endX = max(anchorX, valueX)
                 if (endX - startX > 1f) {
                     drawRoundRect(
                         color = accent,
-                        topLeft = Offset(startX, 0f),
-                        size = Size(endX - startX, size.height),
+                        topLeft = Offset(startX, trackTop),
+                        size = Size(endX - startX, trackH),
                         cornerRadius = trackRadius
                     )
                 }
-                val anchorX = normDefault * size.width
                 drawCircle(
-                    color = colorScheme.onSurface,
-                    radius = size.height * 0.72f,
-                    center = Offset(anchorX, size.height / 2f)
+                    color = colorScheme.onSurface.copy(alpha = 0.65f),
+                    radius = 2.dp.toPx(),
+                    center = Offset(anchorX, centerY)
+                )
+                drawCircle(
+                    color = studioColors.overlaySurfaceElevated,
+                    radius = dotRadius,
+                    center = Offset(valueX, centerY)
+                )
+                drawCircle(
+                    color = if (isModified) accent else colorScheme.onSurface,
+                    radius = (dotRadius - 1.2.dp.toPx()).coerceAtLeast(1.5f),
+                    center = Offset(valueX, centerY)
                 )
             }
         }
@@ -990,7 +1020,7 @@ fun EditorFloatingLookPill(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = lookName,
+                    text = lookName.uppercase(Locale.US),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colorScheme.onSurface,
                     maxLines = 1,
@@ -1024,27 +1054,43 @@ fun EditorFloatingLookPill(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(10.dp)
             ) {
-                val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                val trackH = 3.dp.toPx().coerceAtLeast(2f)
+                val trackTop = (size.height - trackH) / 2f
+                val centerY = size.height / 2f
+                val dotRadius = 4.2.dp.toPx().coerceAtMost(size.height / 2f)
+                val usableW = (size.width - dotRadius * 2f).coerceAtLeast(1f)
+                val trackRadius = CornerRadius(trackH / 2f, trackH / 2f)
                 drawRoundRect(
                     color = colorScheme.surfaceContainerHighest,
-                    topLeft = Offset.Zero,
-                    size = size,
+                    topLeft = Offset(dotRadius, trackTop),
+                    size = Size(usableW, trackH),
                     cornerRadius = trackRadius
                 )
-                val fillW = (normPos * size.width).coerceAtLeast(1f)
+                val valueX = dotRadius + normPos * usableW
+                val fillW = (valueX - dotRadius).coerceAtLeast(1f)
                 drawRoundRect(
                     color = accent,
-                    topLeft = Offset.Zero,
-                    size = Size(fillW, size.height),
+                    topLeft = Offset(dotRadius, trackTop),
+                    size = Size(fillW, trackH),
                     cornerRadius = trackRadius
                 )
-                val anchorX = normDefault * size.width
+                val anchorX = dotRadius + normDefault * usableW
                 drawCircle(
-                    color = colorScheme.onSurface,
-                    radius = size.height * 0.72f,
-                    center = Offset(anchorX, size.height / 2f)
+                    color = colorScheme.onSurface.copy(alpha = 0.65f),
+                    radius = 2.dp.toPx(),
+                    center = Offset(anchorX, centerY)
+                )
+                drawCircle(
+                    color = studioColors.overlaySurfaceElevated,
+                    radius = dotRadius,
+                    center = Offset(valueX, centerY)
+                )
+                drawCircle(
+                    color = accent,
+                    radius = (dotRadius - 1.2.dp.toPx()).coerceAtLeast(1.5f),
+                    center = Offset(valueX, centerY)
                 )
             }
         }

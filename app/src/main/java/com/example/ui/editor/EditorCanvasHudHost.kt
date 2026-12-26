@@ -3,6 +3,8 @@ package com.example.ui.editor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,13 +56,15 @@ internal fun BoxScope.EditorTopStatusHud(
     selectedNode: EditNode?,
     activeSpec: AdjustableParamSpec?,
     isMaskRefineSwipeMode: Boolean,
-    viewModel: EditorViewModel
+    viewModel: EditorViewModel,
+    showActiveParamHud: Boolean = false
 ) {
-    Box(
+    Column(
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (uiState.aiRestoreState.isRunning) {
             Surface(
@@ -246,12 +250,22 @@ internal fun BoxScope.EditorTopStatusHud(
                 }
             }
         }
+        if (showActiveParamHud) {
+            EditorActiveParamHudBar(
+                uiState = uiState,
+                currentGraph = currentGraph,
+                selectedNode = selectedNode,
+                activeSpec = activeSpec,
+                isMaskRefineSwipeMode = isMaskRefineSwipeMode,
+                viewModel = viewModel
+            )
+        }
     }
 }
 
 /**
- * Active parameter/look readout rendered cleanly ABOVE the photo (never overlapping the image)
- * whenever the user is dragging or recently changed a parameter.
+ * Active parameter/look readout overlaid inside the top of the stable photo canvas Box
+ * whenever the user is dragging or recently changed a parameter (never shifting canvas bounds).
  */
 @Composable
 internal fun EditorActiveParamHudBar(
@@ -273,8 +287,8 @@ internal fun EditorActiveParamHudBar(
 
     AnimatedVisibility(
         visible = showLookPill || showParamPill,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn() + scaleIn(initialScale = 0.94f),
+        exit = fadeOut() + scaleOut(targetScale = 0.96f),
         modifier = modifier.fillMaxWidth()
     ) {
         Box(
@@ -487,6 +501,14 @@ internal fun BoxScope.EditorFloatingBottomControls(
         verticalArrangement = Arrangement.Bottom,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        if (!uiState.activeSheet.isDockedPanel() && !uiState.isLooksMode) {
+            EditorGestureHintBar(
+                uiState = uiState,
+                selectedNode = selectedNode,
+                isHealNodeSelected = isHealNodeSelected,
+                isSelectiveNodeSelected = isSelectiveNodeSelected
+            )
+        }
         if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.CURVE) {
             AnimatedVisibility(
                 visible = uiState.showCurveMiniGraph && !uiState.gestureOverlay.isDragging,

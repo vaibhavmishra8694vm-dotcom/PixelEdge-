@@ -149,13 +149,15 @@ fun EditorSelectiveOverlay(
                     var totalDx = 0f
                     var totalDy = 0f
                     var axisLock = GestureAxisLock.NONE
-                    var verticalAccumDy = 0f
+                    var dragStartParamIndex = 0
                     var liveParamIndex = 0
                     var dragStartValue = 0f
                     var dragStartDx = 0f
+                    var dragStartDy = 0f
                     var lastAppliedValue = 0f
                     var lockedSpec: AdjustableParamSpec? = null
                     var pinDragged = false
+                    var gestureActive = false
                     var lastDragTimeMs = SystemClock.uptimeMillis()
 
                     // 1) Resize handle on currently selected pin
@@ -203,6 +205,7 @@ fun EditorSelectiveOverlay(
                         firstDown.consume()
                     }
 
+                    try {
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
@@ -218,8 +221,10 @@ fun EditorSelectiveOverlay(
                             if (!isMultiTouch) {
                                 isMultiTouch = true
                                 isResizingRadius = false
-                                if (axisLock != GestureAxisLock.NONE) {
+                                if (gestureActive) {
                                     axisLock = GestureAxisLock.NONE
+                                    lockedSpec = null
+                                    gestureActive = false
                                     latestOnGestureEnded.value()
                                 }
                                 action = SelectiveTouchAction.NONE
@@ -318,8 +323,8 @@ fun EditorSelectiveOverlay(
                                     )
                                     if (nextLock != GestureAxisLock.NONE && paramSpecs.isNotEmpty()) {
                                         axisLock = nextLock
-                                        liveParamIndex = curState.selectedParamIndex.coerceIn(0, paramSpecs.lastIndex)
-                                        verticalAccumDy = 0f
+                                        dragStartParamIndex = curState.selectedParamIndex.coerceIn(0, paramSpecs.lastIndex)
+                                        liveParamIndex = dragStartParamIndex
                                         val spec = paramSpecs[liveParamIndex]
                                         lockedSpec = spec
                                         dragStartValue = EditorGestureEngine.readParamValue(
@@ -330,23 +335,23 @@ fun EditorSelectiveOverlay(
                                         )
                                         lastAppliedValue = dragStartValue
                                         dragStartDx = totalDx
+                                        dragStartDy = totalDy
+                                        gestureActive = true
                                         latestOnGestureStarted.value(axisLock)
                                     }
                                     change.consume()
                                 } else {
                                     when (axisLock) {
                                         GestureAxisLock.VERTICAL_SELECT -> {
-                                            verticalAccumDy += delta.y
-                                            val step = EditorGestureEngine.stepVerticalSelection(
-                                                currentIndex = liveParamIndex,
+                                            val nextIndex = EditorGestureEngine.selectIndexFromTotalDelta(
+                                                startIndex = dragStartParamIndex,
                                                 paramCount = paramSpecs.size,
-                                                accumulatedDyPx = verticalAccumDy,
+                                                totalDyPx = totalDy - dragStartDy,
                                                 stepThresholdPx = verticalStepPx
                                             )
-                                            verticalAccumDy = step.remainingDyPx
-                                            if (step.stepped) {
-                                                liveParamIndex = step.newIndex
-                                                latestOnSelectParamIndex.value(step.newIndex)
+                                            if (nextIndex != liveParamIndex) {
+                                                liveParamIndex = nextIndex
+                                                latestOnSelectParamIndex.value(nextIndex)
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
                                             change.consume()
@@ -357,7 +362,8 @@ fun EditorSelectiveOverlay(
                                                 startValue = dragStartValue,
                                                 totalDxPx = totalDx - dragStartDx,
                                                 canvasWidthPx = curW,
-                                                spec = spec
+                                                spec = spec,
+                                                sweepFraction = EditorGestureEngine.HORIZONTAL_SWEEP_FACTOR
                                             )
                                             if (EditorGestureEngine.crossedDefaultValue(lastAppliedValue, nextVal, spec)) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -377,7 +383,10 @@ fun EditorSelectiveOverlay(
                     }
 
                     isResizingRadius = false
-                    if (axisLock != GestureAxisLock.NONE) {
+                    if (gestureActive) {
+                        gestureActive = false
+                        axisLock = GestureAxisLock.NONE
+                        lockedSpec = null
                         latestOnGestureEnded.value()
                     } else if (!isMultiTouch &&
                         action == SelectiveTouchAction.CANDIDATE_TAP_OR_SWIPE &&
@@ -397,6 +406,15 @@ fun EditorSelectiveOverlay(
                         if (tapUv != null) {
                             latestOnAddPoint.value(tapUv.first, tapUv.second)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    } finally {
+                        isResizingRadius = false
+                        if (gestureActive) {
+                            gestureActive = false
+                            axisLock = GestureAxisLock.NONE
+                            lockedSpec = null
+                            latestOnGestureEnded.value()
                         }
                     }
                 }

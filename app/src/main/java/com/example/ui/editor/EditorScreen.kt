@@ -6,8 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -348,10 +346,10 @@ fun EditorScreen(
     val latestState = rememberUpdatedState(uiState)
     val latestCanvasSize = rememberUpdatedState(canvasSize)
 
-    val axisSlopPx = with(density) { 10.dp.toPx() }
-    val verticalStepPx = with(density) { 38.dp.toPx() }
+    val axisSlopPx = with(density) { EditorGestureEngine.DEFAULT_AXIS_SLOP_DP.dp.toPx() }
+    val verticalStepPx = with(density) { EditorGestureEngine.DEFAULT_VERTICAL_STEP_DP.dp.toPx() }
     val doubleTapSlopPx = with(density) { 48.dp.toPx() }
-    val maxHorizontalSweepWidthPx = with(density) { 520.dp.toPx() }
+    val maxHorizontalSweepWidthPx = 0f
 
     val activeLayerCount = currentGraph.nodes.count { it.isEnabled }
     val showActiveToolStripBar = readyState != null &&
@@ -364,6 +362,16 @@ fun EditorScreen(
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
         uiState.aiRestoreState.activeDelegateBadge != "CLASSIC" &&
         uiState.aiRestoreState.activeDelegateBadge != "DSP"
+    val activeToolDescriptor = remember(uiState.activeToolId) {
+        StudioToolCatalog.allCatalogEntries.firstOrNull { it.id == uiState.activeToolId }
+    }
+    val activeContextTitle = when {
+        uiState.isMaskEditingMode -> stringResource(R.string.editor_tool_action_mask)
+        uiState.isLooksMode -> stringResource(R.string.editor_tab_styles)
+        showActiveToolStripBar && activeToolDescriptor != null -> stringResource(activeToolDescriptor.labelRes)
+        showActiveToolStripBar && selectedNode != null -> selectedNode.label
+        else -> null
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -390,6 +398,7 @@ fun EditorScreen(
                 showCurveMiniGraph = uiState.showCurveMiniGraph,
                 isZoomed = uiState.viewport.isZoomed,
                 hasCopiedEdits = uiState.editClipboard != null,
+                activeContextTitle = activeContextTitle,
                 onNavigateBack = navigateBackWithFlush,
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
@@ -412,22 +421,10 @@ fun EditorScreen(
                 onResetViewport = viewModel::resetViewport
             )
 
-            if (readyState != null && !(showActiveToolStripBar && activeSpec != null)) {
-                EditorActiveParamHudBar(
-                    uiState = uiState,
-                    currentGraph = currentGraph,
-                    selectedNode = selectedNode,
-                    activeSpec = activeSpec,
-                    isMaskRefineSwipeMode = isMaskRefineSwipeMode,
-                    viewModel = viewModel
-                )
-            }
-
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .animateContentSize(animationSpec = tween(200))
             ) {
                 when (val state = uiState.canvasState) {
             EditorCanvasState.Loading -> {
@@ -912,7 +909,8 @@ fun EditorScreen(
                     selectedNode = selectedNode,
                     activeSpec = activeSpec,
                     isMaskRefineSwipeMode = isMaskRefineSwipeMode,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    showActiveParamHud = !(showActiveToolStripBar && activeSpec != null)
                 )
 
                 EditorCenterSelectorOverlay(
@@ -969,15 +967,6 @@ fun EditorScreen(
             }
 
             if (readyState != null) {
-                if (!uiState.activeSheet.isDockedPanel() && !uiState.isLooksMode) {
-                    EditorGestureHintBar(
-                        uiState = uiState,
-                        selectedNode = selectedNode,
-                        isHealNodeSelected = isHealNodeSelected,
-                        isSelectiveNodeSelected = isSelectiveNodeSelected
-                    )
-                }
-
                 val activeCommonLayer = uiState.activeLayer
                 if (activeCommonLayer != null && !uiState.isEditingCommonLayerMask) {
                     ActiveLayerIndicatorBar(
@@ -1000,9 +989,12 @@ fun EditorScreen(
                         selectedSelectivePointIndex = uiState.selectedSelectivePointIndex,
                         activeMaskComponent = activeToolMaskComponent,
                         maskCount = toolMaskComponents.size,
+                        paramIndex = safeParamIndex,
+                        paramCount = activeParams.size,
                         onParamValueChange = viewModel::applyActiveParameterValue,
                         onResetParam = viewModel::resetActiveParameter,
                         onCancel = {
+                            viewModel.cancelToolSession()
                             showSimpleLayersSheet = false
                             showMaskOptionsSheet = false
                             showToolControlsBar = false
@@ -1017,6 +1009,7 @@ fun EditorScreen(
                             showSimpleLayersSheet = true
                         },
                         onApply = {
+                            viewModel.applyToolSession()
                             showSimpleLayersSheet = false
                             showMaskOptionsSheet = false
                             showToolControlsBar = false

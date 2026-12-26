@@ -82,6 +82,18 @@ enum class GestureAxisLock {
     HORIZONTAL_ADJUST
 }
 
+enum class ParameterGestureMode {
+    UNDECIDED,
+    PARAMETER_SELECTION,
+    VALUE_ADJUSTMENT
+}
+
+fun GestureAxisLock.toParameterGestureMode(): ParameterGestureMode = when (this) {
+    GestureAxisLock.NONE -> ParameterGestureMode.UNDECIDED
+    GestureAxisLock.VERTICAL_SELECT -> ParameterGestureMode.PARAMETER_SELECTION
+    GestureAxisLock.HORIZONTAL_ADJUST -> ParameterGestureMode.VALUE_ADJUSTMENT
+}
+
 /**
  * Persisted viewport zoom and pan offset (in canvas pixels) for the studio preview canvas.
  */

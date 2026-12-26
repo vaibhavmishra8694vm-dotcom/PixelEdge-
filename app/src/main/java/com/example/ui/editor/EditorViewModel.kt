@@ -370,6 +370,9 @@ class EditorViewModel(
     fun selectNode(nodeId: EditNodeId) = layerController.selectNode(nodeId)
     fun selectToolFromHub(kind: EditNodeKind) = layerController.selectToolFromHub(kind)
     fun selectToolById(toolId: StudioToolId) = layerController.selectToolById(toolId)
+    fun beginToolSession(label: String? = null) = layerController.beginToolSession(label)
+    fun applyToolSession() = layerController.applyToolSession()
+    fun cancelToolSession() = layerController.cancelToolSession()
     fun selectStylePreset(styleId: String) {
         val state = _uiState.value
         val nodeId = state.selectedNodeId ?: return

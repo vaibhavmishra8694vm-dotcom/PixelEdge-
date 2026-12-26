@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -86,6 +87,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -865,43 +867,55 @@ fun EditorToolHubSheet(
                 )
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 8.dp),
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
             ) {
-                items(filteredTools, key = { it.id.name }) { tool ->
-                    val isGlobalBlocked = activeLayerId != null && EditLayer.isGlobalOnly(tool.kind)
-                    val existingNode = if (isGlobalBlocked) null else graph.findNodeOnLayer(tool.kind, activeLayerId)
-                    val isActive = !isGlobalBlocked && (
-                        if (activeToolId != null) {
-                            activeToolId == tool.id && selectedNode?.layerId == activeLayerId
-                        } else {
-                            selectedNode?.kind == tool.kind && selectedNode.layerId == activeLayerId
-                        }
-                        )
-                    val isEdited = existingNode != null &&
-                        EditorGestureEngine.isNodeEdited(existingNode)
-                    ToolHubGridTile(
-                        tool = tool,
-                        isActive = isActive,
-                        isEdited = isEdited,
-                        hasMask = existingNode?.hasAnyMask == true,
-                        isGlobalBlocked = isGlobalBlocked,
-                        showClassicFilterHint = tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel,
-                        onClick = {
-                            if (isGlobalBlocked) {
-                                onGlobalOnlyBlocked()
+                val columnCount = when {
+                    maxWidth >= 700.dp -> 6
+                    maxWidth >= 480.dp -> 5
+                    else -> 4
+                }
+                val approxTileWidth = (maxWidth - 8.dp * (columnCount - 1)) / columnCount
+                val showSubtitle = approxTileWidth >= 108.dp
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columnCount),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(filteredTools, key = { it.id.name }) { tool ->
+                        val isGlobalBlocked = activeLayerId != null && EditLayer.isGlobalOnly(tool.kind)
+                        val existingNode = if (isGlobalBlocked) null else graph.findNodeOnLayer(tool.kind, activeLayerId)
+                        val isActive = !isGlobalBlocked && (
+                            if (activeToolId != null) {
+                                activeToolId == tool.id && selectedNode?.layerId == activeLayerId
                             } else {
-                                onSelectToolById(tool.id)
-                                onDismiss()
+                                selectedNode?.kind == tool.kind && selectedNode.layerId == activeLayerId
                             }
-                        }
-                    )
+                            )
+                        val isEdited = existingNode != null &&
+                            EditorGestureEngine.isNodeEdited(existingNode)
+                        ToolHubGridTile(
+                            tool = tool,
+                            isActive = isActive,
+                            isEdited = isEdited,
+                            hasMask = existingNode?.hasAnyMask == true,
+                            isGlobalBlocked = isGlobalBlocked,
+                            showClassicFilterHint = tool.kind == EditNodeKind.AI_RESTORE && !hasAiModel,
+                            showSubtitle = showSubtitle,
+                            onClick = {
+                                if (isGlobalBlocked) {
+                                    onGlobalOnlyBlocked()
+                                } else {
+                                    onSelectToolById(tool.id)
+                                    onDismiss()
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -916,6 +930,7 @@ private fun ToolHubGridTile(
     hasMask: Boolean,
     isGlobalBlocked: Boolean = false,
     showClassicFilterHint: Boolean = false,
+    showSubtitle: Boolean = false,
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -976,6 +991,19 @@ private fun ToolHubGridTile(
                     textAlign = TextAlign.Center,
                     softWrap = true
                 )
+                if (showSubtitle && tool.subtitle.isNotBlank()) {
+                    Text(
+                        text = tool.subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp
+                        ),
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (showClassicFilterHint) {
                     Text(
                         text = stringResource(R.string.editor_ai_restore_classic_short),

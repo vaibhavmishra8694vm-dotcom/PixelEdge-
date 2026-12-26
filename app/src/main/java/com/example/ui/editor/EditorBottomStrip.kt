@@ -546,7 +546,7 @@ private fun StylesHorizontalStrip(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
+                    .height(104.dp)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -560,9 +560,11 @@ private fun StylesHorizontalStrip(
         } else {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
             ) {
                 item(key = "strip_look_original") {
                     val isSelected = activeLook == null
@@ -571,21 +573,24 @@ private fun StylesHorizontalStrip(
                         color = if (isSelected) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
                         modifier = Modifier
-                            .width(78.dp)
+                            .width(80.dp)
+                            .height(104.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onClearLook)
                             .testTag("strip_look_original")
                     ) {
                         Column(
-                            modifier = Modifier.padding(5.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .height(64.dp)
                                     .clip(RoundedCornerShape(7.dp))
                                     .background(
                                         Brush.linearGradient(
@@ -609,13 +614,14 @@ private fun StylesHorizontalStrip(
                             Text(
                                 text = stringResource(R.string.editor_looks_none),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 12.5.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                                 ),
                                 color = if (isSelected) accent else colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -630,6 +636,7 @@ private fun StylesHorizontalStrip(
                         border = BorderStroke(1.dp, if (isSelected) accent else colorScheme.outlineVariant),
                         modifier = Modifier
                             .width(88.dp)
+                            .height(104.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
                             .combinedClickable(
@@ -641,10 +648,10 @@ private fun StylesHorizontalStrip(
                             )
                             .testTag("strip_look_${look.id}")
                     ) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxSize()
                                     .padding(5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -654,18 +661,19 @@ private fun StylesHorizontalStrip(
                                     photoBitmap = photoBitmap,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .height(64.dp)
                                 )
                                 Text(
                                     text = look.name,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp,
+                                        fontSize = 11.sp,
+                                        lineHeight = 12.5.sp,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                                     ),
                                     color = if (isSelected) accent else colorScheme.onSurface,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (isFavorite) {
@@ -697,7 +705,7 @@ private fun StylesHorizontalStrip(
                         border = BorderStroke(1.dp, colorScheme.outlineVariant),
                         modifier = Modifier
                             .width(80.dp)
-                            .height(82.dp)
+                            .height(104.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onSaveCurrentLook)
@@ -717,13 +725,14 @@ private fun StylesHorizontalStrip(
                             Text(
                                 text = stringResource(R.string.editor_looks_save_current),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 12.5.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -735,8 +744,8 @@ private fun StylesHorizontalStrip(
                         color = colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, colorScheme.outlineVariant),
                         modifier = Modifier
-                            .width(76.dp)
-                            .height(82.dp)
+                            .width(78.dp)
+                            .height(104.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onOpenFullStyles)
@@ -756,13 +765,14 @@ private fun StylesHorizontalStrip(
                             Text(
                                 text = stringResource(R.string.editor_strip_styles_more),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 12.5.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
