@@ -57,6 +57,19 @@ class GlShaderProgram private constructor(
         if (loc >= 0) GLES30.glUniformMatrix3fv(loc, 1, false, columnMajor3x3, 0)
     }
 
+    internal val isReleased: Boolean
+        get() = released
+
+    /**
+     * Drops the cached uniform locations and marks this wrapper unusable after EGL context loss
+     * without calling `glDeleteProgram`, because the old program ID may already belong to a new
+     * program in the recreated context.
+     */
+    fun invalidate() {
+        released = true
+        uniformLocations.clear()
+    }
+
     fun release() {
         if (released) return
         released = true

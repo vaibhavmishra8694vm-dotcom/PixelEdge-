@@ -65,6 +65,25 @@ internal class GlCurveLutTexture {
         return textureId
     }
 
+    /**
+     * Forgets the cached LUT texture ID and fingerprint after EGL context loss without calling
+     * `glDeleteTextures`.
+     */
+    fun invalidate() {
+        textureId = 0
+        lastFingerprint = Long.MIN_VALUE
+        uploadedHalfFloat = false
+        scratchFloatBuffer = null
+        scratchByteBuffer = null
+        scratchBytes = null
+    }
+
+    internal val currentTextureIdForTest: Int
+        get() = textureId
+
+    internal val lastFingerprintForTest: Long
+        get() = lastFingerprint
+
     fun release() {
         if (textureId != 0) {
             GLES30.glDeleteTextures(1, intArrayOf(textureId), 0)

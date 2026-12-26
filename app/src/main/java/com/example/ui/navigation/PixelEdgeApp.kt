@@ -2,8 +2,11 @@ package com.example.ui.navigation
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -17,11 +20,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailDefaults
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -40,6 +53,7 @@ import com.example.PixelEdgeContainer
 import com.example.R
 import com.example.ui.editor.EditorScreen
 import com.example.ui.editor.EditorViewModel
+import com.example.ui.editor.EditorWindowLayout
 import com.example.ui.exports.ExportedPhotoViewerScreen
 import com.example.ui.exports.ExportsViewModel
 import com.example.ui.exports.PixelEdgeExportsScreen
@@ -49,7 +63,11 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.settings.OpenSourceLicensesScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
+import com.example.ui.welcome.WelcomeWizardPolicy
+import com.example.ui.welcome.WelcomeWizardScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 private data class TopLevelTab(
     val route: String,
@@ -87,10 +105,23 @@ private val TOP_LEVEL_TABS = listOf(
 fun PixelEdgeApp(
     container: PixelEdgeContainer,
     incomingExternalUriFlow: StateFlow<Uri?>,
+    launchedWithExternalPhotoFlow: StateFlow<Boolean> = MutableStateFlow(false),
     onConsumeExternalUri: () -> Unit
 ) {
     val navController = rememberNavController()
     val pendingExternalUri by incomingExternalUriFlow.collectAsStateWithLifecycle()
+    val launchedWithExternalPhoto by launchedWithExternalPhotoFlow.collectAsStateWithLifecycle()
+    val loadedSettings by container.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null)
+    val coroutineScope = rememberCoroutineScope()
+    var dismissedFirstRunWelcome by rememberSaveable { mutableStateOf(false) }
+
+    val showFirstRunWizard = WelcomeWizardPolicy.shouldShowFirstRunWizard(
+        welcomeSeen = loadedSettings?.welcomeSeen,
+        launchedWithExternalPhoto = launchedWithExternalPhoto,
+        dismissedThisSession = dismissedFirstRunWelcome
+    )
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val currentRoute = currentDestination?.route
@@ -138,49 +169,106 @@ fun PixelEdgeApp(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.testTag("main_bottom_navigation_bar")
-                ) {
-                    TOP_LEVEL_TABS.forEach { tab ->
-                        val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                        val label = stringResource(tab.labelRes)
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { navigateToTopLevelTab(tab.route) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = label
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = label,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag(tab.testTag)
-                        )
+    if (showFirstRunWizard) {
+        WelcomeWizardScreen(
+            isReplay = false,
+            onComplete = {
+                dismissedFirstRunWelcome = true
+                coroutineScope.launch {
+                    container.settingsRepository.setWelcomeSeen(true)
+                }
+            }
+        )
+        return
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = EditorWindowLayout.shouldUseNavigationRail(maxWidth.value)
+        val navRailDesc = stringResource(R.string.nav_rail_content_desc)
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (showBottomBar && !useNavigationRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.testTag("main_bottom_navigation_bar")
+                    ) {
+                        TOP_LEVEL_TABS.forEach { tab ->
+                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                            val label = stringResource(tab.labelRes)
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToTopLevelTab(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
                     }
                 }
             }
-        }
-    ) { outerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(outerPadding)
-                .consumeWindowInsets(outerPadding)
-        ) {
-            NavHost(
+        ) { outerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(outerPadding)
+                    .consumeWindowInsets(outerPadding)
+            ) {
+                if (showBottomBar && useNavigationRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        windowInsets = NavigationRailDefaults.windowInsets,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .semantics { contentDescription = navRailDesc }
+                            .testTag("main_navigation_rail")
+                    ) {
+                        TOP_LEVEL_TABS.forEach { tab ->
+                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                            val label = stringResource(tab.labelRes)
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateToTopLevelTab(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    NavHost(
                 navController = navController,
                 startDestination = PixelEdgeNavPolicy.START_ROUTE
             ) {
@@ -306,6 +394,24 @@ fun PixelEdgeApp(
                         onNavigateBack = { navController.popBackStack() },
                         onOpenLicenses = {
                             navController.navigate(PixelEdgeRoutes.ROUTE_OPEN_SOURCE_LICENSES)
+                        },
+                        onOpenTips = {
+                            navController.navigate(PixelEdgeRoutes.ROUTE_TIPS)
+                        }
+                    )
+                }
+
+                composable(route = PixelEdgeRoutes.ROUTE_TIPS) {
+                    WelcomeWizardScreen(
+                        isReplay = true,
+                        onComplete = {
+                            coroutineScope.launch {
+                                container.settingsRepository.setWelcomeSeen(true)
+                            }
+                            navController.popBackStack()
+                        },
+                        onNavigateBackFromFirstPage = {
+                            navController.popBackStack()
                         }
                     )
                 }
@@ -314,6 +420,8 @@ fun PixelEdgeApp(
                     OpenSourceLicensesScreen(
                         onNavigateBack = { navController.popBackStack() }
                     )
+                }
+            }
                 }
             }
         }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +46,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +74,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Docked Edit Stack & Layers panel showing every non-destructive EditNode in evaluation order,
- * with enable/bypass switches, layer opacity, delete layer, blend modes, reorder controls,
- * selective mask stack management (via [NodeMasksSection]), and .pxe recipe export/import.
+ * Docked Edits panel listing only applied tools (including hidden ones so they can be re-enabled)
+ * in real processing order, separate from the common Layers strip and per-tool mask sheet.
+ * Each row supports show/hide, edit again with saved values, and delete (or reset for the sole
+ * remaining node — never a silent no-op). Revert all asks for confirmation and is undoable.
  */
 @Composable
 fun EditorLayersSheet(
@@ -79,6 +86,7 @@ fun EditorLayersSheet(
     selectedNode: EditNode?,
     showBeforeOriginal: Boolean,
     onSelectNode: (EditNodeId) -> Unit,
+    onEditNode: (EditNodeId) -> Unit = onSelectNode,
     onToggleNodeEnabled: (EditNodeId) -> Unit,
     onAdjustNodeOpacity: (EditNodeId, Float) -> Unit,
     onRemoveNode: (EditNodeId) -> Unit,
@@ -106,7 +114,50 @@ fun EditorLayersSheet(
 ) {
     if (!visible) return
 
-    val activeLayerCount = graph.nodes.count { it.isEnabled }
+    val appliedNodes = remember(graph) { EditorAppliedEditsPolicy.appliedNodes(graph) }
+    val appliedIdSet = remember(appliedNodes) { appliedNodes.mapTo(mutableSetOf()) { it.id } }
+    val activeSelectedApplied = selectedNode?.takeIf { it.id in appliedIdSet }
+    var showRevertConfirmDialog by remember { mutableStateOf(false) }
+
+    val deleteOrReset: (EditNodeId) -> Unit = { nodeId ->
+        if (graph.nodes.size > 1) {
+            onRemoveNode(nodeId)
+        } else {
+            onResetNode(nodeId)
+        }
+    }
+    val deleteIsResetOnly = graph.nodes.size <= 1
+
+    if (showRevertConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showRevertConfirmDialog = false },
+            title = { Text(stringResource(R.string.editor_edits_revert_confirm_title)) },
+            text = { Text(stringResource(R.string.editor_edits_revert_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRevertConfirmDialog = false
+                        onResetAll()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("editor_revert_all_confirm")
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_edits_revert_confirm_action),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRevertConfirmDialog = false },
+                    modifier = Modifier.testTag("editor_revert_all_cancel")
+                ) {
+                    Text(stringResource(R.string.editor_tool_action_cancel))
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -126,12 +177,12 @@ fun EditorLayersSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.editor_layers_title),
+                    text = stringResource(R.string.editor_edits_title),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = stringResource(R.string.editor_layers_active_count, activeLayerCount),
+                    text = stringResource(R.string.editor_edits_applied_count, appliedNodes.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -150,92 +201,115 @@ fun EditorLayersSheet(
         }
 
         val orderedLayers = graph.sortedLayers()
-        if (orderedLayers.isEmpty()) {
+        if (appliedNodes.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_edits_empty_state")
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_edits_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
+                )
+            }
+        } else if (orderedLayers.isEmpty()) {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 96.dp, max = 180.dp)
+                    .heightIn(min = 64.dp, max = 210.dp)
             ) {
-                itemsIndexed(graph.nodes, key = { _, node -> node.id.value }) { index, node ->
+                itemsIndexed(appliedNodes, key = { _, node -> node.id.value }) { _, node ->
+                    val rawIdx = graph.indexOfNode(node.id)
                     val isSelected = selectedNode?.id == node.id
                     val isEdited = EditorGestureEngine.isNodeEdited(node)
                     val maskStack = node.effectiveMaskStack()
                     val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
                     LayerStackRow(
-                        index = index,
-                        totalCount = graph.nodes.size,
+                        index = rawIdx,
                         node = node,
                         isSelected = isSelected,
                         isEdited = isEdited,
                         maskLabel = maskLabel,
+                        deleteIsResetOnly = deleteIsResetOnly,
                         onSelect = { onSelectNode(node.id) },
-                        onToggleEnabled = { onToggleNodeEnabled(node.id) },
-                        onMoveUp = { onMoveNode(node.id, -1) },
-                        onMoveDown = { onMoveNode(node.id, 1) }
+                        onEdit = { onEditNode(node.id) },
+                        onDelete = { deleteOrReset(node.id) },
+                        onToggleEnabled = { onToggleNodeEnabled(node.id) }
                     )
                 }
             }
         } else {
-            val baseNodes = graph.nodesForLayer(null)
+            val baseNodes = graph.nodesForLayer(null).filter { it.id in appliedIdSet }
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 96.dp, max = 210.dp)
+                    .heightIn(min = 64.dp, max = 220.dp)
             ) {
-                item(key = "group_header_photo") {
-                    Text(
-                        text = stringResource(R.string.editor_common_layer_stack_photo_header),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                    )
-                }
-                itemsIndexed(baseNodes, key = { _, node -> "base_${node.id.value}" }) { _, node ->
-                    val rawIdx = graph.indexOfNode(node.id)
-                    val maskStack = node.effectiveMaskStack()
-                    val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
-                    LayerStackRow(
-                        index = rawIdx,
-                        totalCount = graph.nodes.size,
-                        node = node,
-                        isSelected = selectedNode?.id == node.id,
-                        isEdited = EditorGestureEngine.isNodeEdited(node),
-                        maskLabel = maskLabel,
-                        onSelect = { onSelectNode(node.id) },
-                        onToggleEnabled = { onToggleNodeEnabled(node.id) },
-                        onMoveUp = { onMoveNode(node.id, -1) },
-                        onMoveDown = { onMoveNode(node.id, 1) }
-                    )
-                }
-                orderedLayers.forEach { layer ->
-                    val layerNodes = graph.nodesForLayer(layer.id)
-                    item(key = "group_header_${layer.id}") {
-                        CommonLayerGroupHeader(layer = layer, nodeCount = layerNodes.size)
+                if (baseNodes.isNotEmpty()) {
+                    item(key = "group_header_photo") {
+                        Text(
+                            text = stringResource(R.string.editor_common_layer_stack_photo_header),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                        )
                     }
-                    itemsIndexed(layerNodes, key = { _, node -> "${layer.id}_${node.id.value}" }) { _, node ->
+                    itemsIndexed(baseNodes, key = { _, node -> "base_${node.id.value}" }) { _, node ->
                         val rawIdx = graph.indexOfNode(node.id)
                         val maskStack = node.effectiveMaskStack()
                         val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
                         LayerStackRow(
                             index = rawIdx,
-                            totalCount = graph.nodes.size,
                             node = node,
                             isSelected = selectedNode?.id == node.id,
                             isEdited = EditorGestureEngine.isNodeEdited(node),
                             maskLabel = maskLabel,
+                            deleteIsResetOnly = deleteIsResetOnly,
                             onSelect = { onSelectNode(node.id) },
-                            onToggleEnabled = { onToggleNodeEnabled(node.id) },
-                            onMoveUp = { onMoveNode(node.id, -1) },
-                            onMoveDown = { onMoveNode(node.id, 1) }
+                            onEdit = { onEditNode(node.id) },
+                            onDelete = { deleteOrReset(node.id) },
+                            onToggleEnabled = { onToggleNodeEnabled(node.id) }
                         )
+                    }
+                }
+                orderedLayers.forEach { layer ->
+                    val layerNodes = graph.nodesForLayer(layer.id).filter { it.id in appliedIdSet }
+                    if (layerNodes.isNotEmpty()) {
+                        item(key = "group_header_${layer.id}") {
+                            CommonLayerGroupHeader(layer = layer, nodeCount = layerNodes.size)
+                        }
+                        itemsIndexed(layerNodes, key = { _, node -> "${layer.id}_${node.id.value}" }) { _, node ->
+                            val rawIdx = graph.indexOfNode(node.id)
+                            val maskStack = node.effectiveMaskStack()
+                            val maskLabel = if (maskStack != null && !maskStack.isEmpty) maskStack.summaryLabel() else null
+                            LayerStackRow(
+                                index = rawIdx,
+                                node = node,
+                                isSelected = selectedNode?.id == node.id,
+                                isEdited = EditorGestureEngine.isNodeEdited(node),
+                                maskLabel = maskLabel,
+                                deleteIsResetOnly = deleteIsResetOnly,
+                                onSelect = { onSelectNode(node.id) },
+                                onEdit = { onEditNode(node.id) },
+                                onDelete = { deleteOrReset(node.id) },
+                                onToggleEnabled = { onToggleNodeEnabled(node.id) }
+                            )
+                        }
                     }
                 }
             }
         }
 
-            if (selectedNode != null) {
+            if (activeSelectedApplied != null) {
+                val selectedNode = activeSelectedApplied
+                val rawIdx = graph.indexOfNode(selectedNode.id)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -251,24 +325,48 @@ fun EditorLayersSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onMoveNode(selectedNode.id, -1) },
+                            enabled = rawIdx > 0,
+                            modifier = Modifier.testTag("layer_move_up_${selectedNode.id.value}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = stringResource(R.string.editor_node_move_earlier),
+                                tint = if (rawIdx > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveNode(selectedNode.id, 1) },
+                            enabled = rawIdx >= 0 && rawIdx < graph.nodes.size - 1,
+                            modifier = Modifier.testTag("layer_move_down_${selectedNode.id.value}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = stringResource(R.string.editor_node_move_later),
+                                tint = if (rawIdx >= 0 && rawIdx < graph.nodes.size - 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         TextButton(
                             onClick = { onResetNode(selectedNode.id) },
                             modifier = Modifier.testTag("editor_node_reset_button")
                         ) {
                             Text(stringResource(R.string.editor_reset_node))
                         }
-                        if (graph.nodes.size > 1) {
-                            IconButton(
-                                onClick = { onRemoveNode(selectedNode.id) },
-                                modifier = Modifier.testTag("editor_node_delete_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = stringResource(R.string.editor_layers_delete_node),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        IconButton(
+                            onClick = { deleteOrReset(selectedNode.id) },
+                            modifier = Modifier.testTag("editor_node_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(
+                                    if (deleteIsResetOnly) R.string.editor_reset_node else R.string.editor_layers_delete_node
+                                ),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -428,17 +526,15 @@ fun EditorLayersSheet(
                     Text(stringResource(R.string.editor_before_after), maxLines = 1)
                 }
                 OutlinedButton(
-                    onClick = {
-                        onResetAll()
-                        onDismiss()
-                    },
+                    onClick = { showRevertConfirmDialog = true },
+                    enabled = appliedNodes.isNotEmpty(),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("editor_reset_all_button")
                 ) {
                     Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.size(6.dp))
-                    Text(stringResource(R.string.editor_reset_all), maxLines = 1)
+                    Text(stringResource(R.string.editor_edits_revert_all), maxLines = 1)
                 }
             }
 
@@ -449,15 +545,15 @@ fun EditorLayersSheet(
 @Composable
 private fun LayerStackRow(
     index: Int,
-    totalCount: Int,
     node: EditNode,
     isSelected: Boolean,
     isEdited: Boolean,
     maskLabel: String?,
+    deleteIsResetOnly: Boolean,
     onSelect: () -> Unit,
-    onToggleEnabled: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onToggleEnabled: () -> Unit
 ) {
     val studioColors = LocalStudioColors.current
     Surface(
@@ -474,9 +570,9 @@ private fun LayerStackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Switch(
                 checked = node.isEnabled,
@@ -527,26 +623,26 @@ private fun LayerStackRow(
                 )
             }
             IconButton(
-                onClick = onMoveUp,
-                enabled = index > 0,
-                modifier = Modifier.testTag("layer_move_up_${node.id.value}")
+                onClick = onEdit,
+                modifier = Modifier.testTag("layer_edit_${node.id.value}")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = stringResource(R.string.editor_node_move_earlier),
-                    tint = if (index > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = stringResource(R.string.editor_edits_edit_tool, node.label),
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(
-                onClick = onMoveDown,
-                enabled = index < totalCount - 1,
-                modifier = Modifier.testTag("layer_move_down_${node.id.value}")
+                onClick = onDelete,
+                modifier = Modifier.testTag("layer_delete_${node.id.value}")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ArrowDownward,
-                    contentDescription = stringResource(R.string.editor_node_move_later),
-                    tint = if (index < totalCount - 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = stringResource(
+                        if (deleteIsResetOnly) R.string.editor_reset_node else R.string.editor_layers_delete_node
+                    ),
+                    tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(18.dp)
                 )
             }

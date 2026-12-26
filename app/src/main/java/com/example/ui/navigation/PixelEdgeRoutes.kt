@@ -8,6 +8,7 @@ object PixelEdgeRoutes {
     const val ROUTE_PIXELEDGE = "pixeledge"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_OPEN_SOURCE_LICENSES = "open_source_licenses"
+    const val ROUTE_TIPS = "tips"
     const val ARG_PHOTO_URI = "uri"
     const val ROUTE_EDITOR_PATTERN = "editor?$ARG_PHOTO_URI={$ARG_PHOTO_URI}"
     const val ROUTE_EXPORT_VIEWER_PATTERN = "export_viewer?$ARG_PHOTO_URI={$ARG_PHOTO_URI}"

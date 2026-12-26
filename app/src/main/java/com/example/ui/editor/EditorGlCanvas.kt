@@ -165,6 +165,14 @@ fun EditorGlCanvas(
     val latestBitmap = rememberUpdatedState(bitmap)
     val latestTransform = rememberUpdatedState(colorTransform)
     val latestLinear = rememberUpdatedState(linearRgba16F)
+    val latestGraph = rememberUpdatedState(editGraph)
+    val latestShowBefore = rememberUpdatedState(showBeforeOriginal)
+    val latestApplyCrop = rememberUpdatedState(applyCropWindow)
+    val latestMaskNodeId = rememberUpdatedState(maskOverlayNodeId)
+    val latestMaskLayerId = rememberUpdatedState(maskOverlayLayerId)
+    val latestShowMaskOverlay = rememberUpdatedState(showMaskOverlay)
+    val latestScale = rememberUpdatedState(scale)
+    val latestOffset = rememberUpdatedState(offset)
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         glSurfaceViewRef?.let { view ->
@@ -172,6 +180,19 @@ fun EditorGlCanvas(
             if (!curBitmap.isRecycled) {
                 renderer.setSourceImage(curBitmap, latestTransform.value, latestLinear.value)
             }
+            renderer.setEditGraph(
+                graph = latestGraph.value,
+                showBeforeOriginal = latestShowBefore.value,
+                applyCropWindow = latestApplyCrop.value,
+                maskOverlayNodeId = latestMaskNodeId.value,
+                maskOverlayLayerId = latestMaskLayerId.value,
+                showMaskOverlay = latestShowMaskOverlay.value
+            )
+            renderer.updateViewportTransform(
+                scale = latestScale.value,
+                panPixelsX = latestOffset.value.x,
+                panPixelsY = latestOffset.value.y
+            )
             view.onResume()
             view.requestRender()
         }

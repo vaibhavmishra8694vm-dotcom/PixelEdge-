@@ -936,86 +936,81 @@ private fun ToolHubGridTile(
     val colorScheme = MaterialTheme.colorScheme
     val studioColors = LocalStudioColors.current
     val accent = colorScheme.primary
-    val bgColor = if (isActive) accent.copy(alpha = 0.16f) else colorScheme.surfaceContainer
-    val borderColor = if (isActive) accent else colorScheme.outlineVariant
+    val itemTint = if (isActive) accent else colorScheme.onSurface
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (isGlobalBlocked) 0.42f else 1f)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 10.dp)
             .testTag("tool_hub_item_${tool.id.name.lowercase(Locale.US)}")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 10.dp)
+        if (isActive || isEdited || hasMask) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 2.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isActive -> accent
+                            hasMask -> studioColors.maskCyan
+                            else -> accent
+                        }
+                    )
+            )
+        }
+        val displayTitle = stringResource(tool.labelRes)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (isEdited || hasMask) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 2.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (hasMask) studioColors.maskCyan else accent
-                        )
+            Icon(
+                imageVector = iconForToolId(tool.id),
+                contentDescription = displayTitle,
+                tint = itemTint,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    lineHeight = 12.5.sp,
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = itemTint,
+                textAlign = TextAlign.Center,
+                softWrap = true
+            )
+            if (showSubtitle && tool.subtitle.isNotBlank()) {
+                Text(
+                    text = tool.subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp
+                    ),
+                    color = colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            val displayTitle = stringResource(tool.labelRes)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = iconForToolId(tool.id),
-                    contentDescription = displayTitle,
-                    tint = if (isActive) accent else colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
+            if (showClassicFilterHint) {
                 Text(
-                    text = displayTitle,
+                    text = stringResource(R.string.editor_ai_restore_classic_short),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.5.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                        fontSize = 9.sp,
+                        lineHeight = 10.5.sp
                     ),
-                    color = colorScheme.onSurface,
+                    color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     softWrap = true
                 )
-                if (showSubtitle && tool.subtitle.isNotBlank()) {
-                    Text(
-                        text = tool.subtitle,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.5.sp,
-                            lineHeight = 11.sp
-                        ),
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (showClassicFilterHint) {
-                    Text(
-                        text = stringResource(R.string.editor_ai_restore_classic_short),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            lineHeight = 10.5.sp
-                        ),
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        softWrap = true
-                    )
-                }
             }
         }
     }

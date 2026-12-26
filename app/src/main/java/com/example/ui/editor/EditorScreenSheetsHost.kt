@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
+import com.example.core.graph.EditNodeId
 import com.example.core.imaging.StudioLookPreset
 import com.example.ui.gallery.ExifInspectorBottomSheet
 
@@ -77,6 +78,7 @@ internal fun EditorDockedPanelHost(
     onLassoClearDraft: () -> Unit = {},
     onCustomizeStrip: (() -> Unit)? = null,
     onOpenImportLookCode: () -> Unit = {},
+    onEditNodeFromLayers: (EditNodeId) -> Unit = viewModel::selectNode,
     modifier: Modifier = Modifier
 ) {
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
@@ -187,6 +189,7 @@ internal fun EditorDockedPanelHost(
                         selectedNode = selectedNode,
                         showBeforeOriginal = uiState.historyState.showBeforeOriginal,
                         onSelectNode = viewModel::selectNode,
+                        onEditNode = onEditNodeFromLayers,
                         onToggleNodeEnabled = viewModel::toggleNodeEnabled,
                         onAdjustNodeOpacity = viewModel::adjustNodeOpacity,
                         onRemoveNode = viewModel::removeLayerNode,

@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -67,6 +69,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,6 +86,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.graph.DraftRecoverySource
 import com.example.core.graph.EditHistoryState
@@ -115,6 +119,9 @@ fun EditorFloatingTopBar(
     isZoomed: Boolean = false,
     hasCopiedEdits: Boolean = false,
     activeContextTitle: String? = null,
+    showToolLayersButton: Boolean = false,
+    toolMaskCount: Int = 0,
+    onOpenToolLayers: () -> Unit = {},
     onNavigateBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -239,6 +246,49 @@ fun EditorFloatingTopBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
+                        }
+                    }
+                    if (showToolLayersButton) {
+                        val toolLayersDesc = if (toolMaskCount > 0) {
+                            stringResource(R.string.editor_top_tool_layers_count_desc, toolMaskCount)
+                        } else {
+                            stringResource(R.string.editor_top_tool_layers_desc)
+                        }
+                        IconButton(
+                            onClick = onOpenToolLayers,
+                            modifier = Modifier.testTag("editor_top_tool_layers_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Layers,
+                                    contentDescription = toolLayersDesc,
+                                    tint = if (toolMaskCount > 0) colorScheme.primary else onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                if (toolMaskCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 6.dp, y = (-5).dp)
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.primary)
+                                            .testTag("editor_top_tool_layers_badge"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (toolMaskCount > 9) "9+" else toolMaskCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                lineHeight = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = colorScheme.onPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -36,6 +36,7 @@ class EditGraphHistoryManager(
     private var current: EditGraph = initialGraph
     private var showOriginal: Boolean = initialShowBeforeOriginal
     private var lastAction: String = "Initial"
+    private var coalesceBroken: Boolean = false
 
     fun state(): EditHistoryState = EditHistoryState(
         currentGraph = current,
@@ -49,9 +50,20 @@ class EditGraphHistoryManager(
     )
 
     /**
+     * Marks the end of a continuous drag or interaction session so the next commit starts
+     * a fresh undo entry even if it edits the same parameter with the same action label.
+     * Calling this before starting a new drag or after gesture end/cancel, parameter switch,
+     * or tool switch keeps coalescing strictly within a single drag.
+     */
+    fun endCoalesceSession() {
+        coalesceBroken = true
+    }
+
+    /**
      * Commits a new immutable graph revision onto the unlimited undo stack and clears redo branch.
      * Passing [coalesceSameAction] merges rapid consecutive slider drags with the same [actionLabel]
-     * without polluting the undo stack with intermediate drag frames.
+     * without polluting the undo stack with intermediate drag frames, unless [endCoalesceSession]
+     * was called since the previous commit.
      */
     fun commit(
         newGraph: EditGraph,
@@ -66,11 +78,13 @@ class EditGraphHistoryManager(
             return state()
         }
         val shouldCoalesce = coalesceSameAction &&
+            !coalesceBroken &&
             undoStack.isNotEmpty() &&
             lastAction == actionLabel
         if (!shouldCoalesce) {
             undoStack.addLast(HistoryEntry(graph = current, actionLabel = lastAction))
         }
+        coalesceBroken = false
         redoStack.clear()
         current = newGraph
         showOriginal = false
@@ -83,6 +97,7 @@ class EditGraphHistoryManager(
         redoStack.addLast(HistoryEntry(graph = current, actionLabel = lastAction))
         current = previous.graph
         lastAction = previous.actionLabel
+        coalesceBroken = true
         return state()
     }
 
@@ -91,6 +106,7 @@ class EditGraphHistoryManager(
         undoStack.addLast(HistoryEntry(graph = current, actionLabel = lastAction))
         current = next.graph
         lastAction = next.actionLabel
+        coalesceBroken = true
         return state()
     }
 
@@ -176,6 +192,7 @@ class EditGraphHistoryManager(
         current = recoveredGraph
         showOriginal = false
         lastAction = actionLabel
+        coalesceBroken = true
         return state()
     }
 

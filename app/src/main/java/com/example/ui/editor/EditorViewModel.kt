@@ -112,6 +112,7 @@ class EditorViewModel(
     )
 
     private val initialSelectedNodeId: EditNodeId? = stateStore.restoreSelectedNodeId(initialGraph)
+    private val initialActiveToolId: StudioToolId? = stateStore.restoreActiveToolId(initialGraph, initialSelectedNodeId)
     private val initialCurveChannel: CurveChannel = stateStore.restoreCurveChannel()
     private val initialWheelZone: ColorWheelZone = stateStore.restoreColorWheelZone()
     private val initialHslBand: HslBand = stateStore.restoreHslBand()
@@ -122,6 +123,7 @@ class EditorViewModel(
             uriString = photoUriString,
             historyState = historyManager.state(),
             selectedNodeId = initialSelectedNodeId,
+            activeToolId = initialActiveToolId,
             selectedCurveChannel = initialCurveChannel,
             selectedColorWheelZone = initialWheelZone,
             selectedHslBand = initialHslBand,
@@ -131,7 +133,8 @@ class EditorViewModel(
                 initialCurveChannel,
                 initialWheelZone,
                 initialHslBand,
-                initialSelectiveIdx
+                initialSelectiveIdx,
+                initialActiveToolId
             ),
             interactionMode = stateStore.restoreInteractionMode(),
             viewport = stateStore.restoreViewport(),
@@ -633,6 +636,7 @@ class EditorViewModel(
     fun toggleCurveMiniGraph() = layerController.toggleCurveMiniGraph()
     fun applyActiveParameterValue(value: Float) = layerController.applyActiveParameterValue(value)
     fun resetActiveParameter() = layerController.resetActiveParameter()
+    fun endParameterDragSession() = layerController.endParameterDragSession()
     fun onGestureStarted(axisLock: GestureAxisLock) = layerController.onGestureStarted(axisLock)
     fun onGestureEnded() = layerController.onGestureEnded()
     fun hideParamHud() = layerController.hideParamHud()

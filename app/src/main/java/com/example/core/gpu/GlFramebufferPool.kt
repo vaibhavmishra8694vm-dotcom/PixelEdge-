@@ -119,10 +119,23 @@ class GlFramebufferPool(
         return created
     }
 
+    /**
+     * Forgets all pooled framebuffer and texture handles after EGL context loss without calling
+     * `glDeleteFramebuffers` or `glDeleteTextures`, because stale numeric IDs can collide with
+     * newly created objects in the recreated context.
+     */
+    fun invalidateAll() {
+        pool.clear()
+    }
+
     fun releaseAll() {
         val snapshot = pool.values.toList()
         pool.clear()
         snapshot.forEach { deleteTarget(it) }
+    }
+
+    internal fun seedForTest(key: String, target: GlFramebufferTarget) {
+        pool[key] = target
     }
 
     fun activeCount(): Int = pool.size

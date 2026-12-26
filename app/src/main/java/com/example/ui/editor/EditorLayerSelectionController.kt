@@ -60,6 +60,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectNode(nodeId: EditNodeId) {
+        historyManager.endCoalesceSession()
         val currentState = uiState.value
         val nextParamIndex = if (currentState.selectedNodeId == nodeId) {
             stateStore.clampParamIndex(
@@ -90,12 +91,13 @@ internal class EditorLayerSelectionController(
         } else if (prevNodeKind == EditNodeKind.AI_RESTORE && nextNodeKind != EditNodeKind.AI_RESTORE) {
             aiRestoreController.onAiRestoreToolExited()
         }
+        val inferredToolId = if (currentState.activeToolId?.defaultNodeKind == node?.kind) {
+            currentState.activeToolId
+        } else {
+            node?.kind?.let { StudioToolCatalog.defaultToolIdForKind(it) }
+        }
+        stateStore.saveActiveToolId(inferredToolId)
         uiState.update { state ->
-            val inferredToolId = if (state.activeToolId?.defaultNodeKind == node?.kind) {
-                state.activeToolId
-            } else {
-                node?.kind?.let { StudioToolCatalog.defaultToolIdForKind(it) }
-            }
             state.copy(
                 selectedNodeId = nodeId,
                 activeToolId = inferredToolId,
@@ -109,6 +111,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectToolById(toolId: StudioToolId) {
+        historyManager.endCoalesceSession()
         val kind = toolId.defaultNodeKind
         val activeLayerId = uiState.value.activeLayerId
         if (activeLayerId != null && EditLayer.isGlobalOnly(kind)) {
@@ -131,6 +134,7 @@ internal class EditorLayerSelectionController(
         }
         exitLooksMode()
         exitMaskMode()
+        stateStore.saveActiveToolId(toolId)
         uiState.update { it.copy(activeToolId = toolId) }
         selectNode(targetId)
         openSheet(EditorActiveSheet.NONE)
@@ -141,6 +145,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectParameterIndex(index: Int) {
+        historyManager.endCoalesceSession()
         val state = uiState.value
         val clamped = stateStore.clampParamIndex(
             graph = state.historyState.currentGraph,
@@ -162,6 +167,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectCurveChannel(channel: CurveChannel) {
+        historyManager.endCoalesceSession()
         stateStore.saveCurveChannel(channel)
         val state = uiState.value
         val clamped = stateStore.clampParamIndex(
@@ -184,6 +190,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectColorWheelZone(zone: ColorWheelZone) {
+        historyManager.endCoalesceSession()
         stateStore.saveColorWheelZone(zone)
         val state = uiState.value
         val clamped = stateStore.clampParamIndex(
@@ -206,6 +213,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun selectHslBand(band: HslBand) {
+        historyManager.endCoalesceSession()
         stateStore.saveHslBand(band)
         val state = uiState.value
         val clamped = stateStore.clampParamIndex(
@@ -284,7 +292,12 @@ internal class EditorLayerSelectionController(
         uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
     }
 
+    fun endParameterDragSession() {
+        historyManager.endCoalesceSession()
+    }
+
     fun onGestureStarted(axisLock: GestureAxisLock) {
+        historyManager.endCoalesceSession()
         uiState.update { state ->
             state.copy(
                 gestureOverlay = state.gestureOverlay.copy(
@@ -298,6 +311,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun onGestureEnded() {
+        historyManager.endCoalesceSession()
         val wasDragging = uiState.value.gestureOverlay.isDragging
         uiState.update {
             it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = false, axisLock = GestureAxisLock.NONE))
@@ -313,6 +327,7 @@ internal class EditorLayerSelectionController(
     }
 
     fun toggleInteractionMode() {
+        historyManager.endCoalesceSession()
         val nextMode = if (uiState.value.interactionMode == EditorInteractionMode.TUNE) {
             EditorInteractionMode.INSPECT
         } else {
@@ -366,14 +381,18 @@ internal class EditorLayerSelectionController(
         if (nextGraph == current || nextGraph.nodes.isEmpty()) return
         val nextSelected = nextGraph.nodes.getOrNull((idx - 1).coerceAtLeast(0))?.id
             ?: nextGraph.nodes.first().id
-        val nextExitMask = nextGraph.findNode(nextSelected)?.kind == EditNodeKind.CROP_TRANSFORM
+        val nextSelectedNode = nextGraph.findNode(nextSelected)
+        val nextExitMask = nextSelectedNode?.kind == EditNodeKind.CROP_TRANSFORM
+        val nextActiveToolId = nextSelectedNode?.kind?.let { StudioToolCatalog.defaultToolIdForKind(it) }
         stateStore.saveSelectedNode(nextSelected, 0)
+        stateStore.saveActiveToolId(nextActiveToolId)
         if (nextExitMask || uiState.value.selectedNodeId == nodeId) {
             stateStore.saveIsMaskEditingMode(false)
         }
         uiState.update { state ->
             state.copy(
                 selectedNodeId = nextSelected,
+                activeToolId = nextActiveToolId,
                 selectedParamIndex = 0,
                 isMaskEditingMode = if (nextExitMask || state.selectedNodeId == nodeId) false else state.isMaskEditingMode
             )

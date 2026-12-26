@@ -67,6 +67,21 @@ internal class EditorSavedStateStore(
         handle[KEY_SELECTED_PARAM_INDEX] = paramIndex
     }
 
+    fun restoreActiveToolId(graph: EditGraph, nodeId: EditNodeId?): StudioToolId? {
+        val node = nodeId?.let { graph.findNode(it) } ?: graph.nodes.firstOrNull()
+        val stored = handle.get<String>(KEY_ACTIVE_TOOL_ID)
+            ?.let { raw -> runCatching { StudioToolId.valueOf(raw) }.getOrNull() }
+        return if (stored != null && (node == null || stored.defaultNodeKind == node.kind)) {
+            stored
+        } else {
+            node?.kind?.let { StudioToolCatalog.defaultToolIdForKind(it) }
+        }
+    }
+
+    fun saveActiveToolId(toolId: StudioToolId?) {
+        handle[KEY_ACTIVE_TOOL_ID] = toolId?.name
+    }
+
     fun restoreCurveChannel(): CurveChannel =
         handle.get<String>(KEY_SELECTED_CURVE_CHANNEL)
             ?.let { raw -> runCatching { CurveChannel.valueOf(raw) }.getOrNull() }
@@ -299,7 +314,8 @@ internal class EditorSavedStateStore(
         curveChannel: CurveChannel,
         wheelZone: ColorWheelZone,
         hslBand: HslBand,
-        selectivePointIndex: Int = -1
+        selectivePointIndex: Int = -1,
+        activeToolId: StudioToolId? = null
     ): Int = clampParamIndex(
         graph = graph,
         nodeId = nodeId,
@@ -307,6 +323,7 @@ internal class EditorSavedStateStore(
         wheelZone = wheelZone,
         hslBand = hslBand,
         selectivePointIndex = selectivePointIndex,
+        activeToolId = activeToolId,
         requestedIndex = handle.get<Int>(KEY_SELECTED_PARAM_INDEX) ?: 0
     )
 
@@ -471,6 +488,7 @@ internal class EditorSavedStateStore(
         private const val KEY_ACTIVE_PXE_JSON = "editor_active_pxe_json"
         private const val KEY_BEFORE_AFTER = "editor_before_after_original"
         private const val KEY_SELECTED_NODE_ID = "editor_selected_node_id"
+        private const val KEY_ACTIVE_TOOL_ID = "editor_active_tool_id"
         private const val KEY_SELECTED_PARAM_INDEX = "editor_selected_param_index"
         private const val KEY_SELECTED_CURVE_CHANNEL = "editor_selected_curve_channel"
         private const val KEY_SELECTED_WHEEL_ZONE = "editor_selected_wheel_zone"

@@ -360,6 +360,17 @@ internal class GlMaskTextureCache(
         return texId
     }
 
+    /**
+     * Forgets all cached mask texture handles and the fallback white texture ID after EGL context
+     * loss without calling `glDeleteTextures`. (`LinkedHashMap.clear()` does not invoke
+     * `removeEldestEntry`, so no GL delete calls occur.)
+     */
+    fun invalidateAll() {
+        lru.clear()
+        fallbackWhiteTexId = 0
+        releaseScratchBuffers()
+    }
+
     fun releaseAll() {
         for (entry in lru.values) {
             if (entry.textureId != 0) {

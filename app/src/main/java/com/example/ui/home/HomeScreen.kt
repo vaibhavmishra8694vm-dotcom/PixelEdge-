@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -272,15 +273,21 @@ fun HomeScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = spacing.xl)
-                .testTag("home_scroll_content"),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 840.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = spacing.xl)
+                    .testTag("home_scroll_content"),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
             if (uiState.permissionState == MediaPermissionState.GRANTED_PARTIAL) {
                 PartialAccessBanner(
                     onSelectMore = { permissionLauncher.launch(requiredPermissions) },
@@ -481,6 +488,7 @@ fun HomeScreen(
                 )
             }
         }
+    }
     }
 
     ExportHistoryDiagnosticsSheet(

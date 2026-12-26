@@ -180,6 +180,23 @@ internal class GlOverlayTexture {
         missingAssetId = null
     }
 
+    /**
+     * Forgets cached overlay and fallback texture IDs after EGL context loss without calling
+     * `glDeleteTextures`.
+     */
+    fun invalidate() {
+        textureId = 0
+        fallbackTextureId = 0
+        cachedAssetId = null
+        missingAssetId = null
+    }
+
+    internal val currentTextureIdForTest: Int
+        get() = textureId
+
+    internal val currentFallbackTextureIdForTest: Int
+        get() = fallbackTextureId
+
     fun release() {
         if (textureId != 0) {
             GLES30.glDeleteTextures(1, intArrayOf(textureId), 0)

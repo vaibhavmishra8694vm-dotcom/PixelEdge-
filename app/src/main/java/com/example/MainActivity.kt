@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class MainActivity : ComponentActivity() {
 
     private val incomingExternalUri = MutableStateFlow<Uri?>(null)
+    private val launchedWithExternalPhoto = MutableStateFlow(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
@@ -44,7 +45,9 @@ class MainActivity : ComponentActivity() {
         }
 
         val appContainer = (application as PixelEdgeApplication).container
-        if (savedInstanceState == null) {
+        if (savedInstanceState != null) {
+            launchedWithExternalPhoto.value = savedInstanceState.getBoolean(KEY_LAUNCHED_EXTERNAL_PHOTO, false)
+        } else {
             extractExternalUri(intent, appContainer)
         }
 
@@ -62,10 +65,16 @@ class MainActivity : ComponentActivity() {
                 PixelEdgeApp(
                     container = appContainer,
                     incomingExternalUriFlow = incomingExternalUri.asStateFlow(),
+                    launchedWithExternalPhotoFlow = launchedWithExternalPhoto.asStateFlow(),
                     onConsumeExternalUri = { incomingExternalUri.value = null }
                 )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_LAUNCHED_EXTERNAL_PHOTO, launchedWithExternalPhoto.value)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -78,7 +87,12 @@ class MainActivity : ComponentActivity() {
     private fun extractExternalUri(intent: Intent?, container: PixelEdgeContainer) {
         val uri = container.safDocumentHelper.extractExternalImageUri(intent)
         if (uri != null) {
+            launchedWithExternalPhoto.value = true
             incomingExternalUri.value = uri
         }
+    }
+
+    companion object {
+        private const val KEY_LAUNCHED_EXTERNAL_PHOTO = "launched_with_external_photo"
     }
 }

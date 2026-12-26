@@ -1135,4 +1135,48 @@
     <string name="editor_look_import_error_newer_version">यह लुक PixelEdge के नए वर्ज़न में बनाया गया है।</string>
     <string name="editor_look_import_error_corrupt">यह लुक कोड अधूरा या खराब है।</string>
     <string name="editor_look_import_error_invalid_preset">यह लुक प्रीसेट अमान्य है और इम्पोर्ट नहीं किया जा सकता।</string>
+    <!-- First-run Welcome wizard & Tips -->
+    <string name="welcome_skip">छोड़ें</string>
+    <string name="welcome_next">आगे</string>
+    <string name="welcome_start">शुरू करें</string>
+    <string name="welcome_page_indicator_desc">पृष्ठ %1$d / %2$d</string>
+    <string name="welcome_page1_title">PixelEdge में आपका स्वागत है</string>
+    <string name="welcome_page1_body">लेयर, लुक और मास्क के साथ फ़ोटो एडिट करें। हर एडिट नॉन-डिस्ट्रक्टिव है, इसलिए आपकी ओरिजिनल फ़ोटो कभी नहीं बदलती।</string>
+    <string name="welcome_page2_title">प्राइवेट और पूरी तरह ऑफ़लाइन</string>
+    <string name="welcome_page2_body">PixelEdge बिना अकाउंट के पूरी तरह ऑफ़लाइन काम करता है। आपकी फ़ोटो और एडिट हमेशा आपके डिवाइस पर ही रहते हैं।</string>
+    <string name="welcome_page3_title">एक आसान जेस्चर</string>
+    <string name="welcome_page3_body">पैरामीटर चुनने के लिए फ़ोटो पर ऊपर-नीचे ड्रैग करें। उसका मान बदलने के लिए दाएँ-बाएँ ड्रैग करें।</string>
+    <string name="welcome_gesture_demo_desc">ऊपर-नीचे ड्रैग से पैरामीटर चुनने और दाएँ-बाएँ ड्रैग से मान बदलने का एनीमेशन</string>
+    <string name="welcome_gesture_axis_vertical">पैरामीटर चुनें</string>
+    <string name="welcome_gesture_axis_horizontal">मान बदलें</string>
+    <string name="settings_tips_title">टिप्स</string>
+    <string name="settings_tips_subtitle">वेलकम गाइड और जेस्चर डेमो फिर से देखें</string>
+
+    <!-- Value ruler, parameter row & applied edits list -->
+    <string name="editor_value_ruler_desc">%1$s मान रूलर। बदलने के लिए बाएँ या दाएँ ड्रैग करें।</string>
+    <string name="editor_param_changed_desc">बदला गया</string>
+    <string name="editor_edits_title">एडिट्स</string>
+    <string name="editor_edits_applied_count">%1$d लागू</string>
+    <string name="editor_edits_empty">अभी कोई एडिट लागू नहीं है। शुरू करने के लिए नीचे कोई टूल चुनें।</string>
+    <string name="editor_edits_edit_tool">%1$s संपादित करें</string>
+    <string name="editor_edits_revert_all">सभी वापस करें</string>
+    <string name="editor_edits_revert_confirm_title">सभी एडिट्स वापस करें?</string>
+    <string name="editor_edits_revert_confirm_body">इससे सभी लागू टूल मूल फ़ोटो पर रीसेट हो जाएँगे। आप इसे अनडू कर सकते हैं।</string>
+    <string name="editor_edits_revert_confirm_action">सभी वापस करें</string>
+
+    <!-- Adaptive wide-screen layout -->
+    <string name="nav_rail_content_desc">मुख्य नेविगेशन रेल</string>
+    <string name="editor_side_panel_desc">एडिटिंग टूल और कंट्रोल पैनल</string>
+    <string name="editor_canvas_pane_desc">फ़ोटो प्रीव्यू कैनवास</string>
+
+    <!-- Export bottom sheet & top-bar tool layers -->
+    <string name="editor_export_sheet_close">एक्सपोर्ट विकल्प बंद करें</string>
+    <string name="editor_export_sheet_preview_desc">संपादित फ़ोटो का प्रीव्यू</string>
+    <string name="editor_export_sheet_settings_desc">एक्सपोर्ट सेटिंग्स खोलें</string>
+    <string name="editor_export_action_copy_desc">मौजूदा सेटिंग्स के साथ गैलरी में संपादित कॉपी सहेजता है</string>
+    <string name="editor_export_action_full_desc">रिज़ॉल्यूशन, फ़ॉर्मैट, गुणवत्ता, रंग प्रोफ़ाइल या Save as चुनें</string>
+    <string name="editor_export_action_batch_desc">ये बदलाव आपके द्वारा चुनी गई कई फ़ोटो पर लागू करता है</string>
+    <string name="editor_export_action_pxe_desc">बिना फ़ोटो के बदलाव के चरण छोटी रेसिपी फ़ाइल में सहेजता है</string>
+    <string name="editor_top_tool_layers_desc">टूल लेयर्स</string>
+    <string name="editor_top_tool_layers_count_desc">टूल लेयर्स, %1$d</string>
 </resources>

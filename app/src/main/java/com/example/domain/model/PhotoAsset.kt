@@ -91,7 +91,8 @@ data class AppSettings(
     val gestureHintUseCount: Int = 0,
     val showGridBadges: Boolean = true,
     val hideRejectedPhotos: Boolean = false,
-    val languageTag: String = ""
+    val languageTag: String = "",
+    val welcomeSeen: Boolean = false
 )
 
 enum class MediaPermissionState {

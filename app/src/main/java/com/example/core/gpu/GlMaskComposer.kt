@@ -473,6 +473,14 @@ internal class GlMaskComposer(
         return finalTarget
     }
 
+    /**
+     * Forgets all cached mask FBOs and textures after EGL context loss without calling `glDelete*`.
+     */
+    fun invalidateAll() {
+        maskFboPool.invalidateAll()
+        brushTextureCache.invalidateAll()
+    }
+
     fun releaseAll() {
         maskFboPool.releaseAll()
         brushTextureCache.releaseAll()

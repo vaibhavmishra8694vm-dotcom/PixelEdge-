@@ -719,11 +719,10 @@ private fun GalleryPhotoContent(
 
     if (uiState.viewMode == GalleryViewMode.GRID) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val adaptiveColumns = when {
-                maxWidth >= 840.dp -> (uiState.gridColumns + 2).coerceAtMost(7)
-                maxWidth >= 600.dp -> (uiState.gridColumns + 1).coerceAtMost(6)
-                else -> uiState.gridColumns
-            }
+            val adaptiveColumns = com.example.ui.editor.EditorWindowLayout.galleryAdaptiveColumns(
+                baseColumns = uiState.gridColumns,
+                windowWidthDp = maxWidth.value
+            )
 
             val gridState = rememberLazyGridState(
                 initialFirstVisibleItemIndex = uiState.savedScrollIndex,

@@ -68,6 +68,7 @@ class SettingsDataStore(
         val EDIT_CLIPBOARD_JSON = stringPreferencesKey("edit_clipboard_json")
         val COPY_EDITS_OPTIONS_JSON = stringPreferencesKey("copy_edits_options_json")
         val WATERMARK_PRESETS_JSON = stringPreferencesKey("watermark_presets_json")
+        val WELCOME_SEEN = booleanPreferencesKey("welcome_seen")
     }
 
     val settingsFlow: Flow<AppSettings> = context.pixelEdgeDataStore.data
@@ -91,7 +92,8 @@ class SettingsDataStore(
                 gestureHintUseCount = hintUseCount,
                 showGridBadges = prefs[Keys.SHOW_GRID_BADGES] ?: true,
                 hideRejectedPhotos = prefs[Keys.HIDE_REJECTED_PHOTOS] ?: false,
-                languageTag = prefs[Keys.LANGUAGE_TAG] ?: ""
+                languageTag = prefs[Keys.LANGUAGE_TAG] ?: "",
+                welcomeSeen = prefs[Keys.WELCOME_SEEN] ?: false
             )
         }
 
@@ -346,6 +348,12 @@ class SettingsDataStore(
     suspend fun setWatermarkPresetsJson(json: String) {
         context.pixelEdgeDataStore.edit { prefs ->
             prefs[Keys.WATERMARK_PRESETS_JSON] = json
+        }
+    }
+
+    suspend fun setWelcomeSeen(seen: Boolean) {
+        context.pixelEdgeDataStore.edit { prefs ->
+            prefs[Keys.WELCOME_SEEN] = seen
         }
     }
 }

@@ -221,7 +221,46 @@ class PixelEdgeGlRenderer(
         viewportPanPixelsY = panPixelsY
     }
 
+    /**
+     * Forgets every GL handle owned by this renderer WITHOUT calling any `glDelete*` functions.
+     * Must be called before compiling or allocating new GL objects whenever the EGL context is
+     * recreated (`preserveEGLContextOnPause = false`), because stale numeric IDs can match freshly
+     * assigned IDs in the new context and deleting them destroys the newly created resources.
+     * Preserves source bitmap/linear buffer, edit graph, and viewport transform for immediate redraw.
+     */
+    internal fun invalidateGlHandles() {
+        pass1Program?.invalidate()
+        pass1Program = null
+        maskComposeProgram?.invalidate()
+        maskComposeProgram = null
+        nodeEvalProgram?.invalidate()
+        nodeEvalProgram = null
+        pass2Program?.invalidate()
+        pass2Program = null
+
+        sourceTextureId = 0
+        sourceWidth = 0
+        sourceHeight = 0
+        activeBaseSceneTarget = null
+        activeFinalSceneTarget = null
+        activeMaskOverlayTarget = null
+        fboPool.invalidateAll()
+        maskComposer.invalidateAll()
+        curveLutTexture.invalidate()
+        overlayTexture.invalidate()
+        graphDirtyTracker.invalidateAll()
+
+        synchronized(lock) {
+            uploadedBitmapVersion = -1L
+            scenePassDirty = true
+            graphDirty = true
+        }
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // Forget all stale handles from any previous EGL context BEFORE creating anything new.
+        invalidateGlHandles()
+
         contextActive.set(true)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -263,26 +302,10 @@ class PixelEdgeGlRenderer(
             return
         }
 
-        pass1Program?.release()
-        maskComposeProgram?.release()
-        nodeEvalProgram?.release()
-        pass2Program?.release()
         pass1Program = p1.getOrThrow()
         maskComposeProgram = pMask.getOrThrow()
         nodeEvalProgram = pNode.getOrThrow()
         pass2Program = p2.getOrThrow()
-
-        uploadedBitmapVersion = -1L
-        sourceTextureId = 0
-        activeBaseSceneTarget = null
-        activeFinalSceneTarget = null
-        activeMaskOverlayTarget = null
-        fboPool.releaseAll()
-        maskComposer.releaseAll()
-        curveLutTexture.release()
-        graphDirtyTracker.invalidateAll()
-        scenePassDirty = true
-        graphDirty = true
 
         val glVersion = GLES30.glGetString(GLES30.GL_VERSION).orEmpty()
         _telemetry.value = _telemetry.value.copy(
@@ -322,29 +345,20 @@ class PixelEdgeGlRenderer(
         var runGraphPass: Boolean
 
         val sourceTextureMissingOrInvalid = sourceTextureId == 0 || !GLES30.glIsTexture(sourceTextureId)
-        val recoveryBitmap: Bitmap?
-        val recoveryLinear: LinearRgba16FBuffer?
         val hasNewVersion: Boolean
         synchronized(lock) {
             targetVersion = bitmapVersion
             hasNewVersion = targetVersion != uploadedBitmapVersion
-            val needsUpload = shouldReuploadSource(
-                targetVersion = targetVersion,
-                uploadedVersion = uploadedBitmapVersion,
-                sourceTextureValid = !sourceTextureMissingOrInvalid
+            val selection = resolveSourceUploadSelection(
+                hasNewVersion = hasNewVersion,
+                sourceTextureValid = !sourceTextureMissingOrInvalid,
+                pendingBitmap = pendingBitmap,
+                pendingLinear = pendingLinearRgba16F,
+                lastUploadedBitmap = lastUploadedBitmap,
+                lastUploadedLinear = lastUploadedLinearRgba16F
             )
-            bitmapToUpload = when {
-                hasNewVersion -> pendingBitmap
-                needsUpload -> pendingBitmap ?: lastUploadedBitmap
-                else -> null
-            }
-            linearToUpload = when {
-                hasNewVersion -> pendingLinearRgba16F
-                needsUpload -> pendingLinearRgba16F ?: lastUploadedLinearRgba16F
-                else -> null
-            }
-            recoveryBitmap = if (!hasNewVersion && sourceTextureMissingOrInvalid) lastUploadedBitmap else null
-            recoveryLinear = if (!hasNewVersion && sourceTextureMissingOrInvalid) lastUploadedLinearRgba16F else null
+            bitmapToUpload = selection.bitmap
+            linearToUpload = selection.linear
             activeTransform = colorTransform
             currentGraph = activeGraph
             bypassOriginal = showBeforeOriginal
@@ -357,18 +371,24 @@ class PixelEdgeGlRenderer(
         }
 
         if (sourceTextureMissingOrInvalid && sourceTextureId != 0) {
+            // The cached texture handle is no longer valid in the current GL context:
+            // forget stale caches without calling glDelete* on possibly reused IDs.
             sourceTextureId = 0
+            sourceWidth = 0
+            sourceHeight = 0
             uploadedBitmapVersion = -1L
-            fboPool.releaseAll()
-            maskComposer.releaseAll()
+            fboPool.invalidateAll()
+            maskComposer.invalidateAll()
+            curveLutTexture.invalidate()
+            overlayTexture.invalidate()
             activeBaseSceneTarget = null
             activeFinalSceneTarget = null
             activeMaskOverlayTarget = null
             graphDirtyTracker.invalidateAll()
         }
 
-        val uploadBitmapCandidate = bitmapToUpload ?: recoveryBitmap
-        val uploadLinearCandidate = linearToUpload ?: recoveryLinear
+        val uploadBitmapCandidate = bitmapToUpload
+        val uploadLinearCandidate = linearToUpload
         if (uploadLinearCandidate != null || (uploadBitmapCandidate != null && !uploadBitmapCandidate.isRecycled)) {
             val uploaded = if (uploadLinearCandidate != null && uploadLinearSourceTexture(uploadLinearCandidate)) {
                 true
@@ -987,6 +1007,11 @@ class PixelEdgeGlRenderer(
         GLES30.glDisableVertexAttribArray(1)
     }
 
+    internal data class SourceUploadSelection<B, L>(
+        val bitmap: B?,
+        val linear: L?
+    )
+
     internal companion object {
         const val TAG = "PixelEdgeGlRenderer"
         const val SCENE_FBO_KEY = "studio_scene_linear"
@@ -996,6 +1021,35 @@ class PixelEdgeGlRenderer(
             uploadedVersion: Long,
             sourceTextureValid: Boolean
         ): Boolean = !sourceTextureValid || targetVersion != uploadedVersion
+
+        /**
+         * Selects which source bitmap/linear buffer should be uploaded on the current frame.
+         * - When a new source version is pending (`pendingBitmap` or `pendingLinear` is non-null),
+         *   uses the pending pair verbatim so a new JPEG never inherits a previous RAW buffer.
+         * - When recovering from context loss (`uploadedBitmapVersion == -1L` or invalid texture)
+         *   with no pending source queued yet, falls back to the last uploaded pair so the photo
+         *   redraws immediately instead of rendering blank.
+         */
+        fun <B, L> resolveSourceUploadSelection(
+            hasNewVersion: Boolean,
+            sourceTextureValid: Boolean,
+            pendingBitmap: B?,
+            pendingLinear: L?,
+            lastUploadedBitmap: B?,
+            lastUploadedLinear: L?
+        ): SourceUploadSelection<B, L> {
+            val hasPending = pendingBitmap != null || pendingLinear != null
+            if (hasNewVersion && hasPending) {
+                return SourceUploadSelection(bitmap = pendingBitmap, linear = pendingLinear)
+            }
+            if (hasNewVersion || !sourceTextureValid) {
+                return SourceUploadSelection(
+                    bitmap = pendingBitmap ?: lastUploadedBitmap,
+                    linear = pendingLinear ?: lastUploadedLinear
+                )
+            }
+            return SourceUploadSelection(bitmap = null, linear = null)
+        }
 
         fun createFloatBuffer(values: FloatArray): FloatBuffer =
             ByteBuffer.allocateDirect(values.size * 4)

@@ -12,15 +12,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
@@ -29,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +71,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -69,6 +81,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.graph.EditGraph
+import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeId
 import com.example.core.graph.EditNodeKind
 import com.example.core.imaging.ExportFormat
@@ -106,6 +120,7 @@ fun EditorScreen(
     var showToolControlsBar by rememberSaveable { mutableStateOf(false) }
     var showSimpleLayersSheet by rememberSaveable { mutableStateOf(false) }
     var showMaskOptionsSheet by rememberSaveable { mutableStateOf(false) }
+    var showExportActionSheet by rememberSaveable { mutableStateOf(false) }
     var showCustomizeStripSheet by rememberSaveable { mutableStateOf(false) }
     var pendingShareAfterExport by rememberSaveable { mutableStateOf(false) }
     var lassoDraftPoints by remember { mutableStateOf<List<MaskBrushPoint>>(emptyList()) }
@@ -347,6 +362,18 @@ fun EditorScreen(
     val latestState = rememberUpdatedState(uiState)
     val latestCanvasSize = rememberUpdatedState(canvasSize)
 
+    LaunchedEffect(canvasSize, uiState.gestureOverlay.isDragging) {
+        val clamped = EditorWindowLayout.clampViewportForCanvasResize(
+            viewport = uiState.viewport,
+            canvasWidthPx = canvasSize.width.toFloat(),
+            canvasHeightPx = canvasSize.height.toFloat(),
+            isDragging = uiState.gestureOverlay.isDragging
+        )
+        if (clamped != uiState.viewport) {
+            viewModel.updateViewport(clamped)
+        }
+    }
+
     val axisSlopPx = with(density) { EditorGestureEngine.DEFAULT_AXIS_SLOP_DP.dp.toPx() }
     val verticalStepPx = with(density) { EditorGestureEngine.DEFAULT_VERTICAL_STEP_DP.dp.toPx() }
     val doubleTapSlopPx = with(density) { 48.dp.toPx() }
@@ -360,6 +387,15 @@ fun EditorScreen(
         !uiState.isLooksMode &&
         !uiState.activeSheet.isDockedPanel() &&
         activeStrip == EditorBottomStripTab.NONE
+    val toolSupportsLayers = selectedNode != null &&
+        selectedNode.kind != EditNodeKind.CHROMATIC_ABERRATION &&
+        (!com.example.core.graph.EditLayer.isGlobalOnly(selectedNode.kind) ||
+            selectedNode.kind == EditNodeKind.AI_RESTORE)
+    val activeToolMaskCount = if (toolSupportsLayers && selectedNode != null) {
+        selectedNode.effectiveMaskStack()?.components?.size ?: 0
+    } else {
+        0
+    }
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
         uiState.aiRestoreState.activeDelegateBadge != "CLASSIC" &&
         uiState.aiRestoreState.activeDelegateBadge != "DSP"
@@ -374,599 +410,70 @@ fun EditorScreen(
         else -> null
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(studioColors.canvasBg)
-    ) {
-        val maxPanelHeight = if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
-            maxHeight * 0.50f
-        } else {
-            maxHeight * 0.42f
-        }
+    val canvasPaneDesc = stringResource(R.string.editor_canvas_pane_desc)
+    val sidePanelDesc = stringResource(R.string.editor_side_panel_desc)
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            EditorFloatingTopBar(
-                historyState = uiState.historyState,
-                hasReadyImage = readyState != null,
-                isDraftPinned = uiState.isDraftPinned,
-                draftSaveStatus = uiState.draftSaveStatus,
-                activeLayerCount = activeLayerCount,
-                showGridOverlay = uiState.showGridOverlay,
-                showTelemetryHud = uiState.showTelemetryHud,
-                interactionMode = uiState.interactionMode,
-                isCurveNodeSelected = isCurveNodeSelected,
-                showCurveMiniGraph = uiState.showCurveMiniGraph,
-                isZoomed = uiState.viewport.isZoomed,
-                hasCopiedEdits = uiState.editClipboard != null,
-                activeContextTitle = activeContextTitle,
-                onNavigateBack = navigateBackWithFlush,
-                onUndo = viewModel::undo,
-                onRedo = viewModel::redo,
-                onHoldCompareChanged = viewModel::setHoldBeforeAfter,
-                onToggleCompare = viewModel::toggleBeforeAfter,
-                onOpenHelp = { showHelpDialog = true },
-                onOpenLayers = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
-                onOpenMask = { viewModel.enterMaskMode() },
-                onApplyAutoTone = viewModel::applyAutoToActiveNode,
-                onCopyEdits = viewModel::openCopyEditsDialog,
-                onPasteEdits = viewModel::openPasteEditsDialog,
-                onSyncEdits = viewModel::openSyncEditsDialog,
-                onOpenSnapshots = { viewModel.openSheet(EditorActiveSheet.SNAPSHOTS) },
-                onTogglePinDraft = viewModel::togglePinDraft,
-                onOpenExif = viewModel::openExifInspector,
-                onToggleGrid = viewModel::toggleGridOverlay,
-                onToggleHud = viewModel::toggleTelemetryHud,
-                onToggleInteractionMode = viewModel::toggleInteractionMode,
-                onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
-                onResetViewport = viewModel::resetViewport
+    val latestPickDoubleExposure = rememberUpdatedState {
+        doubleExposurePhotoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+    val latestImportLensXml = rememberUpdatedState {
+        importLensXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+    }
+    val latestRelinkPhoto = rememberUpdatedState {
+        relinkPhotoLauncher.launch(arrayOf("image/*"))
+    }
+    val latestExportRecoveredPxe = rememberUpdatedState {
+        exportPxeLauncher.launch("recovered_recipe.pxe")
+    }
+
+    val canvasSlotModel = EditorCanvasSlotModel(
+        uiState = uiState,
+        currentGraph = currentGraph,
+        selectedNode = selectedNode,
+        maskHostNode = maskHostNode,
+        activeParams = activeParams,
+        safeParamIndex = safeParamIndex,
+        activeSpec = activeSpec,
+        isCurveNodeSelected = isCurveNodeSelected,
+        isHealNodeSelected = isHealNodeSelected,
+        isSelectiveNodeSelected = isSelectiveNodeSelected,
+        showInteractiveCropOverlay = showInteractiveCropOverlay,
+        showInteractiveHealOverlay = showInteractiveHealOverlay,
+        showInteractiveSelectiveOverlay = showInteractiveSelectiveOverlay,
+        showInteractiveMaskOverlay = showInteractiveMaskOverlay,
+        isMaskRefineSwipeMode = isMaskRefineSwipeMode,
+        showActiveToolStripBar = showActiveToolStripBar,
+        lassoDraftPoints = lassoDraftPoints,
+        axisSlopPx = axisSlopPx,
+        verticalStepPx = verticalStepPx,
+        doubleTapSlopPx = doubleTapSlopPx,
+        maxHorizontalSweepWidthPx = maxHorizontalSweepWidthPx
+    )
+
+    val photoCanvasSlot = remember {
+        movableContentOf { model: EditorCanvasSlotModel ->
+            EditorPhotoCanvasSlot(
+                model = model,
+                viewModel = viewModel,
+                snackbarHostState = snackbarHostState,
+                latestState = latestState,
+                latestCanvasSize = latestCanvasSize,
+                canvasPaneDesc = canvasPaneDesc,
+                onCanvasSizeChanged = { canvasSize = it },
+                onLassoDraftChanged = { lassoDraftPoints = it },
+                onNavigateBackWithFlush = navigateBackWithFlush,
+                onRelinkPhoto = { latestRelinkPhoto.value() },
+                onExportRecoveredPxe = { latestExportRecoveredPxe.value() },
+                onPickDoubleExposurePhoto = { latestPickDoubleExposure.value() },
+                onImportLensXml = { latestImportLensXml.value() }
             )
+        }
+    }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                when (val state = uiState.canvasState) {
-            EditorCanvasState.Loading -> {
-                val rawProgress = uiState.rawDecodeProgress
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = spacing.lg)
-                        .testTag("editor_loading_state"),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (rawProgress != null) {
-                        val clamped = rawProgress.fraction.coerceIn(0f, 1f)
-                        CircularProgressIndicator(
-                            progress = { clamped.coerceAtLeast(0.05f) },
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(spacing.md))
-                        Text(
-                            text = rawProgress.stageLabel,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.onBackground,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.testTag("editor_raw_decode_stage")
-                        )
-                        Spacer(modifier = Modifier.height(spacing.sm))
-                        LinearProgressIndicator(
-                            progress = { clamped },
-                            color = colorScheme.primary,
-                            trackColor = colorScheme.surfaceContainerHighest,
-                            modifier = Modifier
-                                .width(220.dp)
-                                .testTag("editor_raw_decode_progress_bar")
-                        )
-                        Spacer(modifier = Modifier.height(spacing.xs))
-                        Text(
-                            text = stringResource(
-                                R.string.editor_raw_decode_progress_percent,
-                                (clamped * 100f).toInt().coerceIn(0, 100)
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        CircularProgressIndicator(color = colorScheme.primary)
-                        Spacer(modifier = Modifier.height(spacing.md))
-                        Text(
-                            text = stringResource(R.string.editor_loading),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            is EditorCanvasState.Error -> {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(spacing.lg)
-                        .testTag("editor_error_state"),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = colorScheme.error,
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Spacer(modifier = Modifier.height(spacing.md))
-                    Text(
-                        text = stringResource(R.string.editor_error_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(spacing.xs))
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(spacing.lg))
-                    val hasSavedProject = uiState.isDraftPinned || uiState.historyState.snapshots.isNotEmpty()
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(spacing.sm)
-                    ) {
-                        Button(
-                            onClick = navigateBackWithFlush,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("editor_error_back_button")
-                        ) {
-                            Text(stringResource(R.string.editor_error_back))
-                        }
-                        if (hasSavedProject) {
-                            OutlinedButton(
-                                onClick = { relinkPhotoLauncher.launch(arrayOf("image/*")) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("editor_error_relink_button")
-                            ) {
-                                Text(stringResource(R.string.editor_error_relink_photo))
-                            }
-                            TextButton(
-                                onClick = { exportPxeLauncher.launch("recovered_recipe.pxe") },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("editor_error_export_pxe_button")
-                            ) {
-                                Text(stringResource(R.string.editor_error_export_pxe))
-                            }
-                        }
-                    }
-                }
-            }
-            is EditorCanvasState.Ready -> {
-                val supportsGlEs3 = (uiState.hardwareProfile?.gpu?.glEsMajorVersion ?: 3) >= 3
-                val activeExpandParams = remember(currentGraph) {
-                    com.example.core.imaging.CanvasExpandEngine.activeExpandParams(currentGraph)
-                }
-                var expandedPreviewBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-                var expandFillProgress by remember { mutableStateOf(0f) }
-                var isComputingExpandFill by remember { mutableStateOf(false) }
-                val expandCancelRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-                LaunchedEffect(state.bitmap, activeExpandParams, selectedNode?.kind) {
-                    val showHandles = selectedNode?.kind == EditNodeKind.CANVAS_EXPAND
-                    if (activeExpandParams == null || showHandles) {
-                        expandedPreviewBmp = null
-                        isComputingExpandFill = false
-                        expandFillProgress = 0f
-                        return@LaunchedEffect
-                    }
-                    expandCancelRef.set(false)
-                    isComputingExpandFill = true
-                    expandFillProgress = 0.05f
-                    val rendered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        com.example.core.imaging.CanvasExpandEngine.expandBitmap(
-                            source = state.bitmap,
-                            params = activeExpandParams,
-                            maxPixels = 4_000_000L,
-                            isCancelled = { expandCancelRef.get() },
-                            onProgress = { p -> expandFillProgress = p }
-                        )
-                    }
-                    if (!expandCancelRef.get() && rendered != null) {
-                        expandedPreviewBmp = rendered
-                    }
-                    isComputingExpandFill = false
-                }
-
-                var isDetectingFaces by remember { mutableStateOf(false) }
-                var hasScannedFaces by remember { mutableStateOf(false) }
-                var faceScanTrigger by remember { mutableStateOf(0) }
-                var faceDetectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-                LaunchedEffect(state.bitmap, selectedNode?.id, selectedNode?.kind, faceScanTrigger) {
-                    val isPortraitSelected = selectedNode?.kind == EditNodeKind.PORTRAIT_RETOUCH
-                    if (!isPortraitSelected || selectedNode == null) {
-                        isDetectingFaces = false
-                        return@LaunchedEffect
-                    }
-                    val curParams = com.example.core.imaging.PortraitRetouchParams.fromNode(selectedNode)
-                    if (curParams.faces.isNotEmpty() && faceScanTrigger == 0) {
-                        hasScannedFaces = true
-                        isDetectingFaces = false
-                        return@LaunchedEffect
-                    }
-                    isDetectingFaces = true
-                    val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                    faceDetectJob = job
-                    val photoKey = currentGraph.sourceUri
-                    if (faceScanTrigger > 0) {
-                        com.example.core.imaging.MlKitFaceDetector.clearCache()
-                    }
-                    val found = try {
-                        com.example.core.imaging.MlKitFaceDetector.detectFaces(state.bitmap, photoKey)
-                    } catch (_: kotlinx.coroutines.CancellationException) {
-                        isDetectingFaces = false
-                        return@LaunchedEffect
-                    } catch (_: Throwable) {
-                        emptyList()
-                    }
-                    viewModel.setPortraitFaces(found)
-                    hasScannedFaces = true
-                    isDetectingFaces = false
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .onSizeChanged { canvasSize = it }
-                        .studioCanvasGestures(
-                            gestureKey = state.bitmap,
-                            latestState = latestState,
-                            latestCanvasSize = latestCanvasSize,
-                            axisSlopPx = axisSlopPx,
-                            verticalStepPx = verticalStepPx,
-                            doubleTapSlopPx = doubleTapSlopPx,
-                            haptic = haptic,
-                            maxHorizontalSweepWidthPx = maxHorizontalSweepWidthPx,
-                            onViewportChanged = viewModel::updateViewport,
-                            onGestureStarted = viewModel::onGestureStarted,
-                            onGestureEnded = viewModel::onGestureEnded,
-                            onSelectParamIndex = viewModel::selectParameterIndex,
-                            onApplyParamValue = viewModel::applyActiveParameterValue,
-                            onSelectMaskRefinementParam = viewModel::selectMaskRefinementParam,
-                            onApplyMaskRefinementValue = viewModel::applyActiveMaskRefinementValue,
-                            onStepLookIndex = viewModel::stepLookFromCanvasGesture,
-                            onApplyLookStrength = viewModel::adjustActiveLookStrength,
-                            onHoldCompareChanged = viewModel::setHoldBeforeAfter
-                        )
-                        .testTag("editor_preview_canvas"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val showCommonLayerOverlay = !uiState.isMaskEditingMode &&
-                        uiState.showActiveLayerOverlay &&
-                        uiState.activeLayerId != null
-                    val effectiveMaskOverlayLayerId = when {
-                        uiState.isEditingCommonLayerMask -> uiState.editingLayerMaskId
-                        showCommonLayerOverlay -> uiState.activeLayerId
-                        else -> null
-                    }
-                    val effectiveShowMaskOverlay = !uiState.historyState.showBeforeOriginal &&
-                        !uiState.isComparingSnapshot &&
-                        ((uiState.isMaskEditingMode && uiState.showMaskOverlay) || showCommonLayerOverlay)
-                    val effectiveGlBitmap = expandedPreviewBmp?.takeIf { !it.isRecycled } ?: state.bitmap
-                    EditorGlCanvas(
-                        bitmap = effectiveGlBitmap,
-                        displayName = state.displayName,
-                        colorTransform = state.colorTransform,
-                        editGraph = uiState.activeCanvasGraph,
-                        showBeforeOriginal = uiState.historyState.showBeforeOriginal,
-                        applyCropWindow = !showInteractiveCropOverlay,
-                        maskOverlayNodeId = if (effectiveMaskOverlayLayerId == null) selectedNode?.id else null,
-                        maskOverlayLayerId = effectiveMaskOverlayLayerId,
-                        showMaskOverlay = effectiveShowMaskOverlay,
-                        budget = state.budget,
-                        supportsGlEs3 = supportsGlEs3,
-                        scale = uiState.viewport.scale,
-                        offset = Offset(uiState.viewport.panX, uiState.viewport.panY),
-                        memoryPressureEvents = viewModel.memoryPressureEvents,
-                        onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
-                        linearRgba16F = if (effectiveGlBitmap === state.bitmap) state.linearRgba16F else null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    val cropNode = currentGraph.nodes.firstOrNull {
-                        it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled
-                    }
-                    val displayedAspect = remember(cropNode, state.bitmap.width, state.bitmap.height) {
-                        if (cropNode != null) {
-                            val g = GeometryTransformParams.fromNode(cropNode)
-                            if (g.isNeutral(ignoreCropWindow = false)) {
-                                state.bitmap.width.toFloat() / state.bitmap.height.coerceAtLeast(1).toFloat()
-                            } else {
-                                val compiled = GeometryTransformEngine.compileForGpu(
-                                    params = g,
-                                    inputWidth = state.bitmap.width,
-                                    inputHeight = state.bitmap.height,
-                                    applyCropWindow = true
-                                )
-                                compiled.outputWidth.toFloat() / compiled.outputHeight.coerceAtLeast(1).toFloat()
-                            }
-                        } else {
-                            state.bitmap.width.toFloat() / state.bitmap.height.coerceAtLeast(1).toFloat()
-                        }
-                    }
-
-                    val frameNode = currentGraph.nodes.firstOrNull {
-                        it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled
-                    }
-                    val activeFrameParams = remember(frameNode) {
-                        if (frameNode != null && frameNode.clampedOpacity > 0.001f) {
-                            com.example.core.imaging.FrameBorderParams.fromNode(frameNode)
-                        } else {
-                            com.example.core.imaging.FrameBorderParams()
-                        }
-                    }
-                    if (!uiState.historyState.showBeforeOriginal &&
-                        !uiState.isComparingSnapshot &&
-                        !activeFrameParams.isNeutral()
-                    ) {
-                        EditorFramePreviewOverlay(
-                            frameParams = activeFrameParams,
-                            displayedPhotoAspect = displayedAspect,
-                            sourceBitmap = state.bitmap,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    val textNode = currentGraph.nodes.firstOrNull {
-                        it.kind == EditNodeKind.TEXT_OVERLAY && it.isEnabled
-                    }
-                    val activeTextItems = remember(textNode) {
-                        com.example.core.imaging.TextOverlayCodec.itemsFromNode(textNode)
-                    }
-                    if (!uiState.historyState.showBeforeOriginal &&
-                        !uiState.isComparingSnapshot &&
-                        activeTextItems.isNotEmpty()
-                    ) {
-                        EditorTextPreviewOverlay(
-                            items = activeTextItems,
-                            selectedItemId = uiState.selectedTextItemId,
-                            isTextToolActive = !uiState.isMaskEditingMode &&
-                                !uiState.isLooksMode &&
-                                selectedNode?.kind == EditNodeKind.TEXT_OVERLAY,
-                            frameParams = activeFrameParams,
-                            displayedPhotoAspect = displayedAspect,
-                            onSelectItem = viewModel::selectTextItem,
-                            onUpdateItem = viewModel::updateTextItem,
-                            onDoubleTapEdit = viewModel::requestEditTextItem,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (showInteractiveCropOverlay && selectedNode != null) {
-                        val geomParams = GeometryTransformParams.fromNode(selectedNode)
-                        EditorCropOverlay(
-                            params = geomParams,
-                            sourceFullWidth = state.descriptor.width.takeIf { it > 0 } ?: state.bitmap.width,
-                            sourceFullHeight = state.descriptor.height.takeIf { it > 0 } ?: state.bitmap.height,
-                            viewport = uiState.viewport,
-                            onCropRectChanged = viewModel::updateCropRect,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
-                        selectedNode?.kind == EditNodeKind.BRUSH_ADJUST &&
-                        selectedNode.isEnabled &&
-                        !uiState.historyState.showBeforeOriginal
-                    ) {
-                        val brushParams = com.example.core.imaging.BrushAdjustParams.fromNode(selectedNode)
-                        EditorBrushAdjustOverlay(
-                            params = brushParams,
-                            displayedImageAspect = displayedAspect,
-                            onAddStroke = { stroke ->
-                                viewModel.updateBrushAdjustParams(
-                                    brushParams.copy(strokes = brushParams.strokes + stroke)
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
-                        selectedNode?.kind == EditNodeKind.DOUBLE_EXPOSURE &&
-                        selectedNode.isEnabled &&
-                        !uiState.historyState.showBeforeOriginal
-                    ) {
-                        val dblParams = com.example.core.imaging.DoubleExposureParams.fromNode(selectedNode)
-                        if (dblParams.hasAsset) {
-                            EditorDoubleExposureOverlay(
-                                params = dblParams,
-                                displayedImageAspect = displayedAspect,
-                                onUpdateParams = { viewModel.updateDoubleExposureParams(it, coalesce = true) },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
-                        selectedNode?.kind == EditNodeKind.CANVAS_EXPAND &&
-                        selectedNode.isEnabled &&
-                        !uiState.historyState.showBeforeOriginal
-                    ) {
-                        val expParams = com.example.core.imaging.ExpandParams.fromNode(selectedNode)
-                        EditorExpandOverlay(
-                            params = expParams,
-                            displayedImageAspect = displayedAspect,
-                            onUpdateParams = { viewModel.updateExpandParams(it, coalesce = true) },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (!uiState.isMaskEditingMode && !uiState.isLooksMode &&
-                        selectedNode?.kind == EditNodeKind.PORTRAIT_RETOUCH &&
-                        selectedNode.isEnabled &&
-                        !uiState.historyState.showBeforeOriginal
-                    ) {
-                        val portraitParams = com.example.core.imaging.PortraitRetouchParams.fromNode(selectedNode)
-                        if (portraitParams.useManualRegion) {
-                            EditorPortraitManualOverlay(
-                                region = portraitParams.manualRegion,
-                                displayedImageAspect = displayedAspect,
-                                onUpdateRegion = { reg ->
-                                    viewModel.updatePortraitParams(
-                                        portraitParams.copy(manualRegion = reg),
-                                        coalesce = true
-                                    )
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    if (showInteractiveHealOverlay && selectedNode != null) {
-                        val healParams = HealingNodeParams.fromNode(selectedNode)
-                        EditorHealingOverlay(
-                            params = healParams,
-                            displayedImageAspect = displayedAspect,
-                            viewport = uiState.viewport,
-                            interactionMode = uiState.interactionMode,
-                            selectedStrokeIndex = uiState.selectedHealStrokeIndex,
-                            showPins = uiState.showHealPinsOverlay,
-                            onViewportChanged = viewModel::updateViewport,
-                            onAddStroke = viewModel::addHealStroke,
-                            onSelectStroke = viewModel::selectHealStroke,
-                            onUpdateStrokeSource = viewModel::updateHealStrokeSource,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (showInteractiveSelectiveOverlay && selectedNode != null) {
-                        val selectiveParams = SelectivePointsNodeParams.fromNode(selectedNode)
-                        EditorSelectiveOverlay(
-                            node = selectedNode,
-                            params = selectiveParams,
-                            uiState = uiState,
-                            displayedImageAspect = displayedAspect,
-                            axisSlopPx = axisSlopPx,
-                            verticalStepPx = verticalStepPx,
-                            onViewportChanged = viewModel::updateViewport,
-                            onAddPoint = viewModel::addSelectivePointAt,
-                            onSelectPoint = viewModel::selectSelectivePoint,
-                            onMovePoint = { idx, u, v -> viewModel.moveSelectivePoint(idx, u, v, resampleColor = true) },
-                            onResizePoint = viewModel::resizeSelectivePoint,
-                            onGestureStarted = viewModel::onGestureStarted,
-                            onGestureEnded = viewModel::onGestureEnded,
-                            onSelectParamIndex = viewModel::selectParameterIndex,
-                            onApplyParamValue = viewModel::applyActiveParameterValue,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (showInteractiveMaskOverlay && maskHostNode != null) {
-                        val activeMaskStack = maskHostNode.effectiveMaskStack()
-                        val activeMaskComponent = activeMaskStack?.findComponent(uiState.selectedMaskComponentId)
-                            ?: activeMaskStack?.components?.lastOrNull()
-                        EditorMaskOverlay(
-                            activeTool = uiState.activeMaskTool,
-                            activeComponent = activeMaskComponent,
-                            brushSettings = uiState.maskBrushSettings,
-                            displayedImageAspect = displayedAspect,
-                            viewport = uiState.viewport,
-                            interactionMode = uiState.interactionMode,
-                            onViewportChanged = viewModel::updateViewport,
-                            onUpdateRadial = viewModel::updateActiveRadialMask,
-                            onUpdateLinear = viewModel::updateActiveLinearMask,
-                            onAddBrushStroke = viewModel::addMaskBrushStroke,
-                            onPickColorRange = viewModel::pickColorRangeSample,
-                            lassoDraftPoints = lassoDraftPoints,
-                            onLassoDraftChanged = { lassoDraftPoints = it },
-                            onCommitLassoPoints = { pts, isPoly ->
-                                viewModel.setLassoPoints(pts, isPoly)
-                                lassoDraftPoints = emptyList()
-                            },
-                            onUpdateShape = viewModel::updateActiveShapeMask,
-                            onPickMagicWand = viewModel::pickMagicWandSeed,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (uiState.showGridOverlay && !showInteractiveCropOverlay) {
-                        val gridLineColor = studioColors.photoOnScrim.copy(alpha = 0.24f)
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val lineColor = gridLineColor
-                            val thirdW = size.width / 3f
-                            val thirdH = size.height / 3f
-                            drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 1f)
-                            drawLine(lineColor, Offset(thirdW * 2f, 0f), Offset(thirdW * 2f, size.height), strokeWidth = 1f)
-                            drawLine(lineColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = 1f)
-                            drawLine(lineColor, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), strokeWidth = 1f)
-                        }
-                    }
-                }
-
-                EditorTopStatusHud(
-                    uiState = uiState,
-                    currentGraph = currentGraph,
-                    selectedNode = selectedNode,
-                    activeSpec = activeSpec,
-                    isMaskRefineSwipeMode = isMaskRefineSwipeMode,
-                    viewModel = viewModel,
-                    showActiveParamHud = !(showActiveToolStripBar && activeSpec != null)
-                )
-
-                EditorCenterSelectorOverlay(
-                    uiState = uiState,
-                    currentGraph = currentGraph,
-                    selectedNode = selectedNode,
-                    activeParams = activeParams,
-                    safeParamIndex = safeParamIndex
-                )
-
-                EditorFloatingBottomControls(
-                    uiState = uiState,
-                    readyState = state,
-                    currentGraph = currentGraph,
-                    selectedNode = selectedNode,
-                    safeParamIndex = safeParamIndex,
-                    isCurveNodeSelected = isCurveNodeSelected,
-                    isHealNodeSelected = isHealNodeSelected,
-                    isSelectiveNodeSelected = isSelectiveNodeSelected,
-                    viewModel = viewModel,
-                    onPickDoubleExposurePhoto = {
-                        doubleExposurePhotoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    isComputingExpandFill = isComputingExpandFill,
-                    expandFillProgress = expandFillProgress,
-                    onCancelExpandFill = {
-                        expandCancelRef.set(true)
-                        isComputingExpandFill = false
-                    },
-                    isDetectingFaces = isDetectingFaces,
-                    hasScannedFaces = hasScannedFaces,
-                    onCancelFaceDetect = {
-                        faceDetectJob?.cancel()
-                        isDetectingFaces = false
-                    },
-                    onRescanFaces = {
-                        faceScanTrigger++
-                    },
-                    onImportLensXml = {
-                        importLensXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
-                    }
-                )
-            }
-                }
-
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
-                )
-            }
-
+    val controlsContent: @Composable ColumnScope.(isWideLayout: Boolean, maxPanelHeight: androidx.compose.ui.unit.Dp) -> Unit =
+        { isWideLayout, maxPanelHeight ->
             if (readyState != null) {
                 val activeCommonLayer = uiState.activeLayer
                 if (activeCommonLayer != null && !uiState.isEditingCommonLayerMask) {
@@ -992,6 +499,9 @@ fun EditorScreen(
                         maskCount = toolMaskComponents.size,
                         paramIndex = safeParamIndex,
                         paramCount = activeParams.size,
+                        activeParams = activeParams,
+                        onSelectParamIndex = viewModel::selectParameterIndex,
+                        onDragSessionBoundary = viewModel::endParameterDragSession,
                         onParamValueChange = viewModel::applyActiveParameterValue,
                         onResetParam = viewModel::resetActiveParameter,
                         onCancel = {
@@ -1016,6 +526,24 @@ fun EditorScreen(
                             showToolControlsBar = false
                         }
                     )
+                }
+
+                val dockedPanelModifier = if (isWideLayout) {
+                    Modifier
+                        .weight(1f, fill = false)
+                        .let { mod ->
+                            if (uiState.isMaskEditingMode && !showActiveToolStripBar) {
+                                mod.navigationBarsPadding().windowInsetsPadding(
+                                    WindowInsets.displayCutout.only(
+                                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                                    )
+                                )
+                            } else {
+                                mod
+                            }
+                        }
+                } else {
+                    Modifier.heightIn(max = maxPanelHeight)
                 }
 
                 EditorDockedPanelHost(
@@ -1055,7 +583,13 @@ fun EditorScreen(
                     },
                     onLassoClearDraft = { lassoDraftPoints = emptyList() },
                     onCustomizeStrip = { showCustomizeStripSheet = true },
-                    modifier = Modifier.heightIn(max = maxPanelHeight)
+                    onEditNodeFromLayers = { nodeId ->
+                        viewModel.selectNode(nodeId)
+                        viewModel.dismissSheet()
+                        activeStrip = EditorBottomStripTab.NONE
+                        showToolControlsBar = true
+                    },
+                    modifier = dockedPanelModifier
                 )
 
                 if (!uiState.isMaskEditingMode && !uiState.activeSheet.isDockedPanel() && !uiState.isLooksMode) {
@@ -1154,9 +688,10 @@ fun EditorScreen(
                         isLayersSelected = activeStrip == EditorBottomStripTab.LAYERS,
                         isToolsSelected = activeStrip == EditorBottomStripTab.TOOLS ||
                             uiState.activeSheet == EditorActiveSheet.TOOL_HUB,
-                        isExportSelected = activeStrip == EditorBottomStripTab.EXPORT ||
+                        isExportSelected = showExportActionSheet ||
                             uiState.activeSheet == EditorActiveSheet.EXPORT,
                         onOpenStyles = {
+                            showExportActionSheet = false
                             if (uiState.activeSheet.isDockedPanel()) {
                                 viewModel.dismissSheet()
                             }
@@ -1173,6 +708,7 @@ fun EditorScreen(
                             }
                         },
                         onOpenLayers = {
+                            showExportActionSheet = false
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
                             showToolControlsBar = false
@@ -1183,6 +719,7 @@ fun EditorScreen(
                             }
                         },
                         onOpenTools = {
+                            showExportActionSheet = false
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
                                 viewModel.dismissSheet()
@@ -1201,15 +738,12 @@ fun EditorScreen(
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet == EditorActiveSheet.EXPORT) {
                                 viewModel.dismissSheet()
-                                activeStrip = EditorBottomStripTab.NONE
+                                showExportActionSheet = false
                             } else {
                                 if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
                                 showToolControlsBar = false
-                                activeStrip = if (activeStrip == EditorBottomStripTab.EXPORT) {
-                                    EditorBottomStripTab.NONE
-                                } else {
-                                    EditorBottomStripTab.EXPORT
-                                }
+                                activeStrip = EditorBottomStripTab.NONE
+                                showExportActionSheet = !showExportActionSheet
                             }
                         },
                         onExpandToolGrid = {
@@ -1225,6 +759,108 @@ fun EditorScreen(
                         showToolsExpandCaret = true
                     )
                 }
+            }
+        }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(studioColors.canvasBg)
+    ) {
+        val layoutMode = EditorWindowLayout.classify(maxWidth.value, maxHeight.value)
+        val isWideLayout = layoutMode == EditorWindowLayoutMode.WIDE
+        val sidePanelWidth = EditorWindowLayout.sidePanelWidthDp(maxWidth.value).dp
+        val maxPanelHeight = if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
+            maxHeight * 0.50f
+        } else {
+            maxHeight * 0.42f
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            EditorFloatingTopBar(
+                historyState = uiState.historyState,
+                hasReadyImage = readyState != null,
+                isDraftPinned = uiState.isDraftPinned,
+                draftSaveStatus = uiState.draftSaveStatus,
+                activeLayerCount = activeLayerCount,
+                showGridOverlay = uiState.showGridOverlay,
+                showTelemetryHud = uiState.showTelemetryHud,
+                interactionMode = uiState.interactionMode,
+                isCurveNodeSelected = isCurveNodeSelected,
+                showCurveMiniGraph = uiState.showCurveMiniGraph,
+                isZoomed = uiState.viewport.isZoomed,
+                hasCopiedEdits = uiState.editClipboard != null,
+                activeContextTitle = activeContextTitle,
+                showToolLayersButton = showActiveToolStripBar && toolSupportsLayers,
+                toolMaskCount = activeToolMaskCount,
+                onOpenToolLayers = {
+                    showMaskOptionsSheet = false
+                    showSimpleLayersSheet = true
+                },
+                onNavigateBack = navigateBackWithFlush,
+                onUndo = viewModel::undo,
+                onRedo = viewModel::redo,
+                onHoldCompareChanged = viewModel::setHoldBeforeAfter,
+                onToggleCompare = viewModel::toggleBeforeAfter,
+                onOpenHelp = { showHelpDialog = true },
+                onOpenLayers = { viewModel.openSheet(EditorActiveSheet.LAYERS) },
+                onOpenMask = { viewModel.enterMaskMode() },
+                onApplyAutoTone = viewModel::applyAutoToActiveNode,
+                onCopyEdits = viewModel::openCopyEditsDialog,
+                onPasteEdits = viewModel::openPasteEditsDialog,
+                onSyncEdits = viewModel::openSyncEditsDialog,
+                onOpenSnapshots = { viewModel.openSheet(EditorActiveSheet.SNAPSHOTS) },
+                onTogglePinDraft = viewModel::togglePinDraft,
+                onOpenExif = viewModel::openExifInspector,
+                onToggleGrid = viewModel::toggleGridOverlay,
+                onToggleHud = viewModel::toggleTelemetryHud,
+                onToggleInteractionMode = viewModel::toggleInteractionMode,
+                onToggleCurveMiniGraph = viewModel::toggleCurveMiniGraph,
+                onResetViewport = viewModel::resetViewport
+            )
+
+            if (isWideLayout) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .semantics { contentDescription = canvasPaneDesc }
+                            .testTag("editor_wide_canvas_pane")
+                    ) {
+                        photoCanvasSlot(canvasSlotModel)
+                    }
+                    VerticalDivider(color = colorScheme.outlineVariant)
+                    Surface(
+                        color = colorScheme.surfaceContainerLowest,
+                        modifier = Modifier
+                            .width(sidePanelWidth)
+                            .fillMaxHeight()
+                            .semantics { contentDescription = sidePanelDesc }
+                            .testTag("editor_wide_side_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Bottom
+                        ) {
+                            controlsContent(true, maxPanelHeight)
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .semantics { contentDescription = canvasPaneDesc }
+                ) {
+                    photoCanvasSlot(canvasSlotModel)
+                }
+                controlsContent(false, maxPanelHeight)
             }
         }
 
@@ -1273,6 +909,51 @@ fun EditorScreen(
                     viewModel.selectMaskTool(toolMode)
                 },
                 onDismiss = { showMaskOptionsSheet = false }
+            )
+        }
+
+        if (readyState != null) {
+            EditorExportActionSheet(
+                visible = showExportActionSheet &&
+                    !uiState.isMaskEditingMode &&
+                    uiState.activeSheet != EditorActiveSheet.EXPORT,
+                sourceBitmap = readyState.bitmap,
+                sourceFullWidth = readyState.descriptor.width.takeIf { it > 0 } ?: readyState.bitmap.width,
+                sourceFullHeight = readyState.descriptor.height.takeIf { it > 0 } ?: readyState.bitmap.height,
+                colorTransform = readyState.colorTransform,
+                graph = currentGraph,
+                options = uiState.exportOptions,
+                hardwareSupports16Bit = uiState.hardwareProfile?.gpu?.supports16BitPipeline ?: true,
+                onSaveCopy = {
+                    showExportActionSheet = false
+                    coroutineScope.launch { snackbarHostState.showSnackbar(saveCopyStartedMessage) }
+                    viewModel.startMediaStoreExport()
+                },
+                onExportFullRes = {
+                    showExportActionSheet = false
+                    showToolControlsBar = false
+                    activeStrip = EditorBottomStripTab.NONE
+                    viewModel.openExportSheet()
+                },
+                onBatchExport = {
+                    showExportActionSheet = false
+                    batchPhotoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onExportPxe = {
+                    showExportActionSheet = false
+                    val baseName = readyState.displayName.substringBeforeLast('.')
+                        .ifBlank { "pixeledge_edit" }
+                    exportPxeLauncher.launch("$baseName.pxe")
+                },
+                onShare = {
+                    showExportActionSheet = false
+                    pendingShareAfterExport = true
+                    coroutineScope.launch { snackbarHostState.showSnackbar(sharePreparingMessage) }
+                    viewModel.startMediaStoreExport()
+                },
+                onDismiss = { showExportActionSheet = false }
             )
         }
     }

@@ -94,4 +94,8 @@ class SettingsRepository(
     suspend fun setWatermarkPresetsJson(json: String) {
         settingsDataStore.setWatermarkPresetsJson(json)
     }
+
+    suspend fun setWelcomeSeen(seen: Boolean) {
+        settingsDataStore.setWelcomeSeen(seen)
+    }
 }
