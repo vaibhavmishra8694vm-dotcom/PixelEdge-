@@ -101,6 +101,7 @@ fun EditorScreen(
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showImportLookCodeDialog by remember { mutableStateOf(false) }
     var activeStrip by rememberSaveable { mutableStateOf(EditorBottomStripTab.NONE) }
     var showToolControlsBar by rememberSaveable { mutableStateOf(false) }
     var showSimpleLayersSheet by rememberSaveable { mutableStateOf(false) }
@@ -1040,6 +1041,7 @@ fun EditorScreen(
                         showToolControlsBar = true
                     },
                     lassoDraftCount = lassoDraftPoints.size,
+                    onOpenImportLookCode = { showImportLookCodeDialog = true },
                     onLassoClosePolygon = {
                         if (lassoDraftPoints.size >= 3) {
                             viewModel.setLassoPoints(lassoDraftPoints, true)
@@ -1281,6 +1283,8 @@ fun EditorScreen(
         currentGraph = currentGraph,
         showHelpDialog = showHelpDialog,
         onDismissHelpDialog = { showHelpDialog = false },
+        showImportLookCodeDialog = showImportLookCodeDialog,
+        onDismissImportLookCodeDialog = { showImportLookCodeDialog = false },
         viewModel = viewModel,
         onLaunchExportSinglePreset = { exportSinglePresetLauncher.launch(it) },
         onLaunchImportPresetPack = {

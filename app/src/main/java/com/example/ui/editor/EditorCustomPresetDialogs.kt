@@ -110,6 +110,7 @@ fun ManageCustomPresetDialog(
     onRename: (presetId: String, newName: String) -> Unit,
     onUpdateFromCurrent: (presetId: String) -> Unit,
     onExportPreset: (StudioLookPreset) -> Unit,
+    onShareLookCode: (StudioLookPreset) -> Unit = {},
     onDelete: (presetId: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -162,6 +163,15 @@ fun ManageCustomPresetDialog(
                         .testTag("manage_preset_export_button")
                 ) {
                     Text(stringResource(R.string.editor_preset_export_single))
+                }
+                OutlinedButton(
+                    onClick = { onShareLookCode(preset) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("manage_preset_share_code_button")
+                ) {
+                    Text(stringResource(R.string.editor_look_share_menu_button))
                 }
                 OutlinedButton(
                     onClick = { onDelete(preset.id) },

@@ -19,13 +19,17 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditNode
+import com.example.core.imaging.StudioLookPreset
 import com.example.ui.gallery.ExifInspectorBottomSheet
 
 internal object CreateExportDocumentContract : ActivityResultContract<Pair<String, String>, Uri?>() {
@@ -72,6 +76,7 @@ internal fun EditorDockedPanelHost(
     onLassoUndoPoint: () -> Unit = {},
     onLassoClearDraft: () -> Unit = {},
     onCustomizeStrip: (() -> Unit)? = null,
+    onOpenImportLookCode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasAiModel = uiState.aiRestoreState.isModelLoaded &&
@@ -298,6 +303,7 @@ internal fun EditorDockedPanelHost(
                         onClearLook = { viewModel.clearActiveLook() },
                         onOpenSavePreset = viewModel::openSavePresetDialog,
                         onOpenPackManager = viewModel::openPresetPackDialog,
+                        onOpenImportLookCode = onOpenImportLookCode,
                         onManageCustomPreset = viewModel::openManageCustomPreset,
                         onDone = viewModel::exitLooksMode
                     )
@@ -314,11 +320,14 @@ internal fun EditorScreenSheetsHost(
     currentGraph: EditGraph,
     showHelpDialog: Boolean,
     onDismissHelpDialog: () -> Unit,
+    showImportLookCodeDialog: Boolean = false,
+    onDismissImportLookCodeDialog: () -> Unit = {},
     viewModel: EditorViewModel,
     onLaunchExportSinglePreset: (String) -> Unit,
     onLaunchImportPresetPack: () -> Unit,
     onLaunchBackupPresetPack: (String) -> Unit
 ) {
+    var sharingLookPreset by remember { mutableStateOf<StudioLookPreset?>(null) }
     BatchExportBottomSheet(
         visible = uiState.activeSheet == EditorActiveSheet.BATCH_EXPORT && readyState != null,
         queuedItems = uiState.batchQueuedItems,
@@ -373,8 +382,24 @@ internal fun EditorScreenSheetsHost(
                 .ifBlank { "pixeledge_preset" }
             onLaunchExportSinglePreset("${stem}.pxlook.json")
         },
+        onShareLookCode = { preset ->
+            viewModel.dismissManageCustomPreset()
+            sharingLookPreset = preset
+        },
         onDelete = viewModel::deleteCustomPreset,
         onDismiss = viewModel::dismissManageCustomPreset
+    )
+
+    ShareLookCodeDialog(
+        preset = sharingLookPreset,
+        onDismiss = { sharingLookPreset = null }
+    )
+
+    ImportLookCodeDialog(
+        visible = showImportLookCodeDialog,
+        existingPresets = uiState.customPresets,
+        onImport = viewModel::importLookFromVerifiedJson,
+        onDismiss = onDismissImportLookCodeDialog
     )
 
     PresetPackManagerDialog(

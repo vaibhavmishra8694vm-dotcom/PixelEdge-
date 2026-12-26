@@ -1107,4 +1107,31 @@
     <string name="editor_raw_badge_libraw_bayer">RAW linear (LibRaw Bayer)</string>
     <string name="editor_raw_badge_libraw_xtrans">RAW linear (LibRaw X-Trans)</string>
     <string name="editor_raw_libraw_fallback">Preview fallback (LibRaw unavailable)</string>
+    <!-- Share look as code + QR -->
+    <string name="editor_look_share_menu_button">Share as code + QR</string>
+    <string name="editor_look_share_dialog_title">Share look</string>
+    <string name="editor_look_share_qr_content_desc">QR code for look %1$s</string>
+    <string name="editor_look_share_qr_too_long">This look is too large for a readable QR code. Use the text code below to share it.</string>
+    <string name="editor_look_share_code_label">Look code</string>
+    <string name="editor_look_share_copy">Copy</string>
+    <string name="editor_look_share_copied">Look code copied</string>
+    <string name="editor_look_share_action">Share</string>
+    <string name="editor_look_share_close">Close</string>
+    <string name="editor_look_share_chooser_title">Share look code</string>
+    <string name="editor_look_share_message_template">PixelEdge look "%1$s":\n%2$s</string>
+    <string name="editor_look_import_chip">Import code</string>
+    <string name="editor_look_import_dialog_title">Import look code</string>
+    <string name="editor_look_import_code_label">Look code or message</string>
+    <string name="editor_look_import_code_hint">Paste a PXE1: code or chat message</string>
+    <string name="editor_look_import_read_qr">Read QR from photo</string>
+    <string name="editor_look_import_reading_qr">Reading QR code…</string>
+    <string name="editor_look_import_qr_not_found">No readable QR code was found in that photo.</string>
+    <string name="editor_look_import_qr_loaded">QR code filled in. Review below and tap Import.</string>
+    <string name="editor_look_import_preview_label">Ready to import</string>
+    <string name="editor_look_import_action">Import</string>
+    <string name="editor_look_import_duplicate_error">A custom look named "%1$s" already exists. Rename or delete it before importing.</string>
+    <string name="editor_look_import_error_not_a_look">This is not a PixelEdge look code.</string>
+    <string name="editor_look_import_error_newer_version">This look was created with a newer version of PixelEdge.</string>
+    <string name="editor_look_import_error_corrupt">This look code is cut off or corrupted.</string>
+    <string name="editor_look_import_error_invalid_preset">This look preset is invalid and cannot be imported.</string>
 </resources>

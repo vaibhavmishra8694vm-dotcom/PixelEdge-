@@ -514,4 +514,38 @@ internal class EditorLookPresetController(
         stateStore.savePendingPresetImportJson(null)
         uiState.update { it.copy(pendingPresetImportPreview = null) }
     }
+
+    /**
+     * Persists a single decoded look share payload through the repository's existing JSON
+     * validation pipeline. Duplicate names are skipped without overwriting existing looks.
+     */
+    fun importLookFromVerifiedJson(json: String, displayName: String) {
+        if (uiState.value.isTransferringPresets) return
+        scope.launch {
+            uiState.update { it.copy(isTransferringPresets = true) }
+            when (val res = customPresetRepository.importFromJson(json, PresetImportConflictStrategy.SKIP_DUPLICATES)) {
+                is AppResult.Success -> {
+                    val plan = res.data
+                    uiState.update {
+                        it.copy(
+                            isTransferringPresets = false,
+                            selectedLookCategory = if (plan.importedCount > 0) LookPackCategory.CUSTOM else it.selectedLookCategory
+                        )
+                    }
+                    if (plan.importedCount > 0) {
+                        stateStore.saveSelectedLookCategory(LookPackCategory.CUSTOM)
+                        val importedName = plan.toUpsert.firstOrNull()?.name ?: displayName
+                        effects.emit(EditorEffect.ShowMessage("Imported custom look \"$importedName\""))
+                    } else {
+                        effects.emit(EditorEffect.ShowMessage("A custom look named \"$displayName\" already exists."))
+                    }
+                }
+                is AppResult.Error -> {
+                    uiState.update { it.copy(isTransferringPresets = false) }
+                    effects.emit(EditorEffect.ShowMessage(res.message))
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
 }

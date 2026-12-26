@@ -828,6 +828,8 @@ class EditorViewModel(
         lookPresetController.selectPresetImportStrategy(strategy)
     fun confirmPresetImport() = lookPresetController.confirmPresetImport()
     fun dismissPresetImportPreview() = lookPresetController.dismissPresetImportPreview()
+    fun importLookFromVerifiedJson(json: String, displayName: String) =
+        lookPresetController.importLookFromVerifiedJson(json, displayName)
 
     // --- Delegated Snapshots, Favorites, .pxe Persistence & Draft Recovery ---
 

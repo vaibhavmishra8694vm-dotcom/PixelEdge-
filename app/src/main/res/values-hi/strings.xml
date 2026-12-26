@@ -1108,4 +1108,31 @@
     <string name="editor_raw_badge_libraw_bayer">RAW लीनियर (LibRaw Bayer)</string>
     <string name="editor_raw_badge_libraw_xtrans">RAW लीनियर (LibRaw X-Trans)</string>
     <string name="editor_raw_libraw_fallback">प्रीव्यू फ़ॉलबैक (LibRaw उपलब्ध नहीं)</string>
+    <!-- Share look as code + QR -->
+    <string name="editor_look_share_menu_button">कोड + QR से शेयर करें</string>
+    <string name="editor_look_share_dialog_title">लुक शेयर करें</string>
+    <string name="editor_look_share_qr_content_desc">लुक %1$s का QR कोड</string>
+    <string name="editor_look_share_qr_too_long">यह लुक पढ़े जा सकने वाले QR कोड के लिए बहुत बड़ा है। शेयर करने के लिए नीचे दिया गया टेक्स्ट कोड इस्तेमाल करें।</string>
+    <string name="editor_look_share_code_label">लुक कोड</string>
+    <string name="editor_look_share_copy">कॉपी</string>
+    <string name="editor_look_share_copied">लुक कोड कॉपी हो गया</string>
+    <string name="editor_look_share_action">शेयर करें</string>
+    <string name="editor_look_share_close">बंद करें</string>
+    <string name="editor_look_share_chooser_title">लुक कोड शेयर करें</string>
+    <string name="editor_look_share_message_template">PixelEdge लुक "%1$s":\n%2$s</string>
+    <string name="editor_look_import_chip">कोड इम्पोर्ट करें</string>
+    <string name="editor_look_import_dialog_title">लुक कोड इम्पोर्ट करें</string>
+    <string name="editor_look_import_code_label">लुक कोड या मैसेज</string>
+    <string name="editor_look_import_code_hint">PXE1: कोड या चैट मैसेज पेस्ट करें</string>
+    <string name="editor_look_import_read_qr">फ़ोटो से QR पढ़ें</string>
+    <string name="editor_look_import_reading_qr">QR कोड पढ़ा जा रहा है…</string>
+    <string name="editor_look_import_qr_not_found">इस फ़ोटो में कोई पढ़ा जा सकने वाला QR कोड नहीं मिला।</string>
+    <string name="editor_look_import_qr_loaded">QR कोड फ़ील्ड में भर दिया गया है। नीचे देखकर इम्पोर्ट टैप करें।</string>
+    <string name="editor_look_import_preview_label">इम्पोर्ट के लिए तैयार</string>
+    <string name="editor_look_import_action">इम्पोर्ट</string>
+    <string name="editor_look_import_duplicate_error">"%1$s" नाम का कस्टम लुक पहले से मौजूद है। इम्पोर्ट करने से पहले उसका नाम बदलें या हटाएँ।</string>
+    <string name="editor_look_import_error_not_a_look">यह PixelEdge लुक कोड नहीं है।</string>
+    <string name="editor_look_import_error_newer_version">यह लुक PixelEdge के नए वर्ज़न में बनाया गया है।</string>
+    <string name="editor_look_import_error_corrupt">यह लुक कोड अधूरा या खराब है।</string>
+    <string name="editor_look_import_error_invalid_preset">यह लुक प्रीसेट अमान्य है और इम्पोर्ट नहीं किया जा सकता।</string>
 </resources>

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ImportExport
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -105,6 +106,7 @@ fun EditorLooksStrip(
     onClearLook: () -> Unit,
     onOpenSavePreset: () -> Unit,
     onOpenPackManager: () -> Unit,
+    onOpenImportLookCode: () -> Unit = {},
     onManageCustomPreset: (StudioLookPreset) -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier
@@ -255,6 +257,37 @@ fun EditorLooksStrip(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenImportLookCode,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.editor_look_import_chip),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colorScheme.surfaceContainer,
+                        labelColor = accent,
+                        iconColor = accent
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = accent.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("editor_looks_import_code_button")
+                )
                 LookPackCategory.uiStripCategories.forEach { cat ->
                     val label = when {
                         cat == LookPackCategory.CUSTOM && customPresets.isNotEmpty() ->
