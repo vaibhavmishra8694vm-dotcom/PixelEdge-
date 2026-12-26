@@ -150,7 +150,7 @@
     <string name="editor_recipe_actions">RECIPE &amp; STACK</string>
     <string name="editor_reset_param">Reset active parameter</string>
     <string name="editor_hold_compare">Hold to compare original</string>
-    <string name="editor_gesture_hint">↕ Swipe vertically to choose param  •  ↔ Drag horizontally to adjust</string>
+    <string name="editor_gesture_hint">↕ Swipe up for next param, down for previous  •  ↔ Drag horizontally to adjust</string>
     <string name="editor_inspect_hint">Pinch or drag to inspect  •  Double-tap to reset zoom</string>
     <string name="editor_node_disabled_tag">OFF</string>
     <string name="editor_auto_tone">Auto-Tone</string>
@@ -281,7 +281,7 @@
     <string name="editor_looks_strength">STRENGTH</string>
     <string name="editor_looks_empty_custom">No custom presets yet. Adjust any look or tool and tap Save Preset.</string>
     <string name="editor_looks_manage_desc">Manage custom preset</string>
-    <string name="editor_looks_hint">↕ Swipe vertically to step looks  •  ↔ Drag horizontally for strength (0–150%)</string>
+    <string name="editor_looks_hint">↕ Swipe up for next look, down for previous  •  ↔ Drag horizontally for strength (0–150%)</string>
     <string name="editor_looks_cleared">Look reset to neutral</string>
     <string name="editor_preset_save_title">Save Custom Preset</string>
     <string name="editor_preset_name_label">Preset Name</string>
@@ -482,7 +482,7 @@
     <string name="editor_more_curve_graph">Curve Graph</string>
     <string name="editor_more_reset_zoom">Reset Zoom</string>
     <string name="editor_help_title">Editor Quick Guide</string>
-    <string name="editor_help_body">• Swipe up/down on the photo to pick a control.\n• Swipe left/right to adjust the value.\n• Pinch to zoom and double-tap to reset view.\n• Press and hold the photo (or Compare) to peek at the original.\n• Use Styles, Layers, Tools, and Export at the bottom. Every tool has its own controls, including HDR Tone, Double Exposure, Expand, Portrait, Brush, Tonal Contrast, Perspective, Optics, and Film Look.\n• Rate, flag, color-label, and organize photos into Albums in Gallery, and back them up in Settings.\n• Use the overflow menu to Copy, Paste, Sync, or Bulk Apply edits across photos.\n• In Export, pick social/print sizes, Crop/Fit mode, target file size, output sharpening, and export watermarks.\n• Switch between System, English, and Hindi in Settings → Appearance.\n• Tap Customize at the end of the Tools strip (or inside the Tool Hub) to pin and reorder your favourite tools.</string>
+    <string name="editor_help_body">• Swipe up on the photo for the next control, or down for the previous one.\n• Swipe left/right to adjust the value.\n• Pinch to zoom and double-tap to reset view.\n• Press and hold the photo (or Compare) to peek at the original.\n• Use Styles, Layers, Tools, and Export at the bottom. Every tool has its own controls, including HDR Tone, Double Exposure, Expand, Portrait, Brush, Tonal Contrast, Perspective, Optics, and Film Look.\n• Rate, flag, color-label, and organize photos into Albums in Gallery, and back them up in Settings.\n• Use the overflow menu to Copy, Paste, Sync, or Bulk Apply edits across photos.\n• In Export, pick social/print sizes, Crop/Fit mode, target file size, output sharpening, and export watermarks.\n• Switch between System, English, and Hindi in Settings → Appearance.\n• Tap Customize at the end of the Tools strip (or inside the Tool Hub) to pin and reorder your favourite tools.</string>
     <string name="editor_help_got_it">Got it</string>
     <string name="editor_more_toggle">More</string>
     <string name="editor_less_toggle">Less</string>
@@ -526,6 +526,12 @@
     <string name="editor_tool_action_apply">Apply</string>
     <string name="editor_tool_action_mask">Mask</string>
     <string name="editor_tool_action_layers">Layers</string>
+    <string name="editor_tool_action_controls">Controls</string>
+    <string name="editor_tool_action_styles">Styles</string>
+    <string name="editor_tool_action_controls_show">Show tool controls</string>
+    <string name="editor_tool_action_controls_hide">Hide tool controls</string>
+    <string name="editor_tool_action_styles_show">Show styles</string>
+    <string name="editor_tool_action_styles_hide">Hide styles</string>
     <string name="editor_tool_reset_param">Reset %1$s</string>
     <string name="editor_simple_layers_title">Layers</string>
     <string name="editor_simple_layers_empty">No masks created</string>
@@ -1144,8 +1150,8 @@
     <string name="welcome_page2_title">Private and fully offline</string>
     <string name="welcome_page2_body">PixelEdge works completely offline with no account required. Your photos and edits stay on your device.</string>
     <string name="welcome_page3_title">One smooth gesture</string>
-    <string name="welcome_page3_body">Drag vertically on the photo to choose a parameter. Drag horizontally to adjust its value.</string>
-    <string name="welcome_gesture_demo_desc">Animation showing vertical drag to pick a parameter and horizontal drag to adjust its value</string>
+    <string name="welcome_page3_body">Drag up on the photo for the next parameter, or down for the previous one. Drag horizontally to adjust its value.</string>
+    <string name="welcome_gesture_demo_desc">Animation showing upward drag for the next parameter, downward drag for the previous one, and horizontal drag to adjust its value</string>
     <string name="welcome_gesture_axis_vertical">Pick parameter</string>
     <string name="welcome_gesture_axis_horizontal">Set value</string>
     <string name="settings_tips_title">Tips</string>

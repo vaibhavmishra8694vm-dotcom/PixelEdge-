@@ -1078,16 +1078,18 @@ object EditorGestureEngine {
             return VerticalStepResult(newIndex = 0, remainingDyPx = 0f, stepped = false)
         }
         val safeCurrent = currentIndex.coerceIn(0, paramCount - 1)
-        val steps = (accumulatedDyPx / stepThresholdPx).toInt()
+        // Reversed natural direction: swipe UP (negative dy) moves DOWN the list (+1 next),
+        // swipe DOWN (positive dy) moves UP the list (-1 previous).
+        val steps = -(accumulatedDyPx / stepThresholdPx).toInt()
         if (steps == 0) {
             return VerticalStepResult(newIndex = safeCurrent, remainingDyPx = accumulatedDyPx, stepped = false)
         }
         val targetIndex = (safeCurrent + steps).coerceIn(0, paramCount - 1)
-        val actualDelta = targetIndex - safeCurrent
+        val actualIndexDelta = targetIndex - safeCurrent
         val remainder = if (targetIndex == 0 || targetIndex == paramCount - 1) {
             0f
         } else {
-            accumulatedDyPx - (actualDelta * stepThresholdPx)
+            accumulatedDyPx + (actualIndexDelta * stepThresholdPx)
         }
         return VerticalStepResult(
             newIndex = targetIndex,
@@ -1099,6 +1101,7 @@ object EditorGestureEngine {
     /**
      * Computes parameter index directly from the gesture start index and total vertical drag delta
      * (truncating toward zero and clamping to valid bounds) to prevent frame-by-frame drift.
+     * Swipe UP (negative dy) moves DOWN the list (+1 next); swipe DOWN (positive dy) moves UP (-1 previous).
      */
     fun selectIndexFromTotalDelta(
         startIndex: Int,
@@ -1110,7 +1113,7 @@ object EditorGestureEngine {
             return 0.coerceAtMost((paramCount - 1).coerceAtLeast(0))
         }
         val safeStart = startIndex.coerceIn(0, paramCount - 1)
-        val steps = (totalDyPx / stepThresholdPx).toInt()
+        val steps = -(totalDyPx / stepThresholdPx).toInt()
         return (safeStart + steps).coerceIn(0, paramCount - 1)
     }
 

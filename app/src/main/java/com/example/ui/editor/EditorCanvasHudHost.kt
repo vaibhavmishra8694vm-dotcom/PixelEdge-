@@ -492,7 +492,8 @@ internal fun BoxScope.EditorFloatingBottomControls(
     hasScannedFaces: Boolean = false,
     onCancelFaceDetect: () -> Unit = {},
     onRescanFaces: () -> Unit = {},
-    onImportLensXml: () -> Unit = {}
+    onImportLensXml: () -> Unit = {},
+    isToolPanelExpanded: Boolean = true
 ) {
     Column(
         modifier = Modifier
@@ -736,7 +737,14 @@ internal fun BoxScope.EditorFloatingBottomControls(
             }
         }
 
-        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.LENS_BLUR) {
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.LENS_BLUR &&
+            EditorToolPanelPolicy.shouldShowFloatingQuickPanel(
+                nodeKind = selectedNode.kind,
+                activeToolId = uiState.activeToolId,
+                isPanelExpanded = isToolPanelExpanded
+            )
+        ) {
             val lensBlurParams = remember(selectedNode) {
                 com.example.core.imaging.LensBlurParams.fromNode(selectedNode)
             }
@@ -754,7 +762,14 @@ internal fun BoxScope.EditorFloatingBottomControls(
             }
         }
 
-        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null && selectedNode.kind == EditNodeKind.MOTION_BLUR) {
+        if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
+            selectedNode.kind == EditNodeKind.MOTION_BLUR &&
+            EditorToolPanelPolicy.shouldShowFloatingQuickPanel(
+                nodeKind = selectedNode.kind,
+                activeToolId = uiState.activeToolId,
+                isPanelExpanded = isToolPanelExpanded
+            )
+        ) {
             val motionBlurParams = remember(selectedNode) {
                 com.example.core.imaging.MotionBlurParams.fromNode(selectedNode)
             }
@@ -773,7 +788,12 @@ internal fun BoxScope.EditorFloatingBottomControls(
         }
 
         if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
-            com.example.core.imaging.StyleToolEngine.isStyleToolKind(selectedNode.kind)
+            com.example.core.imaging.StyleToolEngine.isStyleToolKind(selectedNode.kind) &&
+            EditorToolPanelPolicy.shouldShowFloatingQuickPanel(
+                nodeKind = selectedNode.kind,
+                activeToolId = uiState.activeToolId,
+                isPanelExpanded = isToolPanelExpanded
+            )
         ) {
             AnimatedVisibility(
                 visible = !uiState.gestureOverlay.isDragging,
@@ -791,7 +811,12 @@ internal fun BoxScope.EditorFloatingBottomControls(
         }
 
         if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
-            selectedNode.kind == EditNodeKind.HDR_SCAPE
+            selectedNode.kind == EditNodeKind.HDR_SCAPE &&
+            EditorToolPanelPolicy.shouldShowFloatingQuickPanel(
+                nodeKind = selectedNode.kind,
+                activeToolId = uiState.activeToolId,
+                isPanelExpanded = isToolPanelExpanded
+            )
         ) {
             AnimatedVisibility(
                 visible = !uiState.gestureOverlay.isDragging,
@@ -854,7 +879,12 @@ internal fun BoxScope.EditorFloatingBottomControls(
         }
 
         if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
-            selectedNode.kind == EditNodeKind.PORTRAIT_RETOUCH
+            selectedNode.kind == EditNodeKind.PORTRAIT_RETOUCH &&
+            EditorToolPanelPolicy.shouldShowFloatingQuickPanel(
+                nodeKind = selectedNode.kind,
+                activeToolId = uiState.activeToolId,
+                isPanelExpanded = isToolPanelExpanded
+            )
         ) {
             val portraitParams = remember(selectedNode) {
                 com.example.core.imaging.PortraitRetouchParams.fromNode(selectedNode)
@@ -899,7 +929,12 @@ internal fun BoxScope.EditorFloatingBottomControls(
         }
 
         if (!uiState.isMaskEditingMode && !uiState.isLooksMode && selectedNode != null &&
-            selectedNode.kind == EditNodeKind.FILM_GRAIN
+            selectedNode.kind == EditNodeKind.FILM_GRAIN &&
+            EditorToolPanelPolicy.shouldShowFloatingQuickPanel(
+                nodeKind = selectedNode.kind,
+                activeToolId = uiState.activeToolId,
+                isPanelExpanded = isToolPanelExpanded
+            )
         ) {
             AnimatedVisibility(
                 visible = !uiState.gestureOverlay.isDragging,

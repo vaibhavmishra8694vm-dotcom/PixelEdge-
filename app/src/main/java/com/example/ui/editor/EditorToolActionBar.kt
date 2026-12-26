@@ -21,9 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,10 +59,12 @@ import com.example.ui.theme.MonoBadgeStyle
 
 /**
  * Snapseed-style bottom action bar shown while a tool is open:
- *   - Parameter slider (name + monospace value) right above the action bar
+ *   - Expandable parameter row + value ruler (or fallback slider) shown only when [isPanelExpanded] is true
  *   - Cancel (x) on the left
- *   - "Mask" (+) and "Layers" (current mask thumbnail or layers icon) in the center
+ *   - Manual panel toggle ("Controls" or "Styles") in the center
  *   - Apply (tick) on the right
+ *
+ * Tool Layers/Masks lives exclusively in the top bar next to "Auto-saved".
  */
 @Composable
 fun EditorToolActionBar(
@@ -75,6 +80,9 @@ fun EditorToolActionBar(
     onOpenMaskOptions: () -> Unit,
     onOpenSimpleLayers: () -> Unit,
     onApply: () -> Unit,
+    isPanelExpanded: Boolean = true,
+    usesStylesToggleLabel: Boolean = false,
+    onTogglePanel: () -> Unit = {},
     activeParams: List<AdjustableParamSpec> = emptyList(),
     onSelectParamIndex: (Int) -> Unit = {},
     onDragSessionBoundary: () -> Unit = {},
@@ -106,7 +114,8 @@ fun EditorToolActionBar(
             HorizontalDivider(color = colorScheme.outlineVariant)
 
             val isGlobalOpticsTool = selectedNode.kind == EditNodeKind.CHROMATIC_ABERRATION
-            val showSlider = activeSpec != null &&
+            val showSlider = isPanelExpanded &&
+                activeSpec != null &&
                 selectedNode.kind != EditNodeKind.HEAL_RETOUCH &&
                 !isGlobalOpticsTool
             if (showSlider && activeSpec != null) {
@@ -260,31 +269,50 @@ fun EditorToolActionBar(
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                val toggleLabel = stringResource(
+                    if (usesStylesToggleLabel) R.string.editor_tool_action_styles else R.string.editor_tool_action_controls
+                )
+                val toggleDesc = stringResource(
+                    when {
+                        usesStylesToggleLabel && isPanelExpanded -> R.string.editor_tool_action_styles_hide
+                        usesStylesToggleLabel -> R.string.editor_tool_action_styles_show
+                        isPanelExpanded -> R.string.editor_tool_action_controls_hide
+                        else -> R.string.editor_tool_action_controls_show
+                    }
+                )
+                val toggleTint = if (isPanelExpanded) colorScheme.primary else colorScheme.onSurface
+                ToolActionCenterButton(
+                    label = toggleLabel,
+                    onClick = onTogglePanel,
+                    tint = toggleTint,
+                    modifier = Modifier
+                        .semantics { contentDescription = toggleDesc }
+                        .testTag("editor_tool_panel_toggle_button")
                 ) {
-                    if (!isGlobalOpticsTool) {
-                        ToolActionCenterButton(
-                            label = stringResource(R.string.editor_tool_action_mask),
-                            onClick = onOpenMaskOptions,
-                            modifier = Modifier.testTag("editor_tool_action_mask")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (usesStylesToggleLabel) {
+                                Icons.Rounded.AutoAwesome
+                            } else {
+                                Icons.Rounded.Tune
+                            },
+                            contentDescription = null,
+                            tint = toggleTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Icon(
+                            imageVector = if (isPanelExpanded) {
+                                Icons.Rounded.KeyboardArrowDown
+                            } else {
+                                Icons.Rounded.KeyboardArrowUp
+                            },
+                            contentDescription = null,
+                            tint = toggleTint,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
 
@@ -308,6 +336,7 @@ fun EditorToolActionBar(
 private fun ToolActionCenterButton(
     label: String,
     onClick: () -> Unit,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier,
     iconContent: @Composable () -> Unit
 ) {
@@ -316,7 +345,7 @@ private fun ToolActionCenterButton(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -324,7 +353,7 @@ private fun ToolActionCenterButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = tint,
             textAlign = TextAlign.Center,
             maxLines = 1
         )

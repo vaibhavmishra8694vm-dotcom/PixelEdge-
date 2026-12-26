@@ -151,7 +151,7 @@
     <string name="editor_recipe_actions">रेसिपी और स्टैक</string>
     <string name="editor_reset_param">सक्रिय पैरामीटर रीसेट करें</string>
     <string name="editor_hold_compare">मूल से तुलना करने के लिए दबाए रखें</string>
-    <string name="editor_gesture_hint">↕ पैरामीटर चुनने के लिए ऊपर/नीचे स्वाइप करें • ↔ मान बदलने के लिए दाएँ/बाएँ खींचें</string>
+    <string name="editor_gesture_hint">↕ अगले पैरामीटर के लिए ऊपर और पिछले के लिए नीचे स्वाइप करें • ↔ मान बदलने के लिए दाएँ/बाएँ खींचें</string>
     <string name="editor_inspect_hint">निरीक्षण के लिए पिंच या ड्रैग करें • ज़ूम रीसेट करने के लिए डबल-टैप करें</string>
     <string name="editor_node_disabled_tag">बंद</string>
     <string name="editor_auto_tone">ऑटो-टोन</string>
@@ -282,7 +282,7 @@
     <string name="editor_looks_strength">प्रभाव</string>
     <string name="editor_looks_empty_custom">अभी कोई कस्टम प्रीसेट नहीं है। कोई लुक या टूल बदलकर प्रीसेट सहेजें पर टैप करें।</string>
     <string name="editor_looks_manage_desc">कस्टम प्रीसेट प्रबंधित करें</string>
-    <string name="editor_looks_hint">↕ लुक बदलने के लिए ऊपर/नीचे स्वाइप करें • ↔ प्रभाव के लिए दाएँ/बाएँ खींचें (0–150%%)</string>
+    <string name="editor_looks_hint">↕ अगले लुक के लिए ऊपर और पिछले के लिए नीचे स्वाइप करें • ↔ प्रभाव के लिए दाएँ/बाएँ खींचें (0–150%%)</string>
     <string name="editor_looks_cleared">लुक न्यूट्रल पर रीसेट हुआ</string>
     <string name="editor_preset_save_title">कस्टम प्रीसेट सहेजें</string>
     <string name="editor_preset_name_label">प्रीसेट नाम</string>
@@ -483,7 +483,7 @@
     <string name="editor_more_curve_graph">कर्व ग्राफ़</string>
     <string name="editor_more_reset_zoom">ज़ूम रीसेट करें</string>
     <string name="editor_help_title">एडिटर त्वरित गाइड</string>
-    <string name="editor_help_body">• नियंत्रण चुनने के लिए फ़ोटो पर ऊपर/नीचे स्वाइप करें।\n• मान बदलने के लिए बाएँ/दाएँ स्वाइप करें।\n• ज़ूम करने के लिए पिंच करें और रीसेट करने के लिए डबल-टैप करें।\n• मूल फ़ोटो देखने के लिए फ़ोटो (या तुलना बटन) को दबाए रखें।\n• नीचे स्टाइल्स, लेयर्स, टूल्स और एक्सपोर्ट का उपयोग करें। हर टूल के अपने नियंत्रण हैं, जिनमें HDR टोन, Double Exposure, Expand, Portrait, Brush, Tonal Contrast, Perspective, Optics और फ़िल्म लुक शामिल हैं।\n• गैलरी में फ़ोटो को रेटिंग, फ़्लैग, रंग लेबल और एल्बम में व्यवस्थित करें, और सेटिंग्स में उनका बैकअप लें।\n• फ़ोटो के बीच एडिट्स कॉपी, पेस्ट, सिंक या बल्क लागू करने के लिए ओवरफ़्लो मेन्यू खोलें।\n• एक्सपोर्ट में सोशल/प्रिंट आकार, क्रॉप/फ़िट मोड, लक्ष्य फ़ाइल आकार, शार्पनिंग और वॉटरमार्क चुनें।\n• सेटिंग्स → रूप-रंग में सिस्टम, English और हिन्दी के बीच बदलें।\n• पसंदीदा टूल्स को पिन और क्रमबद्ध करने के लिए टूल्स पट्टी के अंत में कस्टमाइज़ पर टैप करें।</string>
+    <string name="editor_help_body">• अगले नियंत्रण के लिए फ़ोटो पर ऊपर और पिछले के लिए नीचे स्वाइप करें।\n• मान बदलने के लिए बाएँ/दाएँ स्वाइप करें।\n• ज़ूम करने के लिए पिंच करें और रीसेट करने के लिए डबल-टैप करें।\n• मूल फ़ोटो देखने के लिए फ़ोटो (या तुलना बटन) को दबाए रखें।\n• नीचे स्टाइल्स, लेयर्स, टूल्स और एक्सपोर्ट का उपयोग करें। हर टूल के अपने नियंत्रण हैं, जिनमें HDR टोन, Double Exposure, Expand, Portrait, Brush, Tonal Contrast, Perspective, Optics और फ़िल्म लुक शामिल हैं।\n• गैलरी में फ़ोटो को रेटिंग, फ़्लैग, रंग लेबल और एल्बम में व्यवस्थित करें, और सेटिंग्स में उनका बैकअप लें।\n• फ़ोटो के बीच एडिट्स कॉपी, पेस्ट, सिंक या बल्क लागू करने के लिए ओवरफ़्लो मेन्यू खोलें।\n• एक्सपोर्ट में सोशल/प्रिंट आकार, क्रॉप/फ़िट मोड, लक्ष्य फ़ाइल आकार, शार्पनिंग और वॉटरमार्क चुनें।\n• सेटिंग्स → रूप-रंग में सिस्टम, English और हिन्दी के बीच बदलें।\n• पसंदीदा टूल्स को पिन और क्रमबद्ध करने के लिए टूल्स पट्टी के अंत में कस्टमाइज़ पर टैप करें।</string>
     <string name="editor_help_got_it">समझ गया</string>
     <string name="editor_more_toggle">अधिक</string>
     <string name="editor_less_toggle">कम</string>
@@ -527,6 +527,12 @@
     <string name="editor_tool_action_apply">लागू करें</string>
     <string name="editor_tool_action_mask">मास्क</string>
     <string name="editor_tool_action_layers">लेयर्स</string>
+    <string name="editor_tool_action_controls">कंट्रोल्स</string>
+    <string name="editor_tool_action_styles">स्टाइल्स</string>
+    <string name="editor_tool_action_controls_show">टूल कंट्रोल्स दिखाएँ</string>
+    <string name="editor_tool_action_controls_hide">टूल कंट्रोल्स छिपाएँ</string>
+    <string name="editor_tool_action_styles_show">स्टाइल्स दिखाएँ</string>
+    <string name="editor_tool_action_styles_hide">स्टाइल्स छिपाएँ</string>
     <string name="editor_tool_reset_param">%1$s रीसेट करें</string>
     <string name="editor_simple_layers_title">लेयर्स</string>
     <string name="editor_simple_layers_empty">कोई मास्क नहीं बनाया गया</string>
@@ -1145,8 +1151,8 @@
     <string name="welcome_page2_title">प्राइवेट और पूरी तरह ऑफ़लाइन</string>
     <string name="welcome_page2_body">PixelEdge बिना अकाउंट के पूरी तरह ऑफ़लाइन काम करता है। आपकी फ़ोटो और एडिट हमेशा आपके डिवाइस पर ही रहते हैं।</string>
     <string name="welcome_page3_title">एक आसान जेस्चर</string>
-    <string name="welcome_page3_body">पैरामीटर चुनने के लिए फ़ोटो पर ऊपर-नीचे ड्रैग करें। उसका मान बदलने के लिए दाएँ-बाएँ ड्रैग करें।</string>
-    <string name="welcome_gesture_demo_desc">ऊपर-नीचे ड्रैग से पैरामीटर चुनने और दाएँ-बाएँ ड्रैग से मान बदलने का एनीमेशन</string>
+    <string name="welcome_page3_body">अगले पैरामीटर के लिए फ़ोटो पर ऊपर और पिछले के लिए नीचे ड्रैग करें। उसका मान बदलने के लिए दाएँ-बाएँ ड्रैग करें।</string>
+    <string name="welcome_gesture_demo_desc">ऊपर ड्रैग से अगला और नीचे ड्रैग से पिछला पैरामीटर चुनने तथा दाएँ-बाएँ ड्रैग से मान बदलने का एनीमेशन</string>
     <string name="welcome_gesture_axis_vertical">पैरामीटर चुनें</string>
     <string name="welcome_gesture_axis_horizontal">मान बदलें</string>
     <string name="settings_tips_title">टिप्स</string>

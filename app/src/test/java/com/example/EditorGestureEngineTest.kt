@@ -45,70 +45,85 @@ class EditorGestureEngineTest {
     }
 
     @Test
-    fun selectIndexFromTotalDelta_truncatesFromStartAndPreventsDrift() {
+    fun selectIndexFromTotalDelta_reversedDirectionTruncatesAndClampsWithoutWrap() {
         // Sub-step movements stay at startIndex without accumulation drift
         assertEquals(2, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, 109f, 110f))
         assertEquals(2, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, -109f, 110f))
 
-        // Exact step boundaries truncate toward zero
-        assertEquals(3, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, 110f, 110f))
-        assertEquals(4, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, 290f, 110f))
-        assertEquals(1, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, -110f, 110f))
-        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, -290f, 110f))
+        // Swipe UP (negative dy) moves DOWN the list (next item: +1, +2)
+        assertEquals(3, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, -110f, 110f))
+        assertEquals(4, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, -290f, 110f))
 
-        // Clamps strictly to [0, paramCount - 1]
-        assertEquals(7, EditorGestureEngine.selectIndexFromTotalDelta(5, 8, 999f, 110f))
-        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, -999f, 110f))
+        // Swipe DOWN (positive dy) moves UP the list (previous item: -1, -2)
+        assertEquals(1, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, 110f, 110f))
+        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, 290f, 110f))
+
+        // Stop at first and last item, no wrap
+        assertEquals(7, EditorGestureEngine.selectIndexFromTotalDelta(5, 8, -999f, 110f))
+        assertEquals(7, EditorGestureEngine.selectIndexFromTotalDelta(7, 8, -150f, 110f))
+        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(2, 8, 999f, 110f))
+        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(0, 8, 150f, 110f))
 
         // Returning to start dy always restores startIndex (zero drift)
         assertEquals(3, EditorGestureEngine.selectIndexFromTotalDelta(3, 8, 0f, 110f))
 
         // Degenerate/non-finite inputs are handled safely
-        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(0, 1, 500f, 110f))
+        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(0, 1, -500f, 110f))
         assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(0, 8, Float.NaN, 110f))
-        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(0, 8, 200f, 0f))
+        assertEquals(0, EditorGestureEngine.selectIndexFromTotalDelta(0, 8, -200f, 0f))
     }
 
     @Test
-    fun stepVerticalSelection_stepsDownUpAndClampsAtBounds() {
+    fun stepVerticalSelection_reversedDirectionStepsAndClampsAtBounds() {
         // Below threshold -> no step, accumulates remainder
         val subThreshold = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 1,
             paramCount = 5,
-            accumulatedDyPx = 30f,
+            accumulatedDyPx = -30f,
             stepThresholdPx = 50f
         )
         assertFalse(subThreshold.stepped)
         assertEquals(1, subThreshold.newIndex)
-        assertEquals(30f, subThreshold.remainingDyPx, 0.001f)
+        assertEquals(-30f, subThreshold.remainingDyPx, 0.001f)
 
-        // Single step down with remainder preserved
-        val stepDown = EditorGestureEngine.stepVerticalSelection(
+        // Single swipe UP (-65px) moves DOWN the list (1 -> 2) with -15px remainder preserved
+        val stepNext = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 1,
+            paramCount = 5,
+            accumulatedDyPx = -65f,
+            stepThresholdPx = 50f
+        )
+        assertTrue(stepNext.stepped)
+        assertEquals(2, stepNext.newIndex)
+        assertEquals(-15f, stepNext.remainingDyPx, 0.001f)
+
+        // Single swipe DOWN (+65px) moves UP the list (2 -> 1) with +15px remainder preserved
+        val stepPrev = EditorGestureEngine.stepVerticalSelection(
+            currentIndex = 2,
             paramCount = 5,
             accumulatedDyPx = 65f,
             stepThresholdPx = 50f
         )
-        assertTrue(stepDown.stepped)
-        assertEquals(2, stepDown.newIndex)
-        assertEquals(15f, stepDown.remainingDyPx, 0.001f)
+        assertTrue(stepPrev.stepped)
+        assertEquals(1, stepPrev.newIndex)
+        assertEquals(15f, stepPrev.remainingDyPx, 0.001f)
 
-        // Multi-step upward fast flick clamped at index 0 with remainder cleared
+        // Multi-step downward fast flick clamped at index 0 with remainder cleared (no wrap)
         val clampedTop = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 2,
             paramCount = 5,
-            accumulatedDyPx = -240f,
+            accumulatedDyPx = 240f,
             stepThresholdPx = 50f
         )
         assertTrue(clampedTop.stepped)
         assertEquals(0, clampedTop.newIndex)
         assertEquals(0f, clampedTop.remainingDyPx, 0.001f)
 
-        // Already at bottom bound -> no step
+        // Already at last item, swipe UP -> no step, no wrap
         val clampedBottom = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 4,
             paramCount = 5,
-            accumulatedDyPx = 120f,
+            accumulatedDyPx = -120f,
             stepThresholdPx = 50f
         )
         assertFalse(clampedBottom.stepped)

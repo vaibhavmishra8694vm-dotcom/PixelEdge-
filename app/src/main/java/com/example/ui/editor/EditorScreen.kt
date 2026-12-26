@@ -118,6 +118,7 @@ fun EditorScreen(
     var showImportLookCodeDialog by remember { mutableStateOf(false) }
     var activeStrip by rememberSaveable { mutableStateOf(EditorBottomStripTab.NONE) }
     var showToolControlsBar by rememberSaveable { mutableStateOf(false) }
+    var isToolPanelExpanded by rememberSaveable { mutableStateOf(false) }
     var showSimpleLayersSheet by rememberSaveable { mutableStateOf(false) }
     var showMaskOptionsSheet by rememberSaveable { mutableStateOf(false) }
     var showExportActionSheet by rememberSaveable { mutableStateOf(false) }
@@ -445,6 +446,7 @@ fun EditorScreen(
         showInteractiveMaskOverlay = showInteractiveMaskOverlay,
         isMaskRefineSwipeMode = isMaskRefineSwipeMode,
         showActiveToolStripBar = showActiveToolStripBar,
+        isToolPanelExpanded = isToolPanelExpanded,
         lassoDraftPoints = lassoDraftPoints,
         axisSlopPx = axisSlopPx,
         verticalStepPx = verticalStepPx,
@@ -504,11 +506,18 @@ fun EditorScreen(
                         onDragSessionBoundary = viewModel::endParameterDragSession,
                         onParamValueChange = viewModel::applyActiveParameterValue,
                         onResetParam = viewModel::resetActiveParameter,
+                        isPanelExpanded = isToolPanelExpanded,
+                        usesStylesToggleLabel = EditorToolPanelPolicy.usesStylesToggleLabelForNode(
+                            nodeKind = selectedNode.kind,
+                            activeToolId = uiState.activeToolId
+                        ),
+                        onTogglePanel = { isToolPanelExpanded = !isToolPanelExpanded },
                         onCancel = {
                             viewModel.cancelToolSession()
                             showSimpleLayersSheet = false
                             showMaskOptionsSheet = false
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                             activeStrip = EditorBottomStripTab.TOOLS
                         },
                         onOpenMaskOptions = {
@@ -524,6 +533,7 @@ fun EditorScreen(
                             showSimpleLayersSheet = false
                             showMaskOptionsSheet = false
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                         }
                     )
                 }
@@ -562,11 +572,13 @@ fun EditorScreen(
                         viewModel.selectToolFromHub(kind)
                         activeStrip = EditorBottomStripTab.NONE
                         showToolControlsBar = true
+                        isToolPanelExpanded = EditorToolPanelPolicy.autoOpensControlPanelForNode(kind)
                     },
                     onToolIdSelectedFromHub = { toolId ->
                         viewModel.selectToolById(toolId)
                         activeStrip = EditorBottomStripTab.NONE
                         showToolControlsBar = true
+                        isToolPanelExpanded = EditorToolPanelPolicy.autoOpensControlPanel(toolId)
                     },
                     lassoDraftCount = lassoDraftPoints.size,
                     onOpenImportLookCode = { showImportLookCodeDialog = true },
@@ -584,10 +596,14 @@ fun EditorScreen(
                     onLassoClearDraft = { lassoDraftPoints = emptyList() },
                     onCustomizeStrip = { showCustomizeStripSheet = true },
                     onEditNodeFromLayers = { nodeId ->
+                        val nodeKind = currentGraph.findNode(nodeId)?.kind
                         viewModel.selectNode(nodeId)
                         viewModel.dismissSheet()
                         activeStrip = EditorBottomStripTab.NONE
                         showToolControlsBar = true
+                        isToolPanelExpanded = nodeKind?.let {
+                            EditorToolPanelPolicy.autoOpensControlPanelForNode(it)
+                        } ?: false
                     },
                     modifier = dockedPanelModifier
                 )
@@ -622,15 +638,18 @@ fun EditorScreen(
                             viewModel.selectToolFromHub(kind)
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = true
+                            isToolPanelExpanded = EditorToolPanelPolicy.autoOpensControlPanelForNode(kind)
                         },
                         onSelectToolById = { toolId ->
                             viewModel.selectToolById(toolId)
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = true
+                            isToolPanelExpanded = EditorToolPanelPolicy.autoOpensControlPanel(toolId)
                         },
                         onExpandToolGrid = {
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             viewModel.openSheet(EditorActiveSheet.TOOL_HUB)
                         },
@@ -648,11 +667,13 @@ fun EditorScreen(
                         onOpenFullStyles = {
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                             viewModel.enterLooksMode()
                         },
                         onExportFullRes = {
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                             viewModel.openExportSheet()
                         },
                         onShare = {
@@ -700,6 +721,7 @@ fun EditorScreen(
                                 activeStrip = EditorBottomStripTab.NONE
                             } else {
                                 showToolControlsBar = false
+                                isToolPanelExpanded = false
                                 activeStrip = if (activeStrip == EditorBottomStripTab.STYLES) {
                                     EditorBottomStripTab.NONE
                                 } else {
@@ -712,6 +734,7 @@ fun EditorScreen(
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                             activeStrip = if (activeStrip == EditorBottomStripTab.LAYERS) {
                                 EditorBottomStripTab.NONE
                             } else {
@@ -727,6 +750,7 @@ fun EditorScreen(
                             } else {
                                 if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
                                 showToolControlsBar = false
+                                isToolPanelExpanded = false
                                 activeStrip = if (activeStrip == EditorBottomStripTab.TOOLS) {
                                     EditorBottomStripTab.NONE
                                 } else {
@@ -742,6 +766,7 @@ fun EditorScreen(
                             } else {
                                 if (uiState.activeSheet.isDockedPanel()) viewModel.dismissSheet()
                                 showToolControlsBar = false
+                                isToolPanelExpanded = false
                                 activeStrip = EditorBottomStripTab.NONE
                                 showExportActionSheet = !showExportActionSheet
                             }
@@ -749,6 +774,7 @@ fun EditorScreen(
                         onExpandToolGrid = {
                             activeStrip = EditorBottomStripTab.NONE
                             showToolControlsBar = false
+                            isToolPanelExpanded = false
                             if (uiState.isLooksMode) viewModel.exitLooksMode()
                             if (uiState.activeSheet == EditorActiveSheet.TOOL_HUB) {
                                 viewModel.dismissSheet()
@@ -932,6 +958,7 @@ fun EditorScreen(
                 onExportFullRes = {
                     showExportActionSheet = false
                     showToolControlsBar = false
+                    isToolPanelExpanded = false
                     activeStrip = EditorBottomStripTab.NONE
                     viewModel.openExportSheet()
                 },

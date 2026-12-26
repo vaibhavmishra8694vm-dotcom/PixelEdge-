@@ -368,17 +368,17 @@ private fun WelcomeGesturePage(
 
                     when {
                         phase < 0.22f -> {
-                            // Vertical drag up: row 1 -> row 0
+                            // Vertical drag up: selection moves DOWN list (row 1 -> row 2)
                             val p = easeInOut(phase / 0.22f)
-                            activeRowFloat = 1f - p
+                            activeRowFloat = 1f + p
                             valueFraction = 0.52f
                             pointerX = w * 0.50f
                             pointerY = lerp(rowCenterY(1), rowCenterY(0), p)
                         }
                         phase < 0.44f -> {
-                            // Vertical drag down: row 0 -> row 1
+                            // Vertical drag down: selection moves UP list (row 2 -> row 1)
                             val p = easeInOut((phase - 0.22f) / 0.22f)
-                            activeRowFloat = p
+                            activeRowFloat = 2f - p
                             valueFraction = 0.52f
                             pointerX = w * 0.50f
                             pointerY = lerp(rowCenterY(0), rowCenterY(1), p)

@@ -91,6 +91,7 @@ internal data class EditorCanvasSlotModel(
     val showInteractiveMaskOverlay: Boolean,
     val isMaskRefineSwipeMode: Boolean,
     val showActiveToolStripBar: Boolean,
+    val isToolPanelExpanded: Boolean = true,
     val lassoDraftPoints: List<MaskBrushPoint>,
     val axisSlopPx: Float,
     val verticalStepPx: Float,
@@ -617,7 +618,7 @@ internal fun EditorPhotoCanvasSlot(
                     activeSpec = activeSpec,
                     isMaskRefineSwipeMode = model.isMaskRefineSwipeMode,
                     viewModel = viewModel,
-                    showActiveParamHud = !(model.showActiveToolStripBar && activeSpec != null)
+                    showActiveParamHud = !(model.showActiveToolStripBar && model.isToolPanelExpanded && activeSpec != null)
                 )
 
                 EditorCenterSelectorOverlay(
@@ -654,7 +655,8 @@ internal fun EditorPhotoCanvasSlot(
                     onRescanFaces = {
                         faceScanTrigger++
                     },
-                    onImportLensXml = onImportLensXml
+                    onImportLensXml = onImportLensXml,
+                    isToolPanelExpanded = model.isToolPanelExpanded
                 )
             }
         }
