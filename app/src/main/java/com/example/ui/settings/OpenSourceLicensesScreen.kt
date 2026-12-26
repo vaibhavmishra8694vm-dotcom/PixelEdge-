@@ -208,6 +208,13 @@ object OpenSourceLicenseCatalog {
             licenseBadge = "CC BY-SA 3.0",
             category = LicenseCategory.LIBRARIES,
             assetPath = "licenses/lensfun_CC_BY_SA_3_0_LICENSE.txt"
+        ),
+        OpenSourceLicenseEntry(
+            id = "android_core_apache_libraries",
+            title = "AndroidX, Kotlin, Coroutines, Coil & Transitive Libs",
+            licenseBadge = "Apache 2.0",
+            category = LicenseCategory.LIBRARIES,
+            assetPath = "licenses/apache_2_0_libraries_LICENSE.txt"
         )
     )
 

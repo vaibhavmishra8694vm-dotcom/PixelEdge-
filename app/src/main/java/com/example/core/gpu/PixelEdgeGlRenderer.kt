@@ -705,7 +705,7 @@ class PixelEdgeGlRenderer(
             sourceHeight = buffer.height
             true
         } catch (t: Throwable) {
-            Log.w(TAG, "Skipped linear FP16 upload: ${t.localizedMessage ?: "error"}")
+            Log.w(TAG, "Skipped linear FP16 upload: ${t.javaClass.simpleName}")
             false
         }
     }
@@ -751,7 +751,7 @@ class PixelEdgeGlRenderer(
             sourceHeight = texHeight
             true
         } catch (t: Throwable) {
-            Log.w(TAG, "Skipped GPU source upload: ${t.localizedMessage ?: "bitmap unavailable"}")
+            Log.w(TAG, "Skipped GPU source upload: ${t.javaClass.simpleName}")
             false
         } finally {
             if (tempCopy != null && !tempCopy.isRecycled) {

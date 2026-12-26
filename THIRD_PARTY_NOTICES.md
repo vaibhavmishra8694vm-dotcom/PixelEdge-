@@ -34,6 +34,11 @@ This document lists bundled open-source models, datasets, libraries, and fonts i
   - **Source:** `https://www.libraw.org/data/LibRaw-0.22.3.tar.gz`
   - **SHA-256:** `789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4`
   - **Integration:** Unmodified LibRaw source compiled into a separate dynamically linked shared library (`libraw.so`) with no GPL demosaic packs, loaded by PixelEdge's thin JNI wrapper (`libpixeledge_raw.so`). Enabled in CI builds with `-PenableLibRaw=true`; omitted cleanly when `-PenableLibRaw=false` (embedded preview fallback).
+- **AndroidX, Kotlin, Coroutines, Coil & Transitive Libraries:** Apache License 2.0 (`app/src/main/assets/licenses/apache_2_0_libraries_LICENSE.txt`).
+  - **AndroidX / Jetpack:** `core-ktx` 1.18.0, `activity-compose` 1.10.1, `compose-bom` 2024.09.00 (`ui`, `ui-graphics`, `ui-tooling-preview`, `material3`, `material-icons-core`, `material-icons-extended`), `lifecycle-*` 2.8.7, `navigation-compose` 2.8.9, `room-runtime`/`room-ktx` 2.7.0, `datastore-preferences` 1.1.7, `exifinterface` 1.3.7, transitive `work-runtime` 2.9.1.
+  - **Kotlin & Coroutines:** Kotlin stdlib 2.4.21, `kotlinx-coroutines-core` / `kotlinx-coroutines-android` 1.10.2.
+  - **Coil:** `io.coil-kt:coil-compose` 2.7.0.
+  - **Transitive Google Components:** `com.google.android.datatransport:transport-runtime` 2.2.6 and `transport-backend-cct` 2.3.3 (pulled by ML Kit Face Detection; merges `INTERNET` and `ACCESS_NETWORK_STATE`), plus `com.google.android.play:asset-delivery` 2.3.0 / `ai-delivery` 0.1.1-alpha01 (pulled by `litert` 2.4.1; merges `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, and `ACCESS_NETWORK_STATE`). Note: Google Play SDK terms also apply to Play-distributed artifacts where stated upstream.
 
 ## Bundled Lens Profile Database (`app/src/main/assets/lens_profiles/lensfun_db.xml.gz`)
 - **Source:** `https://github.com/lensfun/lensfun/tree/4305b30012fc9fff7fe167dafd140116837be698/data/db` (commit date `2026-12-21T11:30:23Z`, upstream `timestamp.txt`: `1577948414`).

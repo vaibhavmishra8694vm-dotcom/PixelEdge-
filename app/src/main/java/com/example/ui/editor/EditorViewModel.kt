@@ -610,7 +610,7 @@ class EditorViewModel(
         val strength = node.floatParam(EditGraph.PARAM_GRAIN_STYLE_STRENGTH, 0.8f).let { if (it <= 0.01f) 0.8f else it }
         val updatedNode = com.example.core.imaging.GrainyFilmCatalog.applyStyleToNode(node, style, strength)
         val next = graph.copy(nodes = graph.nodes.map { if (it.id == nodeId) updatedNode else it })
-        historyManager.commit(next, actionLabel = "Grainy Film: ${style.label}")
+        historyManager.commit(next, actionLabel = "Film Look: ${style.label}")
         syncHistoryToUiState(scheduleAutoSave = true)
     }
 
@@ -620,7 +620,7 @@ class EditorViewModel(
         val node = graph.findNode(nodeId) ?: return
         if (node.kind != EditNodeKind.FILM_GRAIN) return
         val next = graph.updateParameter(nodeId, key, value)
-        historyManager.commit(next, actionLabel = "Grainy Film", coalesceSameAction = true)
+        historyManager.commit(next, actionLabel = "Film Look", coalesceSameAction = true)
         syncHistoryToUiState(scheduleAutoSave = true)
     }
     fun selectParameterIndex(index: Int) = layerController.selectParameterIndex(index)

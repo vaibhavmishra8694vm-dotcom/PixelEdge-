@@ -334,9 +334,9 @@ object StudioToolCatalog {
             id = StudioToolId.GRAINY_FILM,
             kind = EditNodeKind.FILM_GRAIN,
             labelRes = R.string.tool_label_grainy_film,
-            title = "Grainy Film",
+            title = "Film Look",
             subtitle = "12 Film Stocks & Grain",
-            keywords = "grainy film grain texture analog silver halide roughness noise seed stock",
+            keywords = "film look grain texture analog silver halide roughness noise seed stock",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         ),
         StudioToolDescriptor(
@@ -388,9 +388,9 @@ object StudioToolCatalog {
             id = StudioToolId.GLAMOUR_GLOW,
             kind = EditNodeKind.GLAMOUR_GLOW,
             labelRes = R.string.tool_label_glamour_glow,
-            title = "Glamour Glow",
+            title = "Soft Glow",
             subtitle = "Soft Linear Diffusion",
-            keywords = "glamour glow dreamy soft diffusion warmth portrait light",
+            keywords = "soft glow dreamy diffusion warmth portrait light",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         ),
         StudioToolDescriptor(
@@ -433,9 +433,9 @@ object StudioToolCatalog {
             id = StudioToolId.RETROLUX,
             kind = EditNodeKind.RETRO_LUX,
             labelRes = R.string.tool_label_retrolux,
-            title = "Retrolux",
+            title = "Retro Light",
             subtitle = "Light Leaks & Scratches",
-            keywords = "retrolux retro light leak scratches randomize seed vintage film",
+            keywords = "retro light leak scratches randomize seed vintage film",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE)
         ),
         StudioToolDescriptor(
@@ -469,9 +469,9 @@ object StudioToolCatalog {
             id = StudioToolId.HDR_SCAPE,
             kind = EditNodeKind.HDR_SCAPE,
             labelRes = R.string.tool_label_hdr_scape,
-            title = "HDR Scape",
+            title = "HDR Tone",
             subtitle = "Multi-Scale Tone Map",
-            keywords = "hdr scape tone map local contrast shadows highlights dramatic natural people fine strong",
+            keywords = "hdr tone map local contrast shadows highlights dramatic natural people fine strong",
             categories = setOf(ToolHubCategory.ALL, ToolHubCategory.STYLE, ToolHubCategory.REFINE)
         ),
         StudioToolDescriptor(

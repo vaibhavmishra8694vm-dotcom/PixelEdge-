@@ -88,7 +88,7 @@ class ThemeAndStripCatalogTest {
         assertEquals("Colour Grade", StudioToolCatalog.stripLabelForKind(EditNodeKind.COLOR_GRADE_LUT))
         assertEquals("HSL Color", StudioToolCatalog.stripLabelForKind(EditNodeKind.HSL_MIXER))
         assertEquals("Healing", StudioToolCatalog.stripLabelForKind(EditNodeKind.HEAL_RETOUCH))
-        assertEquals("Grainy Film", StudioToolCatalog.stripLabelForKind(EditNodeKind.FILM_GRAIN))
+        assertEquals("Film Look", StudioToolCatalog.stripLabelForKind(EditNodeKind.FILM_GRAIN))
         assertEquals("AI Restore", StudioToolCatalog.stripLabelForKind(EditNodeKind.AI_RESTORE, hasAiModel = true))
         val aiTool = StudioToolCatalog.tools.first { it.kind == EditNodeKind.AI_RESTORE }
         assertEquals("Restore", StudioToolCatalog.titleForTool(aiTool, hasAiModel = false))
