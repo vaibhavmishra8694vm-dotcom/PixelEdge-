@@ -68,7 +68,7 @@ class Phase9UiPolishAndLifecycleTest {
         val stayTop = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 0,
             paramCount = 5,
-            accumulatedDyPx = -200f,
+            accumulatedDyPx = 200f,
             stepThresholdPx = 76f
         )
         assertEquals(0, stayTop.newIndex)
@@ -78,17 +78,17 @@ class Phase9UiPolishAndLifecycleTest {
         val stepDown = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 1,
             paramCount = 5,
-            accumulatedDyPx = 90f,
+            accumulatedDyPx = -90f,
             stepThresholdPx = 76f
         )
         assertEquals(2, stepDown.newIndex)
-        assertEquals(14f, stepDown.remainingDyPx, 0.001f)
+        assertEquals(-14f, stepDown.remainingDyPx, 0.001f)
         assertTrue(stepDown.stepped)
 
         val clampBottom = EditorGestureEngine.stepVerticalSelection(
             currentIndex = 3,
             paramCount = 5,
-            accumulatedDyPx = 400f,
+            accumulatedDyPx = -400f,
             stepThresholdPx = 76f
         )
         assertEquals(4, clampBottom.newIndex)
