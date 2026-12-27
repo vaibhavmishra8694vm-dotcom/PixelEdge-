@@ -6,8 +6,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import com.example.core.common.AppResult
 import com.example.core.common.ErrorReason
+import com.example.core.common.StreamSizeLimitExceededException
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -32,6 +34,7 @@ object OverlayAssetStore {
     const val DIR_NAME = "overlay_assets"
     const val MAX_LONG_EDGE_PX = 4096
     const val JPEG_QUALITY = 95
+    const val MAX_IMPORT_BYTES = 50L * 1024L * 1024L
 
     private val SAFE_ID_REGEX = Regex("^[a-f0-9]{12,64}\\.(jpg|png)$")
 
@@ -55,70 +58,137 @@ object OverlayAssetStore {
 
     /**
      * Copies and downsizes (long edge <= 4096 px) the picked system Photo Picker URI into
-     * app-private storage under a content-hash filename.
+     * app-private storage under a content-hash filename without buffering unbounded bytes in RAM.
      */
     fun importFromUri(context: Context, uri: Uri): AppResult<ImportedOverlayAsset> {
-        val bytes = try {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        val root = rootDir(context)
+        val srcTmpFile = try {
+            File.createTempFile("overlay_import_", ".tmp", root)
         } catch (t: Throwable) {
-            return AppResult.Error("Could not read selected photo.", cause = t, reason = ErrorReason.IO_FAILURE)
-        } ?: return AppResult.Error("Selected photo is unavailable.", reason = ErrorReason.IO_FAILURE)
-
-        if (bytes.isEmpty()) {
-            return AppResult.Error("Selected photo is empty.", reason = ErrorReason.CORRUPTED_IMAGE)
+            return AppResult.Error("Could not prepare temp file for photo.", cause = t, reason = ErrorReason.IO_FAILURE)
         }
 
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val srcW = bounds.outWidth
-        val srcH = bounds.outHeight
-        if (srcW <= 0 || srcH <= 0) {
-            return AppResult.Error("Unsupported image format.", reason = ErrorReason.UNSUPPORTED_MIME)
-        }
-
-        val sample = computeSampleSize(srcW, srcH, MAX_LONG_EDGE_PX)
-        val decoded = BitmapFactory.decodeByteArray(
-            bytes, 0, bytes.size,
-            BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-        ) ?: return AppResult.Error("Could not decode selected photo.", reason = ErrorReason.CORRUPTED_IMAGE)
-
-        val finalBmp = scaleDownIfNeeded(decoded, MAX_LONG_EDGE_PX)
-        if (finalBmp !== decoded) decoded.recycle()
-
-        val hasAlpha = finalBmp.hasAlpha() && detectTransparency(finalBmp)
-        val ext = if (hasAlpha) "png" else "jpg"
-        val digest = sha256Hex(bytes).take(24)
-        val assetId = "$digest.$ext"
-        val outFile = File(rootDir(context), assetId)
-
-        if (!outFile.exists()) {
-            val tmpFile = File(rootDir(context), "$assetId.tmp")
-            try {
-                FileOutputStream(tmpFile).use { fos ->
-                    if (hasAlpha) {
-                        finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
-                    } else {
-                        finalBmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)
-                    }
-                    fos.flush()
+        var decoded: Bitmap? = null
+        var finalBmp: Bitmap? = null
+        try {
+            val digestHex = try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    copyStreamBoundedWithSha256(input, srcTmpFile, MAX_IMPORT_BYTES)
                 }
-                if (!tmpFile.renameTo(outFile)) {
-                    tmpFile.copyTo(outFile, overwrite = true)
-                    tmpFile.delete()
-                }
+            } catch (e: StreamSizeLimitExceededException) {
+                return AppResult.Error(
+                    "Selected photo exceeds the 50 MB size limit.",
+                    cause = e,
+                    reason = ErrorReason.IO_FAILURE
+                )
             } catch (t: Throwable) {
-                tmpFile.delete()
-                finalBmp.recycle()
-                return AppResult.Error("Failed saving second photo.", cause = t, reason = ErrorReason.IO_FAILURE)
+                return AppResult.Error("Could not read selected photo.", cause = t, reason = ErrorReason.IO_FAILURE)
+            } ?: return AppResult.Error("Selected photo is unavailable.", reason = ErrorReason.IO_FAILURE)
+
+            if (srcTmpFile.length() == 0L) {
+                return AppResult.Error("Selected photo is empty.", reason = ErrorReason.CORRUPTED_IMAGE)
             }
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(srcTmpFile.absolutePath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) {
+                return AppResult.Error("Unsupported image format.", reason = ErrorReason.UNSUPPORTED_MIME)
+            }
+
+            val sample = computeSampleSize(srcW, srcH, MAX_LONG_EDGE_PX)
+            decoded = BitmapFactory.decodeFile(
+                srcTmpFile.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            ) ?: return AppResult.Error("Could not decode selected photo.", reason = ErrorReason.CORRUPTED_IMAGE)
+
+            val scaled = scaleDownIfNeeded(decoded, MAX_LONG_EDGE_PX)
+            finalBmp = scaled
+            if (scaled !== decoded) {
+                decoded.recycle()
+                decoded = null
+            }
+
+            val hasAlpha = scaled.hasAlpha() && detectTransparency(scaled)
+            val ext = if (hasAlpha) "png" else "jpg"
+            val assetId = "${digestHex.take(24)}.$ext"
+            val outFile = File(root, assetId)
+
+            if (!outFile.exists()) {
+                val outTmpFile = File(root, "$assetId.tmp")
+                try {
+                    val compressed = FileOutputStream(outTmpFile).use { fos ->
+                        val ok = if (hasAlpha) {
+                            scaled.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                        } else {
+                            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)
+                        }
+                        fos.flush()
+                        ok
+                    }
+                    if (!compressed) {
+                        outTmpFile.delete()
+                        return AppResult.Error("Failed encoding second photo.", reason = ErrorReason.IO_FAILURE)
+                    }
+                    if (!outTmpFile.renameTo(outFile)) {
+                        outTmpFile.copyTo(outFile, overwrite = true)
+                        outTmpFile.delete()
+                    }
+                } catch (t: Throwable) {
+                    outTmpFile.delete()
+                    return AppResult.Error("Failed saving second photo.", cause = t, reason = ErrorReason.IO_FAILURE)
+                }
+            }
+            return AppResult.Success(ImportedOverlayAsset(assetId, scaled.width, scaled.height, hasAlpha))
+        } finally {
+            finalBmp?.let { if (!it.isRecycled) it.recycle() }
+            decoded?.let { if (!it.isRecycled) it.recycle() }
+            srcTmpFile.delete()
         }
-        val w = finalBmp.width
-        val h = finalBmp.height
-        finalBmp.recycle()
-        return AppResult.Success(ImportedOverlayAsset(assetId, w, h, hasAlpha))
+    }
+
+    /**
+     * Streams [input] into [destFile] with a hard byte cap while computing its lowercase SHA-256 hex digest.
+     * Throws [StreamSizeLimitExceededException] if more than [maxBytes] bytes are read.
+     */
+    internal fun copyStreamBoundedWithSha256(
+        input: InputStream,
+        destFile: File,
+        maxBytes: Long = MAX_IMPORT_BYTES
+    ): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        try {
+            FileOutputStream(destFile).use { fos ->
+                while (true) {
+                    val remaining = maxBytes - total
+                    val maxToRead = if (remaining >= buffer.size) {
+                        buffer.size
+                    } else {
+                        (remaining.toInt() + 1).coerceAtMost(buffer.size)
+                    }
+                    val read = input.read(buffer, 0, maxToRead)
+                    if (read == -1) break
+                    if (read == 0) continue
+                    total += read
+                    if (total > maxBytes) {
+                        throw StreamSizeLimitExceededException(maxBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    }
+                    md.update(buffer, 0, read)
+                    fos.write(buffer, 0, read)
+                }
+                fos.flush()
+            }
+        } catch (t: Throwable) {
+            destFile.delete()
+            throw t
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Loads an overlay bitmap capped to [maxLongEdgePx] for GL upload or export. */
@@ -151,10 +221,11 @@ object OverlayAssetStore {
         return deleted
     }
 
-    private fun computeSampleSize(w: Int, h: Int, maxEdge: Int): Int {
+    internal fun computeSampleSize(w: Int, h: Int, maxEdge: Int): Int {
+        if (maxEdge <= 0) return 1
         var sample = 1
-        var longEdge = max(w, h)
-        while (longEdge / sample > maxEdge * 2) {
+        val longEdge = max(w, h)
+        while (longEdge / (sample * 2) >= maxEdge) {
             sample *= 2
         }
         return sample
@@ -182,10 +253,5 @@ object OverlayAssetStore {
             y += stepY
         }
         return false
-    }
-
-    private fun sha256Hex(bytes: ByteArray): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(bytes).joinToString("") { "%02x".format(it) }
     }
 }

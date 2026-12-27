@@ -299,16 +299,34 @@ fun EditorExportSheet(
             }
 
             AnimatedVisibility(visible = options.format == ExportFormat.TIFF_16) {
-                ExportSwitchRow(
-                    title = stringResource(R.string.editor_export_tiff_deflate_title),
-                    subtitle = stringResource(R.string.editor_export_tiff_deflate_desc),
-                    checked = options.tiffDeflateCompression,
-                    enabled = controlsEnabled,
-                    onCheckedChange = { checked ->
-                        onUpdateOptions { it.copy(tiffDeflateCompression = checked) }
-                    },
-                    testTag = "export_tiff_deflate_switch"
-                )
+                val skippedFeatures = remember(graph, options) {
+                    com.example.core.imaging.FullResExportEngine.detectUnsupportedTiff16Features(graph, options)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ExportSwitchRow(
+                        title = stringResource(R.string.editor_export_tiff_deflate_title),
+                        subtitle = stringResource(R.string.editor_export_tiff_deflate_desc),
+                        checked = options.tiffDeflateCompression,
+                        enabled = controlsEnabled,
+                        onCheckedChange = { checked ->
+                            onUpdateOptions { it.copy(tiffDeflateCompression = checked) }
+                        },
+                        testTag = "export_tiff_deflate_switch"
+                    )
+                    Text(
+                        text = if (skippedFeatures.isNotEmpty()) {
+                            stringResource(
+                                R.string.editor_export_tiff_skipped_active,
+                                skippedFeatures.joinToString(", ")
+                            )
+                        } else {
+                            stringResource(R.string.editor_export_tiff_unsupported_extras)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("export_tiff_unsupported_extras_warning")
+                    )
+                }
             }
 
             ExportSectionLabel(text = stringResource(R.string.editor_export_resolution))
@@ -374,7 +392,7 @@ fun EditorExportSheet(
 
             ExportExtrasSection(
                 options = options,
-                enabled = controlsEnabled,
+                enabled = controlsEnabled && options.format != ExportFormat.TIFF_16,
                 onUpdateOptions = onUpdateOptions
             )
 

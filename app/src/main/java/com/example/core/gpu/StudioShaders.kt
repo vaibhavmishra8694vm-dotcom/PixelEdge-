@@ -606,7 +606,10 @@ ${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
             if (p2.x > 0.5) ouv.x = 1.0 - ouv.x;
             if (ouv.x < 0.0 || ouv.x > 1.0 || ouv.y < 0.0 || ouv.y > 1.0) return base;
             vec4 sampled = texture(uOverlayTex, ouv);
-            vec3 top = overlaySrgbToLinear(clamp(sampled.rgb, vec3(0.0), vec3(1.0))) * exp2(wSh.x * 1.25);
+            float ovA = clamp(sampled.a, 0.0, 1.0);
+            if (ovA <= 0.0005) return base;
+            vec3 straightSrgb = clamp(sampled.rgb / ovA, vec3(0.0), vec3(1.0));
+            vec3 top = overlaySrgbToLinear(straightSrgb) * exp2(wSh.x * 1.25);
             if (abs(wSh.y) > 0.0005) {
                 float conPow = pow(2.0, wSh.y * 0.75);
                 top = vec3(0.18) * pow(max(top, vec3(1e-5)) / vec3(0.18), vec3(conPow));
@@ -614,7 +617,7 @@ ${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
             float l = luma(top);
             top = max(vec3(l) + (top - vec3(l)) * max(0.0, 1.0 + wSh.z), vec3(0.0));
             vec3 blended = applyBlend(base, top, uBlendMode);
-            return mix(base, blended, clamp(sampled.a, 0.0, 1.0));
+            return mix(base, blended, ovA);
         }
 
         float portraitSkinLikelihood(vec3 c) {

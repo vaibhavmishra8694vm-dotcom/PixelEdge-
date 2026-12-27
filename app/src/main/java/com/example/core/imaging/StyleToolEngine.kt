@@ -6,6 +6,7 @@ import com.example.core.graph.EditNode
 import com.example.core.graph.EditNodeKind
 import com.example.core.graph.NodeParamValue
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -56,7 +57,7 @@ data class StyleToolPreset(
  * Black and White, Noir, and Glamour Glow from `assets/styles/`.
  */
 object StyleToolCatalog {
-    private val cache = HashMap<EditNodeKind, List<StyleToolPreset>>()
+    private val cache = ConcurrentHashMap<EditNodeKind, List<StyleToolPreset>>()
 
     fun assetFileForKind(kind: EditNodeKind): String? = when (kind) {
         EditNodeKind.DRAMA -> "styles/drama.json"
@@ -86,7 +87,7 @@ object StyleToolCatalog {
         }.getOrDefault(emptyList())
         val resolved = if (parsed.isNotEmpty()) parsed else fallbackStyles(kind)
         if (resolved.isNotEmpty()) {
-            cache[kind] = resolved
+            return cache.putIfAbsent(kind, resolved) ?: resolved
         }
         return resolved
     }

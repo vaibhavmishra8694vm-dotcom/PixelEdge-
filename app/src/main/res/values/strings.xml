@@ -459,6 +459,8 @@
     <string name="editor_export_tiff_deflate_title">Deflate Compression (Lossless)</string>
     <string name="editor_export_tiff_deflate_desc">Smaller 16-bit TIFF files using ZIP/Deflate without losing precision</string>
     <string name="editor_export_exif_unsupported_tiff">16-bit TIFF writes core TIFF tags instead of camera EXIF</string>
+    <string name="editor_export_tiff_unsupported_extras">16-bit TIFF preserves raw tonal data and skips frames, canvas expand, text overlays, fit resize, output sharpening, and watermarks.</string>
+    <string name="editor_export_tiff_skipped_active">Skipped in 16-bit TIFF: %1$s</string>
     <string name="exif_label_raw_pipeline">RAW Pipeline</string>
 
     <!-- Photo-first Editor UI Redesign -->

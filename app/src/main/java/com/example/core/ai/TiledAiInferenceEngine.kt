@@ -86,8 +86,7 @@ object TiledAiInferenceEngine {
     ): Long {
         val clean = params.sanitized()
         val tensorHandle = handle as? TensorAiModelHandle
-        val effCore = tensorHandle?.manifestEntry?.coreTileSize()?.coerceAtMost(tileCoreSize) ?: tileCoreSize
-        val effHalo = tensorHandle?.manifestEntry?.overlap?.coerceAtLeast(haloPx) ?: haloPx
+        val (effCore, effHalo) = resolveTileAndHalo(tileCoreSize, haloPx, tensorHandle?.manifestEntry)
         val tile = planTiles(source.width, source.height, effCore, effHalo).firstOrNull() ?: return 0L
         val inLen = tile.paddedWidth * tile.paddedHeight * 3
         val scratchIn = FloatArray(inLen)
@@ -303,8 +302,7 @@ object TiledAiInferenceEngine {
         val detailPreserve = cleanParams.detailPreserve
         val blend = cleanParams.effectiveBlend()
         val tensorHandle = handle as? TensorAiModelHandle
-        val effCoreSize = tensorHandle?.manifestEntry?.coreTileSize()?.coerceAtMost(tileCoreSize) ?: tileCoreSize
-        val effHaloPx = tensorHandle?.manifestEntry?.overlap?.coerceAtLeast(haloPx) ?: haloPx
+        val (effCoreSize, effHaloPx) = resolveTileAndHalo(tileCoreSize, haloPx, tensorHandle?.manifestEntry)
         var ranMlTile = false
 
         val (img, stats) = runTiledSameScale(
@@ -472,11 +470,14 @@ object TiledAiInferenceEngine {
             val targetH = (source.height * appliedScale).toInt().coerceAtLeast(source.height)
             val scaleX = targetW.toFloat() / source.width.toFloat()
             val scaleY = targetH.toFloat() / source.height.toFloat()
-            val effCore = tensorHandle.manifestEntry.coreTileSize().coerceAtMost(tileCoreSize)
-            val effHalo = tensorHandle.manifestEntry.overlap.coerceAtLeast(haloPx)
+            val (effCore, effHalo) = resolveTileAndHalo(tileCoreSize, haloPx, tensorHandle.manifestEntry)
             val tiles = planTiles(source.width, source.height, effCore, effHalo)
-            val accumRgb = FloatArray(targetW * targetH * 3)
-            val accumWeight = FloatArray(targetW * targetH)
+            val outRgb = FloatArray(targetW * targetH * 3)
+            val accumulator = RowBandAccumulator(
+                width = targetW,
+                height = targetH,
+                requestedBandHeight = maxOutputBandHeight(tiles, targetH, scaleY)
+            )
             var ranMl = false
             var sanitizedAny = false
             var processed = 0
@@ -571,6 +572,14 @@ object TiledAiInferenceEngine {
                 val haloOutR = ((tile.paddedRight - tile.coreRight) * scaleX).toInt()
                 val haloOutB = ((tile.paddedBottom - tile.coreBottom) * scaleY).toInt()
 
+                accumulator.advanceTo(
+                    activeMinRow = outTileTop,
+                    outRgb = outRgb,
+                    source = source,
+                    scaleX = scaleX,
+                    scaleY = scaleY,
+                    trackMaxDelta = false
+                )
                 for (oy in 0 until outTileH) {
                     val wy = computeFeatherWeight1D(oy, outTileH, haloOutT, haloOutB)
                     val imgY = outTileTop + oy
@@ -578,13 +587,15 @@ object TiledAiInferenceEngine {
                         val wx = computeFeatherWeight1D(ox, outTileW, haloOutL, haloOutR)
                         val w = wx * wy
                         val imgX = outTileLeft + ox
-                        val pIdx = imgY * targetW + imgX
                         val ti = (oy * outTileW + ox) * 3
-                        val ai = pIdx * 3
-                        accumRgb[ai] += sanitizeChannel(outTileRgb[ti]) * w
-                        accumRgb[ai + 1] += sanitizeChannel(outTileRgb[ti + 1]) * w
-                        accumRgb[ai + 2] += sanitizeChannel(outTileRgb[ti + 2]) * w
-                        accumWeight[pIdx] += w
+                        accumulator.addPixel(
+                            imgX = imgX,
+                            imgY = imgY,
+                            r = sanitizeChannel(outTileRgb[ti]),
+                            g = sanitizeChannel(outTileRgb[ti + 1]),
+                            b = sanitizeChannel(outTileRgb[ti + 2]),
+                            w = w
+                        )
                     }
                 }
                 onProgress?.invoke((tile.index + 1).coerceAtMost(tiles.size), tiles.size)
@@ -593,27 +604,13 @@ object TiledAiInferenceEngine {
                 }
             }
 
-            val outRgb = FloatArray(targetW * targetH * 3)
-            for (py in 0 until targetH) {
-                val srcY = (py / scaleY).toInt().coerceIn(0, source.height - 1)
-                for (px in 0 until targetW) {
-                    val pIdx = py * targetW + px
-                    val w = accumWeight[pIdx]
-                    val ai = pIdx * 3
-                    if (w > 1e-6f && w.isFinite()) {
-                        val invW = 1f / w
-                        outRgb[ai] = sanitizeChannel(accumRgb[ai] * invW)
-                        outRgb[ai + 1] = sanitizeChannel(accumRgb[ai + 1] * invW)
-                        outRgb[ai + 2] = sanitizeChannel(accumRgb[ai + 2] * invW)
-                    } else {
-                        val srcX = (px / scaleX).toInt().coerceIn(0, source.width - 1)
-                        val si = (srcY * source.width + srcX) * 3
-                        outRgb[ai] = sanitizeChannel(source.rgb[si])
-                        outRgb[ai + 1] = sanitizeChannel(source.rgb[si + 1])
-                        outRgb[ai + 2] = sanitizeChannel(source.rgb[si + 2])
-                    }
-                }
-            }
+            accumulator.flushAll(
+                outRgb = outRgb,
+                source = source,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                trackMaxDelta = false
+            )
             val effectiveScale = max(1, Math.round(targetW.toFloat() / source.width.toFloat()))
             return FloatRgbImage(targetW, targetH, outRgb) to AiTileProcessingStats(
                 totalTiles = tiles.size,
@@ -656,14 +653,17 @@ object TiledAiInferenceEngine {
             val targetH = (stageInput.height * remainingFactor).toInt().coerceAtLeast(stageInput.height)
             if (targetW == stageInput.width && targetH == stageInput.height) break
 
-            val effTileCore = tensorHandle?.manifestEntry?.coreTileSize()?.coerceAtMost(tileCoreSize) ?: tileCoreSize
-            val effHaloPx = tensorHandle?.manifestEntry?.overlap?.coerceAtLeast(haloPx) ?: haloPx
+            val (effTileCore, effHaloPx) = resolveTileAndHalo(tileCoreSize, haloPx, tensorHandle?.manifestEntry)
             val tiles = planTiles(stageInput.width, stageInput.height, effTileCore, effHaloPx)
             totalTilesAllStages += tiles.size
-            val accumRgb = FloatArray(targetW * targetH * 3)
-            val accumWeight = FloatArray(targetW * targetH)
             val scaleX = targetW.toFloat() / stageInput.width.toFloat()
             val scaleY = targetH.toFloat() / stageInput.height.toFloat()
+            val outRgb = FloatArray(targetW * targetH * 3)
+            val accumulator = RowBandAccumulator(
+                width = targetW,
+                height = targetH,
+                requestedBandHeight = maxOutputBandHeight(tiles, targetH, scaleY)
+            )
 
             var scratchIn = FloatArray(0)
             var scratchOut = FloatArray(0)
@@ -745,6 +745,14 @@ object TiledAiInferenceEngine {
                 val haloOutR = ((tile.paddedRight - tile.coreRight) * scaleX).toInt()
                 val haloOutB = ((tile.paddedBottom - tile.coreBottom) * scaleY).toInt()
 
+                accumulator.advanceTo(
+                    activeMinRow = outTileTop,
+                    outRgb = outRgb,
+                    source = stageInput,
+                    scaleX = scaleX,
+                    scaleY = scaleY,
+                    trackMaxDelta = false
+                )
                 for (oy in 0 until outTileH) {
                     val wy = computeFeatherWeight1D(oy, outTileH, haloOutT, haloOutB)
                     val imgY = outTileTop + oy
@@ -752,13 +760,15 @@ object TiledAiInferenceEngine {
                         val wx = computeFeatherWeight1D(ox, outTileW, haloOutL, haloOutR)
                         val w = wx * wy
                         val imgX = outTileLeft + ox
-                        val pIdx = imgY * targetW + imgX
                         val ti = (oy * outTileW + ox) * 3
-                        val ai = pIdx * 3
-                        accumRgb[ai] += sanitizeChannel(scratchOut[ti]) * w
-                        accumRgb[ai + 1] += sanitizeChannel(scratchOut[ti + 1]) * w
-                        accumRgb[ai + 2] += sanitizeChannel(scratchOut[ti + 2]) * w
-                        accumWeight[pIdx] += w
+                        accumulator.addPixel(
+                            imgX = imgX,
+                            imgY = imgY,
+                            r = sanitizeChannel(scratchOut[ti]),
+                            g = sanitizeChannel(scratchOut[ti + 1]),
+                            b = sanitizeChannel(scratchOut[ti + 2]),
+                            w = w
+                        )
                     }
                 }
 
@@ -772,27 +782,13 @@ object TiledAiInferenceEngine {
                 }
             }
 
-            val outRgb = FloatArray(targetW * targetH * 3)
-            for (py in 0 until targetH) {
-                val srcY = (py / scaleY).toInt().coerceIn(0, stageInput.height - 1)
-                for (px in 0 until targetW) {
-                    val p = py * targetW + px
-                    val w = accumWeight[p]
-                    val ai = p * 3
-                    if (w > 1e-6f && w.isFinite()) {
-                        val invW = 1f / w
-                        outRgb[ai] = sanitizeChannel(accumRgb[ai] * invW)
-                        outRgb[ai + 1] = sanitizeChannel(accumRgb[ai + 1] * invW)
-                        outRgb[ai + 2] = sanitizeChannel(accumRgb[ai + 2] * invW)
-                    } else {
-                        val srcX = (px / scaleX).toInt().coerceIn(0, stageInput.width - 1)
-                        val si = (srcY * stageInput.width + srcX) * 3
-                        outRgb[ai] = sanitizeChannel(stageInput.rgb[si])
-                        outRgb[ai + 1] = sanitizeChannel(stageInput.rgb[si + 1])
-                        outRgb[ai + 2] = sanitizeChannel(stageInput.rgb[si + 2])
-                    }
-                }
-            }
+            accumulator.flushAll(
+                outRgb = outRgb,
+                source = stageInput,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                trackMaxDelta = false
+            )
             stageInput = FloatRgbImage(targetW, targetH, outRgb)
             if (abortedForThermal) break
         }
@@ -834,8 +830,13 @@ object TiledAiInferenceEngine {
     ): Pair<FloatRgbImage, AiTileProcessingStats> {
         val tiles = planTiles(source.width, source.height, tileCoreSize, haloPx)
         val totalPixels = source.width * source.height
-        val accumRgb = FloatArray(totalPixels * 3)
-        val accumWeight = FloatArray(totalPixels)
+        val finalRgb = FloatArray(totalPixels * 3)
+        val maxBandHeight = tiles.maxOfOrNull { it.paddedHeight } ?: 1
+        val accumulator = RowBandAccumulator(
+            width = source.width,
+            height = source.height,
+            requestedBandHeight = maxBandHeight
+        )
 
         var sanitizedAny = false
         var maxDelta = 0f
@@ -891,6 +892,16 @@ object TiledAiInferenceEngine {
             val haloRight = tile.paddedRight - tile.coreRight
             val haloBottom = tile.paddedBottom - tile.coreBottom
 
+            accumulator.advanceTo(
+                activeMinRow = tile.paddedTop,
+                outRgb = finalRgb,
+                source = source,
+                scaleX = 1f,
+                scaleY = 1f,
+                trackMaxDelta = true,
+                onDelta = { d -> if (d > maxDelta) maxDelta = d }
+            )
+
             for (ty in 0 until tile.paddedHeight) {
                 val wy = computeFeatherWeight1D(ty, tile.paddedHeight, haloTop, haloBottom)
                 val imgY = tile.paddedTop + ty
@@ -898,9 +909,7 @@ object TiledAiInferenceEngine {
                     val wx = computeFeatherWeight1D(tx, tile.paddedWidth, haloLeft, haloRight)
                     val w = wx * wy
                     val imgX = tile.paddedLeft + tx
-                    val pIdx = imgY * source.width + imgX
                     val ti = (ty * tile.paddedWidth + tx) * 3
-                    val ai = pIdx * 3
 
                     val outR = sanitizeChannel(scratchOut[ti])
                     val outG = sanitizeChannel(scratchOut[ti + 1])
@@ -908,10 +917,7 @@ object TiledAiInferenceEngine {
                     if (!scratchOut[ti].isFinite() || !scratchOut[ti + 1].isFinite() || !scratchOut[ti + 2].isFinite()) {
                         sanitizedAny = true
                     }
-                    accumRgb[ai] += outR * w
-                    accumRgb[ai + 1] += outG * w
-                    accumRgb[ai + 2] += outB * w
-                    accumWeight[pIdx] += w
+                    accumulator.addPixel(imgX = imgX, imgY = imgY, r = outR, g = outG, b = outB, w = w)
                 }
             }
             onProgress?.invoke(tile.index + 1, tiles.size)
@@ -920,29 +926,14 @@ object TiledAiInferenceEngine {
             }
         }
 
-        val finalRgb = FloatArray(totalPixels * 3)
-        for (p in 0 until totalPixels) {
-            val w = accumWeight[p]
-            val ai = p * 3
-            if (w > 1e-6f && w.isFinite()) {
-                val invW = 1f / w
-                val r = sanitizeChannel(accumRgb[ai] * invW)
-                val g = sanitizeChannel(accumRgb[ai + 1] * invW)
-                val b = sanitizeChannel(accumRgb[ai + 2] * invW)
-                finalRgb[ai] = r
-                finalRgb[ai + 1] = g
-                finalRgb[ai + 2] = b
-
-                val sr = sanitizeChannel(source.rgb[ai])
-                val sg = sanitizeChannel(source.rgb[ai + 1])
-                val sb = sanitizeChannel(source.rgb[ai + 2])
-                maxDelta = max(maxDelta, max(abs(r - sr), max(abs(g - sg), abs(b - sb))))
-            } else {
-                finalRgb[ai] = sanitizeChannel(source.rgb[ai])
-                finalRgb[ai + 1] = sanitizeChannel(source.rgb[ai + 1])
-                finalRgb[ai + 2] = sanitizeChannel(source.rgb[ai + 2])
-            }
-        }
+        accumulator.flushAll(
+            outRgb = finalRgb,
+            source = source,
+            scaleX = 1f,
+            scaleY = 1f,
+            trackMaxDelta = true,
+            onDelta = { d -> if (d > maxDelta) maxDelta = d }
+        )
 
         return FloatRgbImage(source.width, source.height, finalRgb) to AiTileProcessingStats(
             totalTiles = tiles.size,
@@ -1032,4 +1023,163 @@ object TiledAiInferenceEngine {
 
     internal fun sanitizeChannel(v: Float): Float =
         if (v.isFinite()) v.coerceIn(0f, 64f) else 0f
+
+    /**
+     * Resolves effective tile core and halo sizes so `core + 2 * halo` never exceeds the
+     * model manifest's `tileSize` and always satisfies `0 <= halo <= core / 2`.
+     */
+    internal fun resolveTileAndHalo(
+        requestedCore: Int,
+        requestedHalo: Int,
+        manifestEntry: AiModelManifestEntry?
+    ): Pair<Int, Int> {
+        val safeReqCore = requestedCore.coerceAtLeast(16)
+        val safeReqHalo = requestedHalo.coerceAtLeast(0)
+        if (manifestEntry == null) {
+            return safeReqCore to safeReqHalo.coerceIn(0, safeReqCore / 2)
+        }
+        val modelTileSize = manifestEntry.tileSize.coerceAtLeast(16)
+        val maxHaloForModel = (modelTileSize - 16).coerceAtLeast(0) / 2
+        val targetHalo = manifestEntry.overlap.coerceAtLeast(safeReqHalo).coerceAtMost(maxHaloForModel)
+        val maxCoreForModel = (modelTileSize - 2 * targetHalo).coerceAtLeast(16)
+        val effCore = min(safeReqCore, maxCoreForModel)
+        val effHalo = targetHalo.coerceIn(0, min(effCore / 2, maxHaloForModel))
+        return effCore to effHalo
+    }
+
+    private fun maxOutputBandHeight(
+        tiles: List<AiRestoreTile>,
+        targetH: Int,
+        scaleY: Float
+    ): Int {
+        var maxH = 1
+        for (tile in tiles) {
+            val outTop = floor(tile.paddedTop * scaleY).toInt().coerceIn(0, targetH - 1)
+            val outBottom = min(targetH, (tile.paddedBottom * scaleY).toInt().coerceAtLeast(outTop + 1))
+            maxH = max(maxH, outBottom - outTop)
+        }
+        return maxH
+    }
+}
+
+/**
+ * Sliding ring-buffer accumulator covering only the active tile-row band instead of allocating
+ * full-image `W * H * 3` float + `W * H` weight accumulators. Produces identical normalized
+ * outputs and zero seams when tiles are submitted row-by-row.
+ */
+internal class RowBandAccumulator(
+    val width: Int,
+    val height: Int,
+    requestedBandHeight: Int
+) {
+    val bandHeight: Int = requestedBandHeight.coerceIn(1, height)
+    private val bandRgb: FloatArray
+    private val bandWeight: FloatArray
+    private var nextFlushRow: Int = 0
+
+    val allocatedFloats: Long
+        get() = bandRgb.size.toLong() + bandWeight.size.toLong()
+
+    init {
+        val bandPixels = width.toLong() * bandHeight.toLong()
+        require(bandPixels * 3L <= Int.MAX_VALUE.toLong()) {
+            "Row band accumulator exceeds array limit (${width}x${bandHeight})"
+        }
+        bandRgb = FloatArray(bandPixels.toInt() * 3)
+        bandWeight = FloatArray(bandPixels.toInt())
+    }
+
+    fun advanceTo(
+        activeMinRow: Int,
+        outRgb: FloatArray,
+        source: FloatRgbImage,
+        scaleX: Float,
+        scaleY: Float,
+        trackMaxDelta: Boolean,
+        onDelta: ((Float) -> Unit)? = null
+    ) {
+        val target = activeMinRow.coerceIn(nextFlushRow, height)
+        if (target > nextFlushRow) {
+            flushRange(nextFlushRow, target, outRgb, source, scaleX, scaleY, trackMaxDelta, onDelta)
+            nextFlushRow = target
+        }
+    }
+
+    fun addPixel(imgX: Int, imgY: Int, r: Float, g: Float, b: Float, w: Float) {
+        if (imgY < nextFlushRow || imgY >= height || imgX < 0 || imgX >= width) return
+        require(imgY - nextFlushRow < bandHeight) {
+            "Row $imgY exceeds active row band [$nextFlushRow, ${nextFlushRow + bandHeight})"
+        }
+        val slot = imgY % bandHeight
+        val pIdx = slot * width + imgX
+        val ai = pIdx * 3
+        bandRgb[ai] += r * w
+        bandRgb[ai + 1] += g * w
+        bandRgb[ai + 2] += b * w
+        bandWeight[pIdx] += w
+    }
+
+    fun flushAll(
+        outRgb: FloatArray,
+        source: FloatRgbImage,
+        scaleX: Float,
+        scaleY: Float,
+        trackMaxDelta: Boolean,
+        onDelta: ((Float) -> Unit)? = null
+    ) {
+        if (nextFlushRow < height) {
+            flushRange(nextFlushRow, height, outRgb, source, scaleX, scaleY, trackMaxDelta, onDelta)
+            nextFlushRow = height
+        }
+    }
+
+    private fun flushRange(
+        startRow: Int,
+        endRow: Int,
+        outRgb: FloatArray,
+        source: FloatRgbImage,
+        scaleX: Float,
+        scaleY: Float,
+        trackMaxDelta: Boolean,
+        onDelta: ((Float) -> Unit)?
+    ) {
+        val sameScale = scaleX == 1f && scaleY == 1f
+        for (py in startRow until endRow) {
+            val slot = py % bandHeight
+            val bandRowPx = slot * width
+            val outRowPx = py * width
+            val srcY = if (sameScale) py else (py / scaleY).toInt().coerceIn(0, source.height - 1)
+            for (px in 0 until width) {
+                val bp = bandRowPx + px
+                val bai = bp * 3
+                val w = bandWeight[bp]
+                val oai = (outRowPx + px) * 3
+                if (w > 1e-6f && w.isFinite()) {
+                    val invW = 1f / w
+                    val r = TiledAiInferenceEngine.sanitizeChannel(bandRgb[bai] * invW)
+                    val g = TiledAiInferenceEngine.sanitizeChannel(bandRgb[bai + 1] * invW)
+                    val b = TiledAiInferenceEngine.sanitizeChannel(bandRgb[bai + 2] * invW)
+                    outRgb[oai] = r
+                    outRgb[oai + 1] = g
+                    outRgb[oai + 2] = b
+                    if (trackMaxDelta && onDelta != null) {
+                        val si = if (sameScale) oai else (srcY * source.width + (px / scaleX).toInt().coerceIn(0, source.width - 1)) * 3
+                        val sr = TiledAiInferenceEngine.sanitizeChannel(source.rgb[si])
+                        val sg = TiledAiInferenceEngine.sanitizeChannel(source.rgb[si + 1])
+                        val sb = TiledAiInferenceEngine.sanitizeChannel(source.rgb[si + 2])
+                        onDelta(max(abs(r - sr), max(abs(g - sg), abs(b - sb))))
+                    }
+                } else {
+                    val si = if (sameScale) oai else (srcY * source.width + (px / scaleX).toInt().coerceIn(0, source.width - 1)) * 3
+                    outRgb[oai] = TiledAiInferenceEngine.sanitizeChannel(source.rgb[si])
+                    outRgb[oai + 1] = TiledAiInferenceEngine.sanitizeChannel(source.rgb[si + 1])
+                    outRgb[oai + 2] = TiledAiInferenceEngine.sanitizeChannel(source.rgb[si + 2])
+                }
+                bandRgb[bai] = 0f
+                bandRgb[bai + 1] = 0f
+                bandRgb[bai + 2] = 0f
+                bandWeight[bp] = 0f
+            }
+        }
+    }
 }

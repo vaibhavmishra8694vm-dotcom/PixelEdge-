@@ -482,8 +482,12 @@ internal object JsonWriter {
     }
 }
 
-internal class JsonParser(private val src: String) {
+internal class JsonParser(
+    private val src: String,
+    private val maxDepth: Int = MAX_NESTING_DEPTH
+) {
     private var pos = 0
+    private var depth = 0
 
     fun parseRoot(): Any? {
         skipWs()
@@ -509,59 +513,76 @@ internal class JsonParser(private val src: String) {
     }
 
     private fun parseObject(): Map<String, Any?> {
-        pos++ // '{'
-        val map = LinkedHashMap<String, Any?>()
-        skipWs()
-        if (pos < src.length && src[pos] == '}') {
-            pos++
-            return map
-        }
-        while (true) {
+        enterContainer()
+        try {
+            pos++ // '{'
+            val map = LinkedHashMap<String, Any?>()
             skipWs()
-            if (pos >= src.length || src[pos] != '"') {
-                throw IllegalArgumentException("Expected string key at $pos")
+            if (pos < src.length && src[pos] == '}') {
+                pos++
+                return map
             }
-            val key = parseString()
-            skipWs()
-            if (pos >= src.length || src[pos] != ':') {
-                throw IllegalArgumentException("Expected ':' at $pos")
-            }
-            pos++
-            val value = parseValue()
-            map[key] = value
-            skipWs()
-            if (pos >= src.length) throw IllegalArgumentException("Unterminated object")
-            when (src[pos]) {
-                ',' -> pos++
-                '}' -> {
-                    pos++
-                    return map
+            while (true) {
+                skipWs()
+                if (pos >= src.length || src[pos] != '"') {
+                    throw IllegalArgumentException("Expected string key at $pos")
                 }
-                else -> throw IllegalArgumentException("Expected ',' or '}' at $pos")
+                val key = parseString()
+                skipWs()
+                if (pos >= src.length || src[pos] != ':') {
+                    throw IllegalArgumentException("Expected ':' at $pos")
+                }
+                pos++
+                val value = parseValue()
+                map[key] = value
+                skipWs()
+                if (pos >= src.length) throw IllegalArgumentException("Unterminated object")
+                when (src[pos]) {
+                    ',' -> pos++
+                    '}' -> {
+                        pos++
+                        return map
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' at $pos")
+                }
             }
+        } finally {
+            depth--
         }
     }
 
     private fun parseArray(): List<Any?> {
-        pos++ // '['
-        val list = ArrayList<Any?>()
-        skipWs()
-        if (pos < src.length && src[pos] == ']') {
-            pos++
-            return list
-        }
-        while (true) {
-            list.add(parseValue())
+        enterContainer()
+        try {
+            pos++ // '['
+            val list = ArrayList<Any?>()
             skipWs()
-            if (pos >= src.length) throw IllegalArgumentException("Unterminated array")
-            when (src[pos]) {
-                ',' -> pos++
-                ']' -> {
-                    pos++
-                    return list
-                }
-                else -> throw IllegalArgumentException("Expected ',' or ']' at $pos")
+            if (pos < src.length && src[pos] == ']') {
+                pos++
+                return list
             }
+            while (true) {
+                list.add(parseValue())
+                skipWs()
+                if (pos >= src.length) throw IllegalArgumentException("Unterminated array")
+                when (src[pos]) {
+                    ',' -> pos++
+                    ']' -> {
+                        pos++
+                        return list
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' at $pos")
+                }
+            }
+        } finally {
+            depth--
+        }
+    }
+
+    private fun enterContainer() {
+        depth++
+        if (depth > maxDepth) {
+            throw IllegalArgumentException("JSON nesting depth exceeds maximum of $maxDepth")
         }
     }
 
@@ -629,5 +650,9 @@ internal class JsonParser(private val src: String) {
 
     private fun skipWs() {
         while (pos < src.length && src[pos] in " \t\n\r") pos++
+    }
+
+    companion object {
+        const val MAX_NESTING_DEPTH = 64
     }
 }

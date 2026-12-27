@@ -82,7 +82,8 @@ object RawColorMath {
             if (sum > 1e-5f) {
                 val x = xyz[0] / sum
                 val y = xyz[1] / sum
-                val n = (x - 0.3320f) / (0.1858f - y).takeIf { abs(it) > 1e-5f }!!
+                val denom = (0.1858f - y).takeIf { abs(it) > 1e-5f } ?: return 5500f
+                val n = (x - 0.3320f) / denom
                 val est = 449f * n * n * n + 3525f * n * n + 6823.3f * n + 5520.33f
                 if (est.isFinite()) cct = est.coerceIn(2000f, 20000f)
             }

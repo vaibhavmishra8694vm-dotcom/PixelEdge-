@@ -418,6 +418,7 @@ sealed interface MaskComponent {
         val usedMlModel: Boolean = false
     ) : MaskComponent {
         @Transient
+        @Volatile
         private var cachedDecodedGrid: FloatArray? = null
 
         val needsGeneration: Boolean
@@ -573,6 +574,7 @@ sealed interface MaskComponent {
         val alphaB64: String = ""
     ) : MaskComponent {
         @Transient
+        @Volatile
         private var cachedDecodedGrid: FloatArray? = null
 
         val needsGeneration: Boolean

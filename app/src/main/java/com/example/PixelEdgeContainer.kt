@@ -88,7 +88,8 @@ class PixelEdgeContainer(appContext: Context) {
         draftDao = database.projectDraftDao(),
         snapshotDao = database.projectSnapshotDao(),
         favoriteDao = database.favoritePhotoDao(),
-        dispatchers = dispatchers
+        dispatchers = dispatchers,
+        database = database
     )
     val exportHistoryRepository = ExportHistoryRepository(
         exportHistoryDao = database.exportHistoryDao(),
@@ -100,7 +101,8 @@ class PixelEdgeContainer(appContext: Context) {
     )
     val libraryOrganizationRepository = LibraryOrganizationRepository(
         dao = database.libraryOrganizationDao(),
-        dispatchers = dispatchers
+        dispatchers = dispatchers,
+        database = database
     )
     val presetDocumentStorage = PresetDocumentStorage(appContext, dispatchers)
 

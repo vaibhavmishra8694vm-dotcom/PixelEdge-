@@ -1539,7 +1539,9 @@ class FullResExportEngine(
                 inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return@runCatching null
+            applyExifOrientationToBitmap(decoded, readExifOrientation(uri))
         }
     }.getOrNull()
 
@@ -1762,9 +1764,20 @@ class FullResExportEngine(
                 inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxAllowedDim)
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return@runCatching null
+            applyExifOrientationToBitmap(decoded, readExifOrientation(uri))
         }
     }.getOrNull()
+
+    private fun readExifOrientation(uri: Uri): Int = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            ExifInterface(stream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }
+    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
     private fun createExportOutputBitmap(
         width: Int,
@@ -1793,6 +1806,18 @@ class FullResExportEngine(
         }
         return sample
     }
+
+    private fun cropOwnedTileBitmap(src: Bitmap, left: Int, top: Int, width: Int, height: Int): Bitmap? =
+        runCatching {
+            val w = width.coerceAtLeast(1)
+            val h = height.coerceAtLeast(1)
+            val cropped = Bitmap.createBitmap(src, left, top, w, h)
+            if (cropped === src) {
+                src.copy(src.config ?: Bitmap.Config.ARGB_8888, false)
+            } else {
+                cropped
+            }
+        }.getOrNull()
 
     private fun recycleSafely(bitmap: Bitmap?) {
         if (bitmap != null && !bitmap.isRecycled) runCatching { bitmap.recycle() }
@@ -1984,32 +2009,7 @@ class FullResExportEngine(
                 )
             }.getOrNull() ?: return null
 
-            return applyExifTransformToTile(rawBmp, info.exifOrientation)
-        }
-
-        private fun applyExifTransformToTile(bitmap: Bitmap, orientation: Int): Bitmap {
-            val matrix = Matrix()
-            when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
-                ExifInterface.ORIENTATION_TRANSPOSE -> {
-                    matrix.postRotate(270f)
-                    matrix.preScale(-1f, 1f)
-                }
-                ExifInterface.ORIENTATION_TRANSVERSE -> {
-                    matrix.postRotate(90f)
-                    matrix.preScale(-1f, 1f)
-                }
-                else -> return bitmap
-            }
-            return runCatching {
-                val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-                if (transformed !== bitmap) recycleSafely(bitmap)
-                transformed
-            }.getOrDefault(bitmap)
+            return applyExifOrientationToBitmap(rawBmp, info.exifOrientation)
         }
 
         override fun close() {
@@ -2168,9 +2168,7 @@ class FullResExportEngine(
             val t = (orientedRect.top * scaleY).toInt().coerceIn(0, src.height - 1)
             val r = ceil(orientedRect.right * scaleX.toDouble()).toInt().coerceIn(l + 1, src.width)
             val b = ceil(orientedRect.bottom * scaleY.toDouble()).toInt().coerceIn(t + 1, src.height)
-            return runCatching {
-                Bitmap.createBitmap(src, l, t, (r - l).coerceAtLeast(1), (b - t).coerceAtLeast(1))
-            }.getOrNull()
+            return cropOwnedTileBitmap(src, l, t, r - l, b - t)
         }
 
         private fun mapOrientedCoords(sx: Int, sy: Int, subW: Int, subH: Int, orientation: Int): Pair<Int, Int> =
@@ -2208,13 +2206,75 @@ class FullResExportEngine(
             val t = (orientedRect.top * scaleY).toInt().coerceIn(0, src.height - 1)
             val r = ceil(orientedRect.right * scaleX.toDouble()).toInt().coerceIn(l + 1, src.width)
             val b = ceil(orientedRect.bottom * scaleY.toDouble()).toInt().coerceIn(t + 1, src.height)
-            return runCatching {
-                Bitmap.createBitmap(src, l, t, (r - l).coerceAtLeast(1), (b - t).coerceAtLeast(1))
-            }.getOrNull()
+            return cropOwnedTileBitmap(src, l, t, r - l, b - t)
         }
 
         override fun close() {
             recycleSafely(fullBitmap)
+        }
+    }
+
+    companion object {
+        internal fun applyExifOrientationToBitmap(bitmap: Bitmap, orientation: Int): Bitmap {
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(270f)
+                    matrix.preScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(90f)
+                    matrix.preScale(-1f, 1f)
+                }
+                else -> return bitmap
+            }
+            return runCatching {
+                val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                if (transformed !== bitmap && !bitmap.isRecycled) {
+                    runCatching { bitmap.recycle() }
+                }
+                transformed
+            }.getOrDefault(bitmap)
+        }
+
+        internal fun isFullSourceCrop(
+            srcWidth: Int,
+            srcHeight: Int,
+            left: Int,
+            top: Int,
+            cropWidth: Int,
+            cropHeight: Int
+        ): Boolean = left == 0 && top == 0 && cropWidth == srcWidth && cropHeight == srcHeight
+
+        fun detectUnsupportedTiff16Features(graph: EditGraph, options: ExportOptions): List<String> = buildList {
+            val clean = options.sanitized()
+            val frameNode = graph.nodes.firstOrNull { it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled }
+            if (frameNode != null && frameNode.clampedOpacity > 0.001f && !FrameBorderParams.fromNode(frameNode).isNeutral()) {
+                add("Frames")
+            }
+            if (CanvasExpandEngine.activeExpandParams(graph) != null) {
+                add("Canvas expand")
+            }
+            val textNode = graph.nodes.firstOrNull { it.kind == EditNodeKind.TEXT_OVERLAY && it.isEnabled }
+            if (textNode != null && textNode.clampedOpacity > 0.001f && TextOverlayCodec.itemsFromNode(textNode).isNotEmpty()) {
+                add("Text overlays")
+            }
+            val tw = clean.targetWidthPx
+            val th = clean.targetHeightPx
+            if (tw != null && th != null && tw > 0 && th > 0) {
+                add("Social/fit resize")
+            }
+            if (clean.outputSharpeningEnabled) {
+                add("Output sharpening")
+            }
+            if (clean.watermark.isActive) {
+                add("Watermark")
+            }
         }
     }
 }

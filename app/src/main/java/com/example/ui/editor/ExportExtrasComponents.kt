@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.SettingsDataStore
@@ -131,14 +132,20 @@ fun ExportExtrasSection(
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameDraft by remember { mutableStateOf("") }
 
+    val appContext = context.applicationContext
+    val latestOnUpdateOptions by rememberUpdatedState(onUpdateOptions)
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { pickedUri ->
         if (pickedUri != null) {
-            val savedPath = WatermarkOverlayRenderer.importLogoToPrivateStorage(context, pickedUri)
-            if (savedPath != null) {
-                onUpdateOptions { opt ->
-                    opt.copy(watermark = opt.watermark.copy(enabled = true, logoPath = savedPath))
+            scope.launch {
+                val savedPath = withContext(Dispatchers.IO) {
+                    WatermarkOverlayRenderer.importLogoToPrivateStorage(appContext, pickedUri)
+                }
+                if (savedPath != null) {
+                    latestOnUpdateOptions { opt ->
+                        opt.copy(watermark = opt.watermark.copy(enabled = true, logoPath = savedPath))
+                    }
                 }
             }
         }

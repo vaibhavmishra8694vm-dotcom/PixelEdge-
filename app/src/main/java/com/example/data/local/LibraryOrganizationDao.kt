@@ -67,7 +67,7 @@ interface LibraryOrganizationDao {
     suspend fun insertAlbumPhotoCrossRef(crossRef: AlbumPhotoCrossRefEntity)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllAlbumPhotoCrossRefs(crossRefs: List<AlbumPhotoCrossRefEntity>)
+    suspend fun insertAllAlbumPhotoCrossRefs(crossRefs: List<AlbumPhotoCrossRefEntity>): List<Long>
 
     @Query("DELETE FROM album_photo_cross_ref WHERE album_id = :albumId AND photo_uri = :photoUri")
     suspend fun removePhotoFromAlbum(albumId: String, photoUri: String)
@@ -84,7 +84,7 @@ interface LibraryOrganizationDao {
     suspend fun getAllFavorites(): List<FavoritePhotoEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllFavoritesIgnore(entities: List<FavoritePhotoEntity>)
+    suspend fun insertAllFavoritesIgnore(entities: List<FavoritePhotoEntity>): List<Long>
 
     @Query("DELETE FROM favorite_photos WHERE photo_uri IN (:uris)")
     suspend fun deleteFavoritesByUris(uris: List<String>)

@@ -20,7 +20,7 @@ data class ValidatedUriDescriptor(
 
 object UriFileHelper {
 
-    private val sizeFormatter = DecimalFormat("#,##0.#")
+    private val sizeFormatterThreadLocal = ThreadLocal.withInitial { DecimalFormat("#,##0.#") }
 
     fun formatFileSize(bytes: Long): String {
         if (bytes <= 0L) return "0 B"
@@ -31,7 +31,8 @@ object UriFileHelper {
             value /= 1024.0
             index++
         }
-        return "${sizeFormatter.format(value)} ${units[index]}"
+        val formatter = sizeFormatterThreadLocal.get() ?: DecimalFormat("#,##0.#")
+        return "${formatter.format(value)} ${units[index]}"
     }
 
     fun formatMegapixels(width: Int, height: Int): String {

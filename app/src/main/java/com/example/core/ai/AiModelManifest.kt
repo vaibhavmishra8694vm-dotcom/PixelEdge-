@@ -285,10 +285,10 @@ object AiModelManifestParser {
 
     fun parse(json: String): AppResult<AiModelManifest> {
         val rootAny = try {
-            JsonParser(json).parseRoot()
-        } catch (e: Exception) {
+            JsonParser(json, maxDepth = JsonParser.MAX_NESTING_DEPTH).parseRoot()
+        } catch (t: Throwable) {
             return AppResult.Error(
-                message = "Invalid models.json syntax: ${e.message}",
+                message = "Invalid models.json syntax: ${t.message ?: t.javaClass.simpleName}",
                 reason = ErrorReason.CORRUPTED_IMAGE
             )
         }

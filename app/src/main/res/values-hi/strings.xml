@@ -460,6 +460,8 @@
     <string name="editor_export_tiff_deflate_title">Deflate संपीड़न (बिना गुणवत्ता हानि)</string>
     <string name="editor_export_tiff_deflate_desc">बिना सटीकता खोए ZIP/Deflate से छोटी 16-bit TIFF फ़ाइलें</string>
     <string name="editor_export_exif_unsupported_tiff">16-bit TIFF कैमरा EXIF के बजाय मुख्य TIFF टैग लिखती है</string>
+    <string name="editor_export_tiff_unsupported_extras">16-bit TIFF मूल टोनल डेटा सहेजती है और फ्रेम, कैनवास विस्तार, टेक्स्ट ओवरले, फिट रीसाइज, आउटपुट शार्पनिंग और वॉटरमार्क छोड़ देती है।</string>
+    <string name="editor_export_tiff_skipped_active">16-bit TIFF में छोड़ा गया: %1$s</string>
     <string name="exif_label_raw_pipeline">RAW पाइपलाइन</string>
 
     <!-- Photo-first Editor UI Redesign -->

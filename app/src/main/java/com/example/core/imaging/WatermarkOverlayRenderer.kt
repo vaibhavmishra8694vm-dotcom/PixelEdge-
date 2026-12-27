@@ -31,32 +31,76 @@ object WatermarkOverlayRenderer {
 
     private const val WATERMARK_DIR = "watermarks"
 
-    fun importLogoToPrivateStorage(context: Context, pickedUri: Uri): String? = runCatching {
-        val dir = File(context.filesDir, WATERMARK_DIR).apply { mkdirs() }
-        val outFile = File(dir, "wm_logo_${UUID.randomUUID().toString().take(8)}.png")
-        val decoded = context.contentResolver.openInputStream(pickedUri)?.use { input ->
-            BitmapFactory.decodeStream(input)
-        } ?: return null
-        val maxDim = 1024
-        val scaled = if (max(decoded.width, decoded.height) > maxDim) {
-            val scale = maxDim.toFloat() / max(decoded.width, decoded.height).toFloat()
-            val nw = (decoded.width * scale).roundToInt().coerceAtLeast(1)
-            val nh = (decoded.height * scale).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(decoded, nw, nh, true).also {
-                if (it !== decoded) decoded.recycle()
-            }
-        } else {
-            decoded
+    private const val MAX_LOGO_DIM_PX = 1024
+
+    internal fun computeInSampleSize(srcWidth: Int, srcHeight: Int, maxDim: Int = MAX_LOGO_DIM_PX): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || maxDim <= 0) return 1
+        var sample = 1
+        var halfW = srcWidth / 2
+        var halfH = srcHeight / 2
+        while (halfW >= maxDim || halfH >= maxDim) {
+            sample *= 2
+            halfW /= 2
+            halfH /= 2
         }
-        try {
-            FileOutputStream(outFile).use { fos ->
-                scaled.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        return sample
+    }
+
+    fun importLogoToPrivateStorage(context: Context, pickedUri: Uri): String? {
+        var outFile: File? = null
+        var decoded: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val hasStream = context.contentResolver.openInputStream(pickedUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, boundsOpts)
+                true
+            } ?: false
+            if (!hasStream || boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                return null
             }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_LOGO_DIM_PX)
+            }
+            val rawDecoded = context.contentResolver.openInputStream(pickedUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, decodeOpts)
+            } ?: return null
+            decoded = rawDecoded
+
+            val finalBitmap = if (max(rawDecoded.width, rawDecoded.height) > MAX_LOGO_DIM_PX) {
+                val scale = MAX_LOGO_DIM_PX.toFloat() / max(rawDecoded.width, rawDecoded.height).toFloat()
+                val nw = (rawDecoded.width * scale).roundToInt().coerceAtLeast(1)
+                val nh = (rawDecoded.height * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(rawDecoded, nw, nh, true).also {
+                    scaled = it
+                    if (it !== rawDecoded && !rawDecoded.isRecycled) {
+                        rawDecoded.recycle()
+                    }
+                }
+            } else {
+                scaled = rawDecoded
+                rawDecoded
+            }
+
+            val dir = File(context.filesDir, WATERMARK_DIR).apply { mkdirs() }
+            val target = File(dir, "wm_logo_${UUID.randomUUID().toString().take(8)}.png")
+            outFile = target
+            val compressed = FileOutputStream(target).use { fos ->
+                finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            }
+            if (!compressed) {
+                runCatching { target.delete() }
+                return null
+            }
+            target.absolutePath
+        } catch (_: Throwable) {
+            runCatching { outFile?.delete() }
+            null
         } finally {
-            if (!scaled.isRecycled) scaled.recycle()
+            scaled?.let { if (!it.isRecycled) it.recycle() }
+            decoded?.let { if (it !== scaled && !it.isRecycled) it.recycle() }
         }
-        outFile.absolutePath
-    }.getOrNull()
+    }
 
     fun deleteLogoFile(logoPath: String?) {
         if (logoPath.isNullOrBlank()) return

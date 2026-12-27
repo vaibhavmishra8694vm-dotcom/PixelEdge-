@@ -125,25 +125,42 @@ object StudioRawDemosaicShaders {
         uniform int uToneMapEnabled;
         uniform float uToneRollOffAmount;
 
-        vec3 softHighlightRollOff(vec3 c) {
-            vec3 x = max(c, vec3(0.0));
-            vec3 shoulder = vec3(1.0) - exp(-x);
-            return mix(x, mix(x, shoulder, vec3(0.45)), smoothstep(vec3(0.72), vec3(2.2), x));
+        float softShoulder(float x) {
+            if (x <= 0.0) return 0.0;
+            const float knee = 0.85;
+            if (x <= knee) return x;
+            float excess = x - knee;
+            float headroom = 1.0 - knee;
+            return knee + headroom * (excess / (excess + headroom));
+        }
+
+        vec3 sanitizeDisplayLinear(vec3 rawRgb) {
+            bvec3 bad = bvec3(
+                isnan(rawRgb.r) || isinf(rawRgb.r),
+                isnan(rawRgb.g) || isinf(rawRgb.g),
+                isnan(rawRgb.b) || isinf(rawRgb.b)
+            );
+            return mix(max(rawRgb, vec3(0.0)), vec3(0.0), bad);
         }
 
         vec3 linearToSrgb(vec3 c) {
             vec3 x = clamp(c, 0.0, 1.0);
             vec3 low = x * 12.92;
-            vec3 high = 1.055 * pow(max(x, vec3(0.00001)), vec3(1.0 / 2.4)) - vec3(0.055);
+            vec3 high = vec3(1.055) * pow(max(x, vec3(0.00001)), vec3(1.0 / 2.4)) - vec3(0.055);
             return mix(high, low, lessThanEqual(x, vec3(0.0031308)));
         }
 
         void main() {
-            vec3 scene = max(texture(uSceneTex, vTexCoord).rgb, vec3(0.0));
-            vec3 mapped = (uToneMapEnabled == 1 && uToneRollOffAmount > 0.001)
-                ? mix(scene, softHighlightRollOff(scene), clamp(uToneRollOffAmount, 0.0, 1.0))
-                : scene;
-            vec3 target = uWorkingToOutputMatrix * mapped;
+            vec3 working = sanitizeDisplayLinear(texture(uSceneTex, vTexCoord).rgb);
+            if (uToneMapEnabled == 1 && uToneRollOffAmount > 0.001) {
+                vec3 shoulder = vec3(
+                    softShoulder(working.r),
+                    softShoulder(working.g),
+                    softShoulder(working.b)
+                );
+                working = mix(working, shoulder, clamp(uToneRollOffAmount, 0.0, 1.0));
+            }
+            vec3 target = uWorkingToOutputMatrix * working;
             fragColor = vec4(linearToSrgb(target), 1.0);
         }
     """.trimIndent()

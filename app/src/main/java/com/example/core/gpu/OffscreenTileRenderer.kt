@@ -303,6 +303,8 @@ class OffscreenTileRenderer(
         )
         private val curveLutTex = GlCurveLutTexture()
         private val overlayTex = GlOverlayTexture()
+        private val portraitMaskTex = GlOverlayTexture()
+        private val brushMaskTex = GlOverlayTexture()
         private val dirtyTracker = EditGraphDirtyTracker<Unit>(maxCacheEntries = 8)
         private val quad: FloatBuffer = createIdentityQuad()
         private var readbackPixelBuffer: ByteBuffer? = null
@@ -411,7 +413,7 @@ class OffscreenTileRenderer(
                 srcTexId = uploadTileSourceTexture(sourceBitmap, sourceLinear)
                     ?: return AppResult.Error("Failed to upload source tile texture.", reason = ErrorReason.IO_FAILURE)
 
-                val currentFbo = executeGraphOnTile(
+                val executed = executeGraphOnTile(
                     srcTexId = srcTexId,
                     srcW = srcW,
                     srcH = srcH,
@@ -426,6 +428,7 @@ class OffscreenTileRenderer(
                     sourceCropUv = sourceCropUv,
                     healSourceRegionProvider = healSourceRegionProvider
                 ) ?: return AppResult.Error("Failed to evaluate EditGraph on tile.", reason = ErrorReason.IO_FAILURE)
+                val currentFbo = executed.target
 
                 val coreW = tileSpec.coreRect.width.coerceIn(1, outTileW - tileSpec.insetLeft)
                 val coreH = tileSpec.coreRect.height.coerceIn(1, outTileH - tileSpec.insetTop)
@@ -438,7 +441,7 @@ class OffscreenTileRenderer(
                         width = outTileW,
                         height = outTileH,
                         preferHalfFloat16Bit = true,
-                        protectedKeys = setOf(KEY_READBACK_RGBA16F)
+                        protectedKeys = readbackProtectedKeys(KEY_READBACK_RGBA16F, executed.fboKey)
                     )
                     if (f16Fbo != null && f16Fbo.precision == RenderTargetPrecision.RGBA16F_LINEAR) {
                         while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
@@ -546,7 +549,7 @@ class OffscreenTileRenderer(
                 srcTexId = uploadTileSourceTexture(sourceBitmap, sourceLinear)
                     ?: return AppResult.Error("Failed to allocate GPU source tile texture.", reason = ErrorReason.IO_FAILURE)
 
-                val currentFbo = executeGraphOnTile(
+                val executed = executeGraphOnTile(
                     srcTexId = srcTexId,
                     srcW = srcW,
                     srcH = srcH,
@@ -561,6 +564,7 @@ class OffscreenTileRenderer(
                     sourceCropUv = sourceCropUv,
                     healSourceRegionProvider = healSourceRegionProvider
                 ) ?: return AppResult.Error("Failed to evaluate EditGraph on tile.", reason = ErrorReason.IO_FAILURE)
+                val currentFbo = executed.target
                 // Continue directly to Pass 2 readback using currentFbo
 
                 // Pass 2: Final Scene Linear FBO -> RGBA8 Readback FBO matching exact output tile size
@@ -569,7 +573,7 @@ class OffscreenTileRenderer(
                     width = outTileW,
                     height = outTileH,
                     preferHalfFloat16Bit = false,
-                    protectedKeys = setOf(KEY_READBACK_RGBA8)
+                    protectedKeys = readbackProtectedKeys(KEY_READBACK_RGBA8, executed.fboKey)
                 ) ?: return AppResult.Error("Failed to create RGBA8 readback FBO.", reason = ErrorReason.IO_FAILURE)
 
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, readbackFbo.fboId)
@@ -686,7 +690,7 @@ class OffscreenTileRenderer(
             geomSourceWindowUv: GeometrySourceWindowUv,
             sourceCropUv: GeometrySourceWindowUv,
             healSourceRegionProvider: HealSourceRegionProvider?
-        ): GlFramebufferTarget? {
+        ): ExecutedTileTarget? {
             val outTileW = tileSpec.paddedRect.width
             val outTileH = tileSpec.paddedRect.height
             val compiledPlan = compiledPlanOverride ?: compileGraphPlan(
@@ -694,7 +698,7 @@ class OffscreenTileRenderer(
                 fullImageWidth = fullOutputWidth,
                 fullImageHeight = fullOutputHeight
             )
-            val activeNodes = compiledPlan.activeNodes
+            val activeNodes = enforceGeometryFirst(compiledPlan.activeNodes)
             val hasActiveGeomNode = activeNodes.any {
                 it.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
             }
@@ -742,6 +746,7 @@ class OffscreenTileRenderer(
             val fullAspect = fullW / fullH.coerceAtLeast(1f)
 
             var currentFbo = srcLinearFbo
+            var currentFboKey = KEY_SRC_LINEAR
             if (activeNodes.isNotEmpty()) {
                 val pingA = fboPool.acquireOrCreate(
                     key = KEY_PING_A,
@@ -759,6 +764,7 @@ class OffscreenTileRenderer(
                 ) ?: return null
 
                 var nextFbo = pingA
+                var nextFboKey = KEY_PING_A
                 for ((nodeIndex, node) in activeNodes.withIndex()) {
                     val isGeomNode = node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM
                     val heal = node.healPayload
@@ -837,7 +843,7 @@ class OffscreenTileRenderer(
                             val asp = (fullOutputWidth.coerceAtLeast(1).toFloat() / fullOutputHeight.coerceAtLeast(1).toFloat())
                             val maskW = if (asp >= 1f) 256 else (256f * asp).toInt().coerceAtLeast(64)
                             val maskH = if (asp >= 1f) (256f / asp).toInt().coerceAtLeast(64) else 256
-                            overlayTex.bindAndSyncRgbaBytes(
+                            portraitMaskTex.bindAndSyncRgbaBytes(
                                 cacheKey = "${node.overlayAssetId}:${maskW}x$maskH",
                                 width = maskW,
                                 height = maskH,
@@ -850,7 +856,7 @@ class OffscreenTileRenderer(
                                     .toRgbaBytes()
                             }
                         } else {
-                            overlayTex.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+                            portraitMaskTex.bindAndSync(null, GLES30.GL_TEXTURE3, null)
                         }
                     } else if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_BRUSH_ADJUST) {
                         val bp = node.brushParams
@@ -859,7 +865,7 @@ class OffscreenTileRenderer(
                             val maxEdge = EditGraphGpuBridge.BRUSH_ADJUST_MAP_MAX_EDGE
                             val mapW = if (asp >= 1f) maxEdge else (maxEdge * asp).toInt().coerceAtLeast(64)
                             val mapH = if (asp >= 1f) (maxEdge / asp).toInt().coerceAtLeast(64) else maxEdge
-                            overlayTex.bindAndSyncRgbaBytes(
+                            brushMaskTex.bindAndSyncRgbaBytes(
                                 cacheKey = "${node.overlayAssetId}:${mapW}x$mapH",
                                 width = mapW,
                                 height = mapH,
@@ -868,7 +874,7 @@ class OffscreenTileRenderer(
                                 EditGraphGpuBridge.rasterizeBrushAdjustMap(bp, mapW, mapH)
                             }
                         } else {
-                            overlayTex.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+                            brushMaskTex.bindAndSync(null, GLES30.GL_TEXTURE3, null)
                         }
                     } else {
                         overlayTex.bindAndSync(
@@ -967,10 +973,17 @@ class OffscreenTileRenderer(
                     }
 
                     currentFbo = nextFbo
-                    nextFbo = if (currentFbo === pingA) pingB else pingA
+                    currentFboKey = nextFboKey
+                    if (currentFbo === pingA) {
+                        nextFbo = pingB
+                        nextFboKey = KEY_PING_B
+                    } else {
+                        nextFbo = pingA
+                        nextFboKey = KEY_PING_A
+                    }
                 }
             }
-            return currentFbo
+            return ExecutedTileTarget(fboKey = currentFboKey, target = currentFbo)
         }
 
         /**
@@ -1200,6 +1213,8 @@ class OffscreenTileRenderer(
                 EGL14.eglMakeCurrent(display, surface, surface, eglContext)
                 curveLutTex.release()
                 overlayTex.release()
+                portraitMaskTex.release()
+                brushMaskTex.release()
                 maskComposer.releaseAll()
                 fboPool.releaseAll()
                 pass1.release()
@@ -1288,6 +1303,33 @@ class OffscreenTileRenderer(
             EditGraphGpuBridge.SHADER_KIND_COLOUR
         )
 
+        internal fun readbackProtectedKeys(
+            readbackKey: String,
+            currentFboKey: String
+        ): Set<String> = setOf(readbackKey, currentFboKey)
+
+        internal fun enforceGeometryFirst(nodes: List<CompiledGpuNode>): List<CompiledGpuNode> {
+            var seenNonGeom = false
+            var needsReorder = false
+            for (node in nodes) {
+                if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM) {
+                    if (seenNonGeom) {
+                        needsReorder = true
+                        break
+                    }
+                } else {
+                    seenNonGeom = true
+                }
+            }
+            if (!needsReorder) return nodes
+            val geom = ArrayList<CompiledGpuNode>(1)
+            val rest = ArrayList<CompiledGpuNode>(nodes.size)
+            for (node in nodes) {
+                if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_GEOMETRY_TRANSFORM) geom.add(node) else rest.add(node)
+            }
+            return geom + rest
+        }
+
         internal fun cleanupEglInitResources(
             hasDisplay: Boolean,
             eglInitialized: Boolean,
@@ -1308,4 +1350,9 @@ class OffscreenTileRenderer(
             }
         }
     }
+
+    private data class ExecutedTileTarget(
+        val fboKey: String,
+        val target: GlFramebufferTarget
+    )
 }

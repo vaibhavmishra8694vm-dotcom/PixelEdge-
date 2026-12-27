@@ -146,7 +146,10 @@ class ExportFileWriter(
             val finalizeValues = ContentValues().apply {
                 put(MediaStore.Images.Media.IS_PENDING, 0)
             }
-            resolver.update(finalUri, finalizeValues, null, null)
+            val updatedRows = resolver.update(finalUri, finalizeValues, null, null)
+            if (updatedRows <= 0) {
+                throw IllegalStateException("Failed to finalize Gallery media entry.")
+            }
 
             val durationMs = (System.currentTimeMillis() - startTimeMillis).coerceAtLeast(1L)
             AppResult.Success(
@@ -276,6 +279,7 @@ class ExportFileWriter(
         namingTimestampMillis: Long = startTimeMillis
     ): AppResult<ExportSuccessResult> = withContext(dispatchers.io) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            runCatching { tempFile.delete() }
             return@withContext AppResult.Error(
                 message = "Direct Gallery export requires Android 10+. Use Save As… to save anywhere on Android 8–9.",
                 reason = ErrorReason.PERMISSION_DENIED
@@ -362,7 +366,15 @@ class ExportFileWriter(
             } ?: throw IllegalStateException("Failed to open destination MediaStore stream.")
 
             coroutineContext.ensureActive()
-            resolver.update(finalUri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            val updatedRows = resolver.update(
+                finalUri,
+                ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                null,
+                null
+            )
+            if (updatedRows <= 0) {
+                throw IllegalStateException("Failed to finalize Gallery media entry.")
+            }
 
             val durationMs = (System.currentTimeMillis() - startTimeMillis).coerceAtLeast(1L)
             AppResult.Success(

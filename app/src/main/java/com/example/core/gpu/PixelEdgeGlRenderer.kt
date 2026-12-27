@@ -1,6 +1,7 @@
 package com.example.core.gpu
 
 import android.graphics.Bitmap
+import android.opengl.EGL14
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
@@ -54,6 +55,8 @@ class PixelEdgeGlRenderer(
 
     private val lock = Any()
     private val contextActive = AtomicBoolean(false)
+    private val disposed = AtomicBoolean(false)
+    private var pendingBudget: TileMemoryBudget? = null
 
     private var pendingBitmap: Bitmap? = null
     private var pendingLinearRgba16F: LinearRgba16FBuffer? = null
@@ -109,6 +112,8 @@ class PixelEdgeGlRenderer(
     private val maskComposer = GlMaskComposer(maxCachedMaskFbos = 6)
     private val curveLutTexture = GlCurveLutTexture()
     private val overlayTexture = GlOverlayTexture()
+    private val portraitMaskTexture = GlOverlayTexture()
+    private val brushMaskTexture = GlOverlayTexture()
     private var activeBaseSceneTarget: GlFramebufferTarget? = null
     private var activeBaseTargetKey: String = SCENE_FBO_KEY
     private var activeFinalSceneTarget: GlFramebufferTarget? = null
@@ -160,6 +165,10 @@ class PixelEdgeGlRenderer(
         }
     }
 
+    fun markDisposed() {
+        disposed.set(true)
+    }
+
     fun clearPendingBitmap() {
         synchronized(lock) {
             pendingBitmap = null
@@ -203,6 +212,17 @@ class PixelEdgeGlRenderer(
     }
 
     fun updateMemoryBudget(budget: TileMemoryBudget) {
+        synchronized(lock) {
+            pendingBudget = budget
+        }
+    }
+
+    private fun applyPendingBudget() {
+        val budget = synchronized(lock) {
+            val next = pendingBudget
+            pendingBudget = null
+            next
+        } ?: return
         fboPool.updateBudgets(
             newMaxCapacity = budget.maxCachedFbos.coerceAtLeast(3),
             newMaxMemoryBytes = budget.maxFboPoolBytes
@@ -248,6 +268,8 @@ class PixelEdgeGlRenderer(
         maskComposer.invalidateAll()
         curveLutTexture.invalidate()
         overlayTexture.invalidate()
+        portraitMaskTexture.invalidate()
+        brushMaskTexture.invalidate()
         graphDirtyTracker.invalidateAll()
 
         synchronized(lock) {
@@ -260,6 +282,8 @@ class PixelEdgeGlRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // Forget all stale handles from any previous EGL context BEFORE creating anything new.
         invalidateGlHandles()
+        if (disposed.get()) return
+        applyPendingBudget()
 
         contextActive.set(true)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -322,6 +346,8 @@ class PixelEdgeGlRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (disposed.get()) return
+        applyPendingBudget()
         val startNs = SystemClock.elapsedRealtimeNanos()
         GLES30.glClearColor(clearRed, clearGreen, clearBlue, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
@@ -381,6 +407,8 @@ class PixelEdgeGlRenderer(
             maskComposer.invalidateAll()
             curveLutTexture.invalidate()
             overlayTexture.invalidate()
+            portraitMaskTexture.invalidate()
+            brushMaskTexture.invalidate()
             activeBaseSceneTarget = null
             activeFinalSceneTarget = null
             activeMaskOverlayTarget = null
@@ -603,29 +631,47 @@ class PixelEdgeGlRenderer(
     }
 
     fun trimGpuCaches(tier: MemoryPressureTier) {
+        val canDeleteGl = contextActive.get() && hasCurrentEglContext()
         when (tier) {
             MemoryPressureTier.CRITICAL -> {
-                fboPool.releaseAll()
-                maskComposer.trimCaches(critical = true)
+                if (canDeleteGl) {
+                    fboPool.releaseAll()
+                    maskComposer.trimCaches(critical = true)
+                    if (sourceTextureId != 0) {
+                        GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+                        sourceTextureId = 0
+                    }
+                    curveLutTexture.release()
+                    overlayTexture.release()
+                    portraitMaskTexture.release()
+                    brushMaskTexture.release()
+                } else {
+                    fboPool.invalidateAll()
+                    maskComposer.invalidateAll()
+                    sourceTextureId = 0
+                    curveLutTexture.invalidate()
+                    overlayTexture.invalidate()
+                    portraitMaskTexture.invalidate()
+                    brushMaskTexture.invalidate()
+                }
                 activeBaseSceneTarget = null
                 activeFinalSceneTarget = null
                 activeMaskOverlayTarget = null
                 graphDirtyTracker.invalidateAll()
                 synchronized(lock) {
+                    uploadedBitmapVersion = -1L
                     scenePassDirty = true
                     graphDirty = true
                 }
-                if (sourceTextureId != 0) {
-                    GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
-                    sourceTextureId = 0
-                    uploadedBitmapVersion = -1L
-                }
-                curveLutTexture.release()
-                overlayTexture.release()
             }
             MemoryPressureTier.LOW_MEMORY -> {
-                fboPool.releaseAll()
-                maskComposer.trimCaches(critical = true)
+                if (canDeleteGl) {
+                    fboPool.releaseAll()
+                    maskComposer.trimCaches(critical = true)
+                } else {
+                    fboPool.invalidateAll()
+                    maskComposer.invalidateAll()
+                }
                 activeBaseSceneTarget = null
                 activeFinalSceneTarget = null
                 activeMaskOverlayTarget = null
@@ -636,14 +682,16 @@ class PixelEdgeGlRenderer(
                 }
             }
             MemoryPressureTier.MODERATE -> {
-                // Shed idle cached intermediate FBOs while keeping active base/final FBOs if present
-                val protected = setOf(activeBaseTargetKey, activeFinalTargetKey)
-                fboPool.trimToMemoryBudget(
-                    targetMaxEntries = 2,
-                    targetMaxBytes = 32L * 1024L * 1024L,
-                    protectedKeys = protected
-                )
-                maskComposer.trimCaches(critical = false)
+                if (canDeleteGl) {
+                    // Shed idle cached intermediate FBOs while keeping active base/final FBOs if present
+                    val protected = setOf(activeBaseTargetKey, activeFinalTargetKey)
+                    fboPool.trimToMemoryBudget(
+                        targetMaxEntries = 2,
+                        targetMaxBytes = 32L * 1024L * 1024L,
+                        protectedKeys = protected
+                    )
+                    maskComposer.trimCaches(critical = false)
+                }
                 activeMaskOverlayTarget = null
             }
             MemoryPressureTier.NONE -> Unit
@@ -651,26 +699,45 @@ class PixelEdgeGlRenderer(
     }
 
     fun releaseGlResources() {
-        contextActive.set(false)
-        if (sourceTextureId != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+        val hadActiveContext = contextActive.getAndSet(false)
+        val canDeleteGl = hadActiveContext && hasCurrentEglContext()
+        if (canDeleteGl) {
+            if (sourceTextureId != 0) {
+                GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+                sourceTextureId = 0
+            }
+            curveLutTexture.release()
+            overlayTexture.release()
+            portraitMaskTexture.release()
+            brushMaskTexture.release()
+            maskComposer.releaseAll()
+            fboPool.releaseAll()
+            pass1Program?.release()
+            maskComposeProgram?.release()
+            nodeEvalProgram?.release()
+            pass2Program?.release()
+        } else {
             sourceTextureId = 0
+            curveLutTexture.invalidate()
+            overlayTexture.invalidate()
+            portraitMaskTexture.invalidate()
+            brushMaskTexture.invalidate()
+            maskComposer.invalidateAll()
+            fboPool.invalidateAll()
+            pass1Program?.invalidate()
+            maskComposeProgram?.invalidate()
+            nodeEvalProgram?.invalidate()
+            pass2Program?.invalidate()
         }
-        curveLutTexture.release()
-        overlayTexture.release()
-        maskComposer.releaseAll()
-        fboPool.releaseAll()
+        sourceWidth = 0
+        sourceHeight = 0
         activeBaseSceneTarget = null
         activeFinalSceneTarget = null
         activeMaskOverlayTarget = null
         graphDirtyTracker.invalidateAll()
-        pass1Program?.release()
         pass1Program = null
-        maskComposeProgram?.release()
         maskComposeProgram = null
-        nodeEvalProgram?.release()
         nodeEvalProgram = null
-        pass2Program?.release()
         pass2Program = null
         synchronized(lock) {
             pendingBitmap = null
@@ -682,6 +749,10 @@ class PixelEdgeGlRenderer(
             graphDirty = true
         }
     }
+
+    private fun hasCurrentEglContext(): Boolean = runCatching {
+        EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT
+    }.getOrDefault(false)
 
     private fun uploadLinearSourceTexture(buffer: LinearRgba16FBuffer): Boolean {
         if (buffer.width <= 0 || buffer.height <= 0) return false
@@ -853,7 +924,7 @@ class PixelEdgeGlRenderer(
                 val asp = (target.width.coerceAtLeast(1).toFloat() / target.height.coerceAtLeast(1).toFloat())
                 val maskW = if (asp >= 1f) 256 else (256f * asp).toInt().coerceAtLeast(64)
                 val maskH = if (asp >= 1f) (256f / asp).toInt().coerceAtLeast(64) else 256
-                overlayTexture.bindAndSyncRgbaBytes(
+                portraitMaskTexture.bindAndSyncRgbaBytes(
                     cacheKey = "${node.overlayAssetId}:${maskW}x$maskH",
                     width = maskW,
                     height = maskH,
@@ -866,7 +937,7 @@ class PixelEdgeGlRenderer(
                         .toRgbaBytes()
                 }
             } else {
-                overlayTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+                portraitMaskTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
             }
         } else if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_BRUSH_ADJUST) {
             val bp = node.brushParams
@@ -875,7 +946,7 @@ class PixelEdgeGlRenderer(
                 val maxEdge = EditGraphGpuBridge.BRUSH_ADJUST_MAP_MAX_EDGE
                 val mapW = if (asp >= 1f) maxEdge else (maxEdge * asp).toInt().coerceAtLeast(64)
                 val mapH = if (asp >= 1f) (maxEdge / asp).toInt().coerceAtLeast(64) else maxEdge
-                overlayTexture.bindAndSyncRgbaBytes(
+                brushMaskTexture.bindAndSyncRgbaBytes(
                     cacheKey = "${node.overlayAssetId}:${mapW}x$mapH",
                     width = mapW,
                     height = mapH,
@@ -884,7 +955,7 @@ class PixelEdgeGlRenderer(
                     EditGraphGpuBridge.rasterizeBrushAdjustMap(bp, mapW, mapH)
                 }
             } else {
-                overlayTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+                brushMaskTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
             }
         } else {
             overlayTexture.bindAndSync(

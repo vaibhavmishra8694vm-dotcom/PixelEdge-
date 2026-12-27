@@ -301,8 +301,8 @@ data class ExportOptions(
             metadataMode = effMode,
             preserveExif = effMode != ExportMetadataMode.STRIP_ALL,
             namingConfig = namingConfig.sanitized(),
-            focusX = focusX.coerceIn(0f, 1f),
-            focusY = focusY.coerceIn(0f, 1f),
+            focusX = if (focusX.isFinite()) focusX.coerceIn(0f, 1f) else 0.5f,
+            focusY = if (focusY.isFinite()) focusY.coerceIn(0f, 1f) else 0.5f,
             targetFileSizeKb = targetFileSizeKb.coerceAtLeast(0),
             watermark = watermark.sanitized()
         )

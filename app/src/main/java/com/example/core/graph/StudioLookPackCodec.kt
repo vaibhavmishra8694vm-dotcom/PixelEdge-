@@ -55,7 +55,8 @@ data class PresetCollisionPlan(
     val importedCount: Int,
     val updatedCount: Int,
     val renamedCount: Int,
-    val skippedCount: Int
+    val skippedCount: Int,
+    val toDeleteIds: List<String> = emptyList()
 ) {
     val totalApplied: Int
         get() = importedCount + updatedCount
@@ -299,6 +300,7 @@ object StudioLookPackCodec {
             "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         }
     ): PresetCollisionPlan {
+        val existingIds = existing.mapTo(HashSet()) { it.id }
         val workingById = existing.associateByTo(LinkedHashMap()) { it.id }
         val workingByName = LinkedHashMap<String, StudioLookPreset>()
         existing.forEach { preset ->
@@ -306,6 +308,7 @@ object StudioLookPackCodec {
         }
 
         val toUpsert = LinkedHashMap<String, StudioLookPreset>()
+        val toDeleteIds = LinkedHashSet<String>()
         var importedCount = 0
         var updatedCount = 0
         var renamedCount = 0
@@ -323,9 +326,11 @@ object StudioLookPackCodec {
             val existingById = workingById[candidate.id]
             val existingByName = workingByName[nameKey]
             val matchedExisting = existingById ?: existingByName
+            val hasSplitCollision = existingById != null && existingByName != null && existingById.id != existingByName.id
 
             // Exact same name + recipe already exists and user isn't explicitly forcing overwrite: skip duplicate
             if (matchedExisting != null &&
+                !hasSplitCollision &&
                 strategy != PresetImportConflictStrategy.OVERWRITE_EXISTING &&
                 normalizeNameKey(matchedExisting.name) == nameKey &&
                 hasEquivalentRecipe(candidate, matchedExisting)
@@ -361,10 +366,19 @@ object StudioLookPackCodec {
                                 ?: nowMillis,
                             updatedAtMillis = nowMillis
                         )
+                        if (hasSplitCollision) {
+                            workingById.remove(existingByName.id)
+                            workingByName.remove(normalizeNameKey(existingByName.name))
+                            toUpsert.remove(existingByName.id)
+                            if (existingByName.id in existingIds) {
+                                toDeleteIds.add(existingByName.id)
+                            }
+                        }
                         workingById[updated.id] = updated
                         workingByName.remove(normalizeNameKey(matchedExisting.name))
                         workingByName[normalizeNameKey(updated.name)] = updated
                         toUpsert[updated.id] = updated
+                        toDeleteIds.remove(updated.id)
                         updatedCount++
                     } else {
                         val finalId = allocateUniqueId(candidate.id, workingById.keys, idGenerator)
@@ -412,7 +426,8 @@ object StudioLookPackCodec {
             importedCount = importedCount,
             updatedCount = updatedCount,
             renamedCount = renamedCount,
-            skippedCount = skippedCount
+            skippedCount = skippedCount,
+            toDeleteIds = toDeleteIds.toList()
         )
     }
 

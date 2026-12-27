@@ -97,7 +97,7 @@ class DngLinearRawDecoder(
                     val absY = (cropT + py * step).coerceIn(0, metadata.height - 1)
                     for (px in 0 until sampledW) {
                         val absX = (cropL + px * step).coerceIn(0, metadata.width - 1)
-                        val offset = ((absY.toLong() * metadata.width + absX) * 6L).toInt()
+                        val offset = checkedMmapRgbOffset(absX, absY, metadata.width, existingMmap.limit())
                         val r = HalfFloatCodec.halfToFloat(existingMmap.getShort(offset))
                         val g = HalfFloatCodec.halfToFloat(existingMmap.getShort(offset + 2))
                         val b = HalfFloatCodec.halfToFloat(existingMmap.getShort(offset + 4))
@@ -241,7 +241,7 @@ class DngLinearRawDecoder(
                     val absY = (rawT + sy).coerceIn(0, metadata.height - 1)
                     for (sx in 0 until regionW) {
                         val absX = (rawL + sx).coerceIn(0, metadata.width - 1)
-                        val offset = ((absY.toLong() * metadata.width + absX) * 6L).toInt()
+                        val offset = checkedMmapRgbOffset(absX, absY, metadata.width, existingMmap.limit())
                         val r = HalfFloatCodec.halfToFloat(existingMmap.getShort(offset))
                         val g = HalfFloatCodec.halfToFloat(existingMmap.getShort(offset + 2))
                         val b = HalfFloatCodec.halfToFloat(existingMmap.getShort(offset + 4))
@@ -344,6 +344,12 @@ class DngLinearRawDecoder(
         if (metadata.isRandomAccessFriendly) return AppResult.Success(Unit)
 
         val totalBytes = metadata.width.toLong() * metadata.height.toLong() * 6L
+        if (totalBytes <= 0L || totalBytes > Int.MAX_VALUE.toLong()) {
+            return AppResult.Error(
+                message = "LinearRaw image exceeds addressable cache size; using preview fallback.",
+                reason = ErrorReason.IO_FAILURE
+            )
+        }
         // Avoid overhead for tiny test files (< 4 MB)
         if (totalBytes < 4L * 1024L * 1024L) return AppResult.Success(Unit)
 
@@ -485,8 +491,11 @@ class DngLinearRawDecoder(
             }
             DngCompression.DEFLATE -> {
                 val bytesPerRow = computeRowByteCount(blockW, spp, metadata.bitsPerSample)
-                val expectedLen = bytesPerRow * blockH
-                val inflated = inflateBounded(rawBytes, expectedLen)
+                val expectedLenLong = bytesPerRow.toLong() * blockH.toLong()
+                if (expectedLenLong <= 0L || expectedLenLong > MAX_INFLATE_BYTES.toLong()) {
+                    throw IOException("Invalid Deflate output size ($expectedLenLong bytes)")
+                }
+                val inflated = inflateBounded(rawBytes, expectedLenLong.toInt())
                 applyInversePredictor(
                     data = inflated,
                     width = blockW,
@@ -554,7 +563,11 @@ class DngLinearRawDecoder(
             }
             DngCompression.DEFLATE -> {
                 val bytesPerRow = computeRowByteCount(blockW, 1, metadata.bitsPerSample)
-                val inflated = inflateBounded(rawBytes, bytesPerRow * blockH)
+                val expectedLenLong = bytesPerRow.toLong() * blockH.toLong()
+                if (expectedLenLong <= 0L || expectedLenLong > MAX_INFLATE_BYTES.toLong()) {
+                    throw IOException("Invalid Deflate output size ($expectedLenLong bytes)")
+                }
+                val inflated = inflateBounded(rawBytes, expectedLenLong.toInt())
                 applyInversePredictor(
                     data = inflated,
                     width = blockW,
@@ -632,6 +645,23 @@ class DngLinearRawDecoder(
         }
 
         @Throws(IOException::class)
+        internal fun checkedMmapRgbOffset(
+            absX: Int,
+            absY: Int,
+            width: Int,
+            bufferLimit: Int
+        ): Int {
+            if (absX < 0 || absY < 0 || width <= 0) {
+                throw IOException("Invalid LinearRaw cache coordinates ($absX, $absY, width=$width)")
+            }
+            val offsetLong = (absY.toLong() * width.toLong() + absX.toLong()) * 6L
+            if (offsetLong < 0L || offsetLong + 6L > bufferLimit.toLong() || offsetLong + 6L > Int.MAX_VALUE.toLong()) {
+                throw IOException("LinearRaw cache offset out of bounds ($offsetLong, limit=$bufferLimit)")
+            }
+            return offsetLong.toInt()
+        }
+
+        @Throws(IOException::class)
         internal fun inflateBounded(compressed: ByteArray, expectedBytes: Int): ByteArray {
             if (expectedBytes <= 0 || expectedBytes > MAX_INFLATE_BYTES) {
                 throw IOException("Invalid Deflate output size ($expectedBytes bytes)")
@@ -648,8 +678,8 @@ class DngLinearRawDecoder(
                     }
                     total += n
                 }
-                if (total == 0) {
-                    throw IOException("Deflate stream produced zero bytes")
+                if (total < expectedBytes) {
+                    throw IOException("Truncated Deflate stream: decoded $total of $expectedBytes bytes")
                 }
                 out
             } catch (dfe: DataFormatException) {

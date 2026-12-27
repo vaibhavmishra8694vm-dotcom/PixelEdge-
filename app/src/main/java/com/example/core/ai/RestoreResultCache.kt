@@ -129,36 +129,156 @@ object RestoreCacheKey {
             maskHash.trim()
         ).joinToString("|")
         val hash = digest.digest(payload.toByteArray(Charsets.UTF_8))
-        return buildString(32) {
-            for (i in 0 until 16) {
-                append(String.format(Locale.US, "%02x", hash[i].toInt() and 0xFF))
-            }
-        }
+        return toHex(hash)
     }
 
     fun hashMaskStack(maskStack: NodeMaskStack?): String {
         if (maskStack == null || !maskStack.hasActiveMask) return "full"
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.update("inv=${maskStack.inverted};op=${maskStack.opacity};".toByteArray(Charsets.UTF_8))
+        fun feedString(s: String) {
+            val bytes = s.toByteArray(Charsets.UTF_8)
+            val len = bytes.size
+            digest.update(((len ushr 24) and 0xFF).toByte())
+            digest.update(((len ushr 16) and 0xFF).toByte())
+            digest.update(((len ushr 8) and 0xFF).toByte())
+            digest.update((len and 0xFF).toByte())
+            digest.update(bytes)
+        }
+        fun feedInt(v: Int) {
+            digest.update(((v ushr 24) and 0xFF).toByte())
+            digest.update(((v ushr 16) and 0xFF).toByte())
+            digest.update(((v ushr 8) and 0xFF).toByte())
+            digest.update((v and 0xFF).toByte())
+        }
+        fun feedBool(v: Boolean) {
+            digest.update(if (v) 1.toByte() else 0.toByte())
+        }
+        fun feedFloat(v: Float) {
+            val bits = if (v == 0f) 0 else if (v.isNaN()) Float.NaN.toRawBits() else v.toRawBits()
+            feedInt(bits)
+        }
+
+        feedString("mask_v2")
+        feedBool(maskStack.inverted)
+        feedFloat(maskStack.opacity)
+        val ref = maskStack.refinement
+        feedFloat(ref.edgeSnap)
+        feedFloat(ref.featherRadius)
+        feedFloat(ref.shiftEdge)
+        feedFloat(ref.density)
+
         for (c in maskStack.components) {
             if (!c.isEnabled) continue
-            val detail = when (c) {
-                is MaskComponent.RadialGradient -> "${c.centerX},${c.centerY},${c.radiusX},${c.radiusY},${c.rotationDeg},${c.feather}"
-                is MaskComponent.LinearGradient -> "${c.startX},${c.startY},${c.endX},${c.endY},${c.feather}"
-                is MaskComponent.BrushLayer -> "brush:${c.strokes.size}:${c.strokes.sumOf { it.points.size }}"
-                is MaskComponent.Lasso -> "lasso:${c.points.size}"
-                is MaskComponent.MagicWand -> "wand:${c.alphaB64.hashCode()}"
-                is MaskComponent.SubjectSegmentation -> "seg:${c.target}:${c.alphaB64.hashCode()}"
-                else -> c.toString().hashCode().toString()
+            feedString(c.id)
+            feedBool(c.inverted)
+            feedString(c.combineMode.name)
+            feedFloat(c.opacity)
+            when (c) {
+                is MaskComponent.RadialGradient -> {
+                    feedString("radial")
+                    feedFloat(c.centerX)
+                    feedFloat(c.centerY)
+                    feedFloat(c.radiusX)
+                    feedFloat(c.radiusY)
+                    feedFloat(c.rotationDeg)
+                    feedFloat(c.feather)
+                }
+                is MaskComponent.LinearGradient -> {
+                    feedString("linear")
+                    feedFloat(c.startX)
+                    feedFloat(c.startY)
+                    feedFloat(c.endX)
+                    feedFloat(c.endY)
+                    feedFloat(c.feather)
+                }
+                is MaskComponent.BrushLayer -> {
+                    feedString("brush")
+                    feedInt(c.strokes.size)
+                    for (stroke in c.strokes) {
+                        feedString(stroke.id)
+                        feedFloat(stroke.size)
+                        feedFloat(stroke.feather)
+                        feedFloat(stroke.flow)
+                        feedFloat(stroke.opacity)
+                        feedBool(stroke.isEraser)
+                        feedInt(stroke.points.size)
+                        for (pt in stroke.points) {
+                            feedFloat(pt.x)
+                            feedFloat(pt.y)
+                        }
+                    }
+                }
+                is MaskComponent.LuminanceRange -> {
+                    feedString("luma")
+                    feedBool(c.targetHighlights)
+                    feedFloat(c.feather)
+                    feedFloat(c.minLuminance)
+                    feedFloat(c.maxLuminance)
+                    feedFloat(c.lowFeather)
+                    feedFloat(c.highFeather)
+                }
+                is MaskComponent.ColorRange -> {
+                    feedString("colorRange")
+                    feedFloat(c.sampleX)
+                    feedFloat(c.sampleY)
+                    feedFloat(c.targetR)
+                    feedFloat(c.targetG)
+                    feedFloat(c.targetB)
+                    feedFloat(c.colorTolerance)
+                    feedFloat(c.smoothness)
+                    feedFloat(c.lumaWeight)
+                }
+                is MaskComponent.SubjectSegmentation -> {
+                    feedString("subject")
+                    feedString(c.target.name)
+                    feedInt(c.maskWidth)
+                    feedInt(c.maskHeight)
+                    feedFloat(c.confidence)
+                    feedBool(c.isFallback)
+                    feedString(c.engineLabel)
+                    feedBool(c.usedMlModel)
+                    feedString(c.alphaB64)
+                }
+                is MaskComponent.Lasso -> {
+                    feedString("lasso")
+                    feedFloat(c.feather)
+                    feedBool(c.isPolygonMode)
+                    feedInt(c.points.size)
+                    for (pt in c.points) {
+                        feedFloat(pt.x)
+                        feedFloat(pt.y)
+                    }
+                }
+                is MaskComponent.Shape -> {
+                    feedString("shape")
+                    feedString(c.shapeKind.name)
+                    feedFloat(c.centerX)
+                    feedFloat(c.centerY)
+                    feedFloat(c.halfWidth)
+                    feedFloat(c.halfHeight)
+                    feedFloat(c.rotationDeg)
+                    feedFloat(c.feather)
+                    feedFloat(c.cornerRadius)
+                }
+                is MaskComponent.MagicWand -> {
+                    feedString("magicWand")
+                    feedFloat(c.seedX)
+                    feedFloat(c.seedY)
+                    feedFloat(c.tolerance)
+                    feedBool(c.contiguous)
+                    feedFloat(c.feather)
+                    feedInt(c.maskWidth)
+                    feedInt(c.maskHeight)
+                    feedString(c.alphaB64)
+                }
             }
-            val part = "${c.id}:${c.inverted}:${c.combineMode}:${c.opacity}:$detail;"
-            digest.update(part.toByteArray(Charsets.UTF_8))
         }
-        val hash = digest.digest()
-        return buildString(16) {
-            for (i in 0 until 8) {
-                append(String.format(Locale.US, "%02x", hash[i].toInt() and 0xFF))
-            }
+        return toHex(digest.digest())
+    }
+
+    private fun toHex(bytes: ByteArray): String = buildString(bytes.size * 2) {
+        for (b in bytes) {
+            append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
         }
     }
 }
@@ -184,9 +304,14 @@ class RestoreDerivedAssetStore(
     val storeDir: File
         get() = File(cacheRootDir, AppConstants.RESTORE_CACHE_DIR).apply { mkdirs() }
 
-    fun fileForKey(key: String): File {
-        val safeKey = key.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
+    internal fun sanitizeKey(key: String, maxLen: Int = 64): String {
+        val safeKey = key.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(maxLen)
         require(safeKey.isNotEmpty()) { "Invalid restore cache key" }
+        return safeKey
+    }
+
+    fun fileForKey(key: String): File {
+        val safeKey = sanitizeKey(key, maxLen = 64)
         return File(storeDir, "$FILE_PREFIX$safeKey$FILE_EXT")
     }
 
@@ -244,8 +369,9 @@ class RestoreDerivedAssetStore(
             error("Not enough free cache space to save Restore result.")
         }
 
-        val target = fileForKey(key)
-        val tmp = File(dir, "${FILE_PREFIX}${key.take(32)}_${System.nanoTime()}.tmp")
+        val safeKey = sanitizeKey(key, maxLen = 64)
+        val target = File(dir, "$FILE_PREFIX$safeKey$FILE_EXT")
+        val tmp = File(dir, "${FILE_PREFIX}${safeKey.take(32)}_${System.nanoTime()}.tmp")
         try {
             DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 64 * 1024)).use { out ->
                 out.write(MAGIC)

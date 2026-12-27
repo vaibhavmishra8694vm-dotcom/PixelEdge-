@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -66,38 +67,8 @@ fun EditorGlCanvas(
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val canvasBg = LocalStudioColors.current.canvasBg
-    val renderer = remember(budget.useHalfFloat16Bit) {
-        PixelEdgeGlRenderer(
-            preferHalfFloat16Bit = budget.useHalfFloat16Bit,
-            maxCachedFbos = budget.maxCachedFbos,
-            overlayBitmapProvider = { assetId ->
-                com.example.core.storage.OverlayAssetStore.loadBitmap(
-                    appContext,
-                    assetId,
-                    maxLongEdgePx = 2048
-                )
-            }
-        ).apply {
-            updateMemoryBudget(budget)
-            setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
-        }
-    }
-
-    val telemetry by renderer.telemetry.collectAsStateWithLifecycle()
-    var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
-    var glSetupFailed by remember { mutableStateOf(!supportsGlEs3) }
-
-    LaunchedEffect(canvasBg, glSurfaceViewRef) {
-        renderer.setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
-        glSurfaceViewRef?.requestRender()
-    }
-
-    LaunchedEffect(telemetry) {
-        onTelemetryChanged(telemetry)
-        if (telemetry.lastError != null) {
-            glSetupFailed = true
-        }
-    }
+    val preferDisplayP3 = colorTransform.outputTarget == DisplayColorTarget.DISPLAY_P3_WIDE
+    var glSetupFailed by remember(supportsGlEs3) { mutableStateOf(!supportsGlEs3) }
 
     if (glSetupFailed || bitmap.isRecycled) {
         if (!bitmap.isRecycled) {
@@ -119,49 +90,6 @@ fun EditorGlCanvas(
         return
     }
 
-    LaunchedEffect(bitmap, colorTransform, linearRgba16F) {
-        if (!bitmap.isRecycled) {
-            renderer.setSourceImage(bitmap, colorTransform, linearRgba16F)
-            glSurfaceViewRef?.requestRender()
-        }
-    }
-
-    LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow, maskOverlayNodeId, maskOverlayLayerId, showMaskOverlay) {
-        renderer.setEditGraph(
-            graph = editGraph,
-            showBeforeOriginal = showBeforeOriginal,
-            applyCropWindow = applyCropWindow,
-            maskOverlayNodeId = maskOverlayNodeId,
-            maskOverlayLayerId = maskOverlayLayerId,
-            showMaskOverlay = showMaskOverlay
-        )
-        glSurfaceViewRef?.requestRender()
-    }
-
-    LaunchedEffect(scale, offset) {
-        renderer.updateViewportTransform(
-            scale = scale,
-            panPixelsX = offset.x,
-            panPixelsY = offset.y
-        )
-        glSurfaceViewRef?.requestRender()
-    }
-
-    LaunchedEffect(budget) {
-        glSurfaceViewRef?.queueEvent {
-            renderer.updateMemoryBudget(budget)
-        } ?: renderer.updateMemoryBudget(budget)
-    }
-
-    LaunchedEffect(memoryPressureEvents) {
-        memoryPressureEvents.collectLatest { level ->
-            val tier = MemoryPressureTier.fromTrimLevel(level)
-            glSurfaceViewRef?.queueEvent {
-                renderer.trimGpuCaches(tier)
-            }
-        }
-    }
-
     val latestBitmap = rememberUpdatedState(bitmap)
     val latestTransform = rememberUpdatedState(colorTransform)
     val latestLinear = rememberUpdatedState(linearRgba16F)
@@ -173,91 +101,183 @@ fun EditorGlCanvas(
     val latestShowMaskOverlay = rememberUpdatedState(showMaskOverlay)
     val latestScale = rememberUpdatedState(scale)
     val latestOffset = rememberUpdatedState(offset)
+    val latestOnTelemetryChanged = rememberUpdatedState(onTelemetryChanged)
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        glSurfaceViewRef?.let { view ->
-            val curBitmap = latestBitmap.value
-            if (!curBitmap.isRecycled) {
-                renderer.setSourceImage(curBitmap, latestTransform.value, latestLinear.value)
+    // Strictly one PixelEdgeGlRenderer per GLSurfaceView; recreate cleanly if precision or
+    // EGL output colorspace target (sRGB vs Display P3) changes.
+    key(budget.useHalfFloat16Bit, preferDisplayP3) {
+        val renderer = remember {
+            PixelEdgeGlRenderer(
+                preferHalfFloat16Bit = budget.useHalfFloat16Bit,
+                maxCachedFbos = budget.maxCachedFbos,
+                overlayBitmapProvider = { assetId ->
+                    com.example.core.storage.OverlayAssetStore.loadBitmap(
+                        appContext,
+                        assetId,
+                        maxLongEdgePx = 2048
+                    )
+                }
+            ).apply {
+                updateMemoryBudget(budget)
+                setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
             }
+        }
+
+        val telemetry by renderer.telemetry.collectAsStateWithLifecycle()
+        var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+
+        LaunchedEffect(canvasBg, glSurfaceViewRef) {
+            renderer.setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
+            glSurfaceViewRef?.requestRender()
+        }
+
+        LaunchedEffect(telemetry) {
+            latestOnTelemetryChanged.value(telemetry)
+            if (telemetry.lastError != null) {
+                glSetupFailed = true
+            }
+        }
+
+        LaunchedEffect(bitmap, colorTransform, linearRgba16F) {
+            if (!bitmap.isRecycled) {
+                renderer.setSourceImage(bitmap, colorTransform, linearRgba16F)
+                glSurfaceViewRef?.requestRender()
+            }
+        }
+
+        LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow, maskOverlayNodeId, maskOverlayLayerId, showMaskOverlay) {
             renderer.setEditGraph(
-                graph = latestGraph.value,
-                showBeforeOriginal = latestShowBefore.value,
-                applyCropWindow = latestApplyCrop.value,
-                maskOverlayNodeId = latestMaskNodeId.value,
-                maskOverlayLayerId = latestMaskLayerId.value,
-                showMaskOverlay = latestShowMaskOverlay.value
+                graph = editGraph,
+                showBeforeOriginal = showBeforeOriginal,
+                applyCropWindow = applyCropWindow,
+                maskOverlayNodeId = maskOverlayNodeId,
+                maskOverlayLayerId = maskOverlayLayerId,
+                showMaskOverlay = showMaskOverlay
             )
+            glSurfaceViewRef?.requestRender()
+        }
+
+        LaunchedEffect(scale, offset) {
             renderer.updateViewportTransform(
-                scale = latestScale.value,
-                panPixelsX = latestOffset.value.x,
-                panPixelsY = latestOffset.value.y
+                scale = scale,
+                panPixelsX = offset.x,
+                panPixelsY = offset.y
             )
-            view.onResume()
-            view.requestRender()
+            glSurfaceViewRef?.requestRender()
         }
-    }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
-        glSurfaceViewRef?.let { view ->
-            view.queueEvent { renderer.trimGpuCaches(critical = false) }
-            view.onPause()
-        }
-    }
-
-    DisposableEffect(renderer) {
-        onDispose {
-            renderer.clearPendingBitmap()
-            glSurfaceViewRef?.let { view ->
-                view.queueEvent { renderer.releaseGlResources() }
-                view.onPause()
+        LaunchedEffect(budget, glSurfaceViewRef) {
+            glSurfaceViewRef?.queueEvent {
+                renderer.updateMemoryBudget(budget)
             }
-            glSurfaceViewRef = null
         }
-    }
 
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { context ->
-            GLSurfaceView(context).apply {
-                try {
-                    setEGLContextClientVersion(3)
-                    setEGLConfigChooser(8, 8, 8, 8, 0, 0)
-                    setEGLWindowSurfaceFactory(
-                        WideGamutWindowSurfaceFactory(
-                            preferDisplayP3 = colorTransform.outputTarget == DisplayColorTarget.DISPLAY_P3_WIDE,
-                            onWideGamutNegotiated = { wide ->
-                                renderer.setSurfaceWideColorGamut(wide)
-                            }
-                        )
-                    )
-                    preserveEGLContextOnPause = false
-                    setRenderer(renderer)
-                    renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
-                    if (!bitmap.isRecycled) {
-                        renderer.setSourceImage(bitmap, colorTransform, linearRgba16F)
-                    }
-                    renderer.setEditGraph(
-                        graph = editGraph,
-                        showBeforeOriginal = showBeforeOriginal,
-                        applyCropWindow = applyCropWindow,
-                        maskOverlayNodeId = maskOverlayNodeId,
-                        maskOverlayLayerId = maskOverlayLayerId,
-                        showMaskOverlay = showMaskOverlay
-                    )
-                    renderer.updateViewportTransform(scale, offset.x, offset.y)
-                    requestRender()
-                    glSurfaceViewRef = this
-                } catch (_: Throwable) {
-                    glSetupFailed = true
+        LaunchedEffect(memoryPressureEvents, glSurfaceViewRef) {
+            memoryPressureEvents.collectLatest { level ->
+                val tier = MemoryPressureTier.fromTrimLevel(level)
+                glSurfaceViewRef?.queueEvent {
+                    renderer.trimGpuCaches(tier)
                 }
             }
-        },
-        update = { view ->
-            glSurfaceViewRef = view
-            view.requestRender()
         }
-    )
+
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            glSurfaceViewRef?.let { view ->
+                val curBitmap = latestBitmap.value
+                if (!curBitmap.isRecycled) {
+                    renderer.setSourceImage(curBitmap, latestTransform.value, latestLinear.value)
+                }
+                renderer.setEditGraph(
+                    graph = latestGraph.value,
+                    showBeforeOriginal = latestShowBefore.value,
+                    applyCropWindow = latestApplyCrop.value,
+                    maskOverlayNodeId = latestMaskNodeId.value,
+                    maskOverlayLayerId = latestMaskLayerId.value,
+                    showMaskOverlay = latestShowMaskOverlay.value
+                )
+                renderer.updateViewportTransform(
+                    scale = latestScale.value,
+                    panPixelsX = latestOffset.value.x,
+                    panPixelsY = latestOffset.value.y
+                )
+                view.onResume()
+                view.requestRender()
+            }
+        }
+
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+            glSurfaceViewRef?.let { view ->
+                view.queueEvent { renderer.trimGpuCaches(critical = false) }
+                view.onPause()
+            }
+        }
+
+        DisposableEffect(renderer) {
+            onDispose {
+                renderer.markDisposed()
+                renderer.clearPendingBitmap()
+                val view = glSurfaceViewRef
+                glSurfaceViewRef = null
+                if (view != null) {
+                    view.queueEvent { renderer.releaseGlResources() }
+                    view.onPause()
+                } else {
+                    renderer.releaseGlResources()
+                }
+            }
+        }
+
+        AndroidView(
+            modifier = modifier.fillMaxSize(),
+            factory = { context ->
+                GLSurfaceView(context).apply {
+                    try {
+                        setEGLContextClientVersion(3)
+                        setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+                        setEGLWindowSurfaceFactory(
+                            WideGamutWindowSurfaceFactory(
+                                preferDisplayP3 = preferDisplayP3,
+                                onWideGamutNegotiated = { wide ->
+                                    renderer.setSurfaceWideColorGamut(wide)
+                                }
+                            )
+                        )
+                        preserveEGLContextOnPause = false
+                        renderer.updateMemoryBudget(budget)
+                        setRenderer(renderer)
+                        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                        val curBitmap = latestBitmap.value
+                        if (!curBitmap.isRecycled) {
+                            renderer.setSourceImage(curBitmap, latestTransform.value, latestLinear.value)
+                        }
+                        renderer.setEditGraph(
+                            graph = latestGraph.value,
+                            showBeforeOriginal = latestShowBefore.value,
+                            applyCropWindow = latestApplyCrop.value,
+                            maskOverlayNodeId = latestMaskNodeId.value,
+                            maskOverlayLayerId = latestMaskLayerId.value,
+                            showMaskOverlay = latestShowMaskOverlay.value
+                        )
+                        renderer.updateViewportTransform(
+                            latestScale.value,
+                            latestOffset.value.x,
+                            latestOffset.value.y
+                        )
+                        requestRender()
+                        glSurfaceViewRef = this
+                    } catch (_: Throwable) {
+                        glSetupFailed = true
+                    }
+                }
+            },
+            update = { view ->
+                if (glSurfaceViewRef !== view) {
+                    glSurfaceViewRef = view
+                }
+                view.requestRender()
+            }
+        )
+    }
 }
 
 /**

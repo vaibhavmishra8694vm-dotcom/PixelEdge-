@@ -286,21 +286,43 @@ data class EditGraph(
      * followed by each common layer's nodes in ascending [EditLayer.order].
      */
     fun orderedNodesForExecution(): List<EditNode> {
-        if (layers.isEmpty()) return nodes
-        val validLayerIds = layers.map { it.id }.toSet()
-        val baseNodes = nodes.filter {
-            it.layerId == null || it.layerId !in validLayerIds || EditLayer.isGlobalOnly(it.kind)
-        }
-        val ordered = ArrayList<EditNode>(nodes.size)
-        ordered.addAll(baseNodes)
-        for (layer in sortedLayers()) {
-            for (node in nodes) {
-                if (node.layerId == layer.id && !EditLayer.isGlobalOnly(node.kind)) {
-                    ordered.add(node)
+        val ordered = if (layers.isEmpty()) {
+            nodes
+        } else {
+            val validLayerIds = layers.map { it.id }.toSet()
+            val baseNodes = nodes.filter {
+                it.layerId == null || it.layerId !in validLayerIds || EditLayer.isGlobalOnly(it.kind)
+            }
+            ArrayList<EditNode>(nodes.size).apply {
+                addAll(baseNodes)
+                for (layer in sortedLayers()) {
+                    for (node in nodes) {
+                        if (node.layerId == layer.id && !EditLayer.isGlobalOnly(node.kind)) {
+                            add(node)
+                        }
+                    }
                 }
             }
         }
-        return ordered
+        var seenNonCrop = false
+        var needsCropFirst = false
+        for (node in ordered) {
+            if (node.kind == EditNodeKind.CROP_TRANSFORM) {
+                if (seenNonCrop) {
+                    needsCropFirst = true
+                    break
+                }
+            } else {
+                seenNonCrop = true
+            }
+        }
+        if (!needsCropFirst) return ordered
+        val crops = ArrayList<EditNode>(1)
+        val others = ArrayList<EditNode>(ordered.size)
+        for (node in ordered) {
+            if (node.kind == EditNodeKind.CROP_TRANSFORM) crops.add(node) else others.add(node)
+        }
+        return crops + others
     }
 
     fun findNodeOnLayer(kind: EditNodeKind, layerId: String?): EditNode? {

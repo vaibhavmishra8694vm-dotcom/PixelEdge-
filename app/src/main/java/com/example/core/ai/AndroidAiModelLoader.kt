@@ -178,6 +178,19 @@ class AndroidAiInferenceBackend(
         }
 
         val startMs = SystemClock.elapsedRealtime()
+        var compiled: CompiledModel? = null
+        var inputBuffers: List<TensorBuffer> = emptyList()
+        var outputBuffers: List<TensorBuffer> = emptyList()
+        fun cleanupPartial() {
+            releasePartialInitResources(
+                compiledClose = compiled?.let { model -> { model.close() } },
+                inputBufferCloses = inputBuffers.map { buf -> { buf.close() } },
+                outputBufferCloses = outputBuffers.map { buf -> { buf.close() } }
+            )
+            inputBuffers = emptyList()
+            outputBuffers = emptyList()
+            compiled = null
+        }
         return try {
             val accelerator = when (delegate) {
                 AiDelegateType.GPU -> Accelerator.GPU
@@ -185,13 +198,12 @@ class AndroidAiInferenceBackend(
                 else -> return AiBackendLoadResult.Unavailable("Unsupported delegate ${delegate.label}")
             }
             val options = CompiledModel.Options(accelerator)
-            val compiled = CompiledModel.create(appContext.assets, entry.assetPath, options)
-            val inputBuffers = compiled.createInputBuffers()
-            val outputBuffers = compiled.createOutputBuffers()
+            val createdModel = CompiledModel.create(appContext.assets, entry.assetPath, options)
+            compiled = createdModel
+            inputBuffers = createdModel.createInputBuffers()
+            outputBuffers = createdModel.createOutputBuffers()
             if (inputBuffers.isEmpty() || outputBuffers.isEmpty()) {
-                inputBuffers.forEach { runCatching { it.close() } }
-                outputBuffers.forEach { runCatching { it.close() } }
-                runCatching { compiled.close() }
+                cleanupPartial()
                 return AiBackendLoadResult.Failed("Model ${entry.fileName} exposed empty tensor buffers")
             }
             val handle = LiteRtCompiledModelHandle(
@@ -199,17 +211,23 @@ class AndroidAiInferenceBackend(
                 manifestEntry = entry,
                 delegate = delegate,
                 residentBytes = byteSize,
-                compiledModel = compiled,
+                compiledModel = createdModel,
                 inputBuffers = inputBuffers,
                 outputBuffers = outputBuffers
             )
+            // Ownership transferred to LiteRtCompiledModelHandle.
+            compiled = null
+            inputBuffers = emptyList()
+            outputBuffers = emptyList()
             AiBackendLoadResult.Loaded(
                 handle = handle,
                 warmUpMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
             )
         } catch (_: OutOfMemoryError) {
+            cleanupPartial()
             AiBackendLoadResult.Failed("Insufficient memory for ${delegate.label}", isOutOfMemory = true)
         } catch (t: Throwable) {
+            cleanupPartial()
             AiBackendLoadResult.Unavailable(
                 reason = "${delegate.label} unavailable: ${t.message ?: t.javaClass.simpleName}"
             )
@@ -343,6 +361,16 @@ class AndroidAiInferenceBackend(
 
     companion object {
         private const val TFLITE_MIN_HEADER_BYTES = 16L
+
+        internal fun releasePartialInitResources(
+            compiledClose: (() -> Unit)?,
+            inputBufferCloses: List<() -> Unit>,
+            outputBufferCloses: List<() -> Unit>
+        ) {
+            inputBufferCloses.forEach { close -> runCatching { close() } }
+            outputBufferCloses.forEach { close -> runCatching { close() } }
+            compiledClose?.let { close -> runCatching { close() } }
+        }
     }
 }
 

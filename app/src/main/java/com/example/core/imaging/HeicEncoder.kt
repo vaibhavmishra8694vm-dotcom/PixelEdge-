@@ -25,6 +25,13 @@ object HeicEncoder {
         return w to h
     }
 
+    internal fun needsPaddingForEvenDimensions(
+        srcWidth: Int,
+        srcHeight: Int,
+        targetWidth: Int,
+        targetHeight: Int
+    ): Boolean = targetWidth > srcWidth || targetHeight > srcHeight
+
     /**
      * Extracts the raw APP1 EXIF payload starting with `"Exif\0\0"` (without JPEG marker or length)
      * from a JPEG byte array, suitable for passing directly to [HeifWriter.addExifData].
@@ -67,6 +74,9 @@ object HeicEncoder {
                 capability.unsupportedReason ?: "HEIC export is not supported on this device."
             )
         }
+        if (bitmap.width <= 0 || bitmap.height <= 0) {
+            throw IllegalArgumentException("Cannot encode empty bitmap (${bitmap.width}×${bitmap.height}) as HEIC.")
+        }
         val (evenW, evenH) = alignEvenDimensions(bitmap.width, bitmap.height)
         val maxEdge = maxOf(evenW, evenH)
         if (maxEdge > MAX_HEIF_DIMENSION_PX || maxEdge > capability.effectiveMaxLongEdgePx) {
@@ -76,7 +86,14 @@ object HeicEncoder {
             )
         }
 
-        val inputBitmap = if (evenW != bitmap.width || evenH != bitmap.height) {
+        val inputBitmap = if (needsPaddingForEvenDimensions(bitmap.width, bitmap.height, evenW, evenH)) {
+            Bitmap.createBitmap(evenW, evenH, Bitmap.Config.ARGB_8888).also { padded ->
+                val canvas = android.graphics.Canvas(padded)
+                val destRect = android.graphics.Rect(0, 0, evenW, evenH)
+                val srcRect = android.graphics.Rect(0, 0, bitmap.width, bitmap.height)
+                canvas.drawBitmap(bitmap, srcRect, destRect, null)
+            }
+        } else if (evenW != bitmap.width || evenH != bitmap.height) {
             Bitmap.createBitmap(bitmap, 0, 0, evenW, evenH)
         } else {
             bitmap

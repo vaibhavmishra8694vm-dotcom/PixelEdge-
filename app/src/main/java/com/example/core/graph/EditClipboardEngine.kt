@@ -344,6 +344,18 @@ object EditClipboardEngine {
         var skippedCount = 0
         var autoMasksNeedHydration = false
 
+        val nextLayers = if (mode == EditPasteMode.REPLACE && options.includeAutoMasks && options.includeGlobalGradientMasks) {
+            sourceGraph.layers.map { layer ->
+                val (fm, sm, ha) = filterMaskStack(layer.maskStack, options)
+                if (sm) skippedCount++
+                if (ha) autoMasksNeedHydration = true
+                layer.copy(maskStack = fm ?: NodeMaskStack())
+            }
+        } else {
+            targetGraph.layers
+        }
+        val validLayerIds = nextLayers.mapTo(HashSet()) { it.id }
+
         val incomingByKind = LinkedHashMap<EditNodeKind, MutableList<EditNode>>()
         for (node in sourceGraph.nodes) {
             val category = classifyNodeKind(node.kind)
@@ -357,11 +369,12 @@ object EditClipboardEngine {
             if (skippedMask) skippedCount++
             if (hasAuto) autoMasksNeedHydration = true
             val cleanRef = if (options.includePhotoSpecific) node.maskRef else null
+            val preservedLayerId = node.layerId?.takeIf { it in validLayerIds }
             val freshNode = node.copy(
                 id = EditNodeId("paste_${node.kind.name.lowercase()}_${UUID.randomUUID().toString().take(6)}"),
                 maskStack = filteredMask,
                 maskRef = cleanRef,
-                layerId = null
+                layerId = preservedLayerId
             )
             incomingByKind.getOrPut(node.kind) { mutableListOf() }.add(freshNode)
         }
@@ -411,16 +424,6 @@ object EditClipboardEngine {
             options.includeLooksAndStyle && sourceGraph.activeLook != null -> sourceGraph.activeLook
             mode == EditPasteMode.REPLACE && options.includeLooksAndStyle -> null
             else -> targetGraph.activeLook
-        }
-        val nextLayers = if (mode == EditPasteMode.REPLACE && options.includeAutoMasks && options.includeGlobalGradientMasks) {
-            sourceGraph.layers.map { layer ->
-                val (fm, sm, ha) = filterMaskStack(layer.maskStack, options)
-                if (sm) skippedCount++
-                if (ha) autoMasksNeedHydration = true
-                layer.copy(maskStack = fm ?: NodeMaskStack())
-            }
-        } else {
-            targetGraph.layers
         }
 
         val nextGraph = targetGraph.copy(

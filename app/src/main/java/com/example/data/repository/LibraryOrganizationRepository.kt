@@ -1,10 +1,12 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.core.common.DispatcherProvider
 import com.example.data.local.AlbumPhotoCrossRefEntity
 import com.example.data.local.FavoritePhotoEntity
 import com.example.data.local.LibraryOrganizationDao
 import com.example.data.local.PhotoMetadataEntity
+import com.example.data.local.PixelEdgeDatabase
 import com.example.data.local.UserAlbumEntity
 import com.example.domain.model.PhotoColorLabel
 import com.example.domain.model.PhotoFlag
@@ -196,8 +198,15 @@ object LibraryBackupCodec {
  */
 class LibraryOrganizationRepository(
     private val dao: LibraryOrganizationDao,
-    private val dispatchers: DispatcherProvider
+    private val dispatchers: DispatcherProvider,
+    private val database: PixelEdgeDatabase? = null
 ) {
+
+    private suspend fun <T> inTransaction(block: suspend () -> T): T =
+        if (database != null) database.withTransaction(block) else block()
+
+    internal fun isMediaStoreUri(uri: String): Boolean =
+        uri.startsWith("content://media/", ignoreCase = true)
 
     fun observeMetadataByUri(): Flow<Map<String, PhotoMetadata>> =
         dao.observeAllMetadata().map { rows ->
@@ -229,63 +238,87 @@ class LibraryOrganizationRepository(
     suspend fun setStarRating(photoUris: Collection<String>, rating: Int) = withContext(dispatchers.io) {
         val now = System.currentTimeMillis()
         val clean = rating.coerceIn(0, 5)
-        for (uri in photoUris) {
-            val existing = dao.getMetadataByUri(uri)
-            val next = PhotoMetadata(
-                photoUri = uri,
-                starRating = clean,
-                flag = PhotoFlag.fromKey(existing?.flag),
-                colorLabel = PhotoColorLabel.fromKey(existing?.colorLabel),
-                updatedAtMillis = now
-            )
-            persistOrDelete(next)
+        inTransaction {
+            for (uri in photoUris) {
+                val existing = dao.getMetadataByUri(uri)
+                val next = PhotoMetadata(
+                    photoUri = uri,
+                    starRating = clean,
+                    flag = PhotoFlag.fromKey(existing?.flag),
+                    colorLabel = PhotoColorLabel.fromKey(existing?.colorLabel),
+                    updatedAtMillis = now
+                )
+                persistOrDelete(next)
+            }
         }
     }
 
     suspend fun toggleStarRating(photoUri: String, tappedStar: Int): Int = withContext(dispatchers.io) {
         val cleanStar = tappedStar.coerceIn(1, 5)
-        val existing = dao.getMetadataByUri(photoUri)
-        val currentRating = existing?.starRating?.coerceIn(0, 5) ?: 0
-        val nextRating = if (currentRating == cleanStar) 0 else cleanStar
-        setStarRating(listOf(photoUri), nextRating)
-        nextRating
+        inTransaction {
+            val existing = dao.getMetadataByUri(photoUri)
+            val currentRating = existing?.starRating?.coerceIn(0, 5) ?: 0
+            val nextRating = if (currentRating == cleanStar) 0 else cleanStar
+            val next = PhotoMetadata(
+                photoUri = photoUri,
+                starRating = nextRating,
+                flag = PhotoFlag.fromKey(existing?.flag),
+                colorLabel = PhotoColorLabel.fromKey(existing?.colorLabel),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            persistOrDelete(next)
+            nextRating
+        }
     }
 
     suspend fun setFlag(photoUris: Collection<String>, flag: PhotoFlag) = withContext(dispatchers.io) {
         val now = System.currentTimeMillis()
-        for (uri in photoUris) {
-            val existing = dao.getMetadataByUri(uri)
-            val next = PhotoMetadata(
-                photoUri = uri,
-                starRating = existing?.starRating?.coerceIn(0, 5) ?: 0,
-                flag = flag,
-                colorLabel = PhotoColorLabel.fromKey(existing?.colorLabel),
-                updatedAtMillis = now
-            )
-            persistOrDelete(next)
+        inTransaction {
+            for (uri in photoUris) {
+                val existing = dao.getMetadataByUri(uri)
+                val next = PhotoMetadata(
+                    photoUri = uri,
+                    starRating = existing?.starRating?.coerceIn(0, 5) ?: 0,
+                    flag = flag,
+                    colorLabel = PhotoColorLabel.fromKey(existing?.colorLabel),
+                    updatedAtMillis = now
+                )
+                persistOrDelete(next)
+            }
         }
     }
 
     suspend fun toggleFlag(photoUri: String, tappedFlag: PhotoFlag): PhotoFlag = withContext(dispatchers.io) {
-        val existing = dao.getMetadataByUri(photoUri)
-        val current = PhotoFlag.fromKey(existing?.flag)
-        val next = if (current == tappedFlag) PhotoFlag.NONE else tappedFlag
-        setFlag(listOf(photoUri), next)
-        next
+        inTransaction {
+            val existing = dao.getMetadataByUri(photoUri)
+            val current = PhotoFlag.fromKey(existing?.flag)
+            val next = if (current == tappedFlag) PhotoFlag.NONE else tappedFlag
+            val updated = PhotoMetadata(
+                photoUri = photoUri,
+                starRating = existing?.starRating?.coerceIn(0, 5) ?: 0,
+                flag = next,
+                colorLabel = PhotoColorLabel.fromKey(existing?.colorLabel),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            persistOrDelete(updated)
+            next
+        }
     }
 
     suspend fun setColorLabel(photoUris: Collection<String>, color: PhotoColorLabel) = withContext(dispatchers.io) {
         val now = System.currentTimeMillis()
-        for (uri in photoUris) {
-            val existing = dao.getMetadataByUri(uri)
-            val next = PhotoMetadata(
-                photoUri = uri,
-                starRating = existing?.starRating?.coerceIn(0, 5) ?: 0,
-                flag = PhotoFlag.fromKey(existing?.flag),
-                colorLabel = color,
-                updatedAtMillis = now
-            )
-            persistOrDelete(next)
+        inTransaction {
+            for (uri in photoUris) {
+                val existing = dao.getMetadataByUri(uri)
+                val next = PhotoMetadata(
+                    photoUri = uri,
+                    starRating = existing?.starRating?.coerceIn(0, 5) ?: 0,
+                    flag = PhotoFlag.fromKey(existing?.flag),
+                    colorLabel = color,
+                    updatedAtMillis = now
+                )
+                persistOrDelete(next)
+            }
         }
     }
 
@@ -341,14 +374,23 @@ class LibraryOrganizationRepository(
      */
     suspend fun cleanupMissingPhotos(existingUris: Set<String>): Int = withContext(dispatchers.io) {
         if (existingUris.isEmpty()) return@withContext 0
-        val staleMeta = dao.getAllMetadata().map { it.photoUri }.filter { it !in existingUris }
-        val staleRefs = dao.getAllAlbumCrossRefs().map { it.photoUri }.distinct().filter { it !in existingUris }
-        val staleFavs = dao.getAllFavorites().map { it.photoUri }.filter { it !in existingUris }
+        inTransaction {
+            val staleMeta = dao.getAllMetadata()
+                .map { it.photoUri }
+                .filter { isMediaStoreUri(it) && it !in existingUris }
+            val staleRefs = dao.getAllAlbumCrossRefs()
+                .map { it.photoUri }
+                .distinct()
+                .filter { isMediaStoreUri(it) && it !in existingUris }
+            val staleFavs = dao.getAllFavorites()
+                .map { it.photoUri }
+                .filter { isMediaStoreUri(it) && it !in existingUris }
 
-        staleMeta.chunked(250).forEach { dao.deleteMetadataByUris(it) }
-        staleRefs.chunked(250).forEach { dao.deleteCrossRefsByUris(it) }
-        staleFavs.chunked(250).forEach { dao.deleteFavoritesByUris(it) }
-        staleMeta.size + staleRefs.size + staleFavs.size
+            staleMeta.chunked(250).forEach { dao.deleteMetadataByUris(it) }
+            staleRefs.chunked(250).forEach { dao.deleteCrossRefsByUris(it) }
+            staleFavs.chunked(250).forEach { dao.deleteFavoritesByUris(it) }
+            staleMeta.size + staleRefs.size + staleFavs.size
+        }
     }
 
     suspend fun buildBackupJson(): String = withContext(dispatchers.io) {
@@ -383,60 +425,65 @@ class LibraryOrganizationRepository(
         val payload = parsed.getOrElse { return@withContext Result.failure(it) }
         val now = System.currentTimeMillis()
 
-        val favEntities = payload.favoriteUris.map { FavoritePhotoEntity(it, now) }
-        if (favEntities.isNotEmpty()) {
-            dao.insertAllFavoritesIgnore(favEntities)
-        }
+        val result = inTransaction {
+            val favEntities = payload.favoriteUris.map { FavoritePhotoEntity(it, now) }
+            val insertedFavCount = if (favEntities.isNotEmpty()) {
+                dao.insertAllFavoritesIgnore(favEntities).count { it != -1L }
+            } else {
+                0
+            }
 
-        val existingMeta = dao.getAllMetadata().associateBy { it.photoUri }
-        val metaToUpsert = ArrayList<PhotoMetadataEntity>()
-        for (incoming in payload.metadata) {
-            val cur = existingMeta[incoming.photoUri]
-            if (cur == null || incoming.updatedAtMillis >= cur.updatedAtMillis) {
-                metaToUpsert.add(
-                    PhotoMetadataEntity(
-                        photoUri = incoming.photoUri,
-                        starRating = incoming.starRating.coerceIn(0, 5),
-                        flag = incoming.flag.name,
-                        colorLabel = incoming.colorLabel.name,
-                        updatedAtMillis = incoming.updatedAtMillis.takeIf { it > 0L } ?: now
+            val existingMeta = dao.getAllMetadata().associateBy { it.photoUri }
+            val metaToUpsert = ArrayList<PhotoMetadataEntity>()
+            for (incoming in payload.metadata) {
+                val cur = existingMeta[incoming.photoUri]
+                if (cur == null || incoming.updatedAtMillis >= cur.updatedAtMillis) {
+                    metaToUpsert.add(
+                        PhotoMetadataEntity(
+                            photoUri = incoming.photoUri,
+                            starRating = incoming.starRating.coerceIn(0, 5),
+                            flag = incoming.flag.name,
+                            colorLabel = incoming.colorLabel.name,
+                            updatedAtMillis = incoming.updatedAtMillis.takeIf { it > 0L } ?: now
+                        )
                     )
+                }
+            }
+            if (metaToUpsert.isNotEmpty()) {
+                dao.upsertAllMetadata(metaToUpsert)
+            }
+
+            val existingAlbums = dao.getAllAlbums().associateBy { it.albumId }
+            val albumsToInsert = payload.albums.filter { it.albumId !in existingAlbums }.map {
+                UserAlbumEntity(
+                    albumId = it.albumId,
+                    name = it.name,
+                    createdAtMillis = it.createdAtMillis.takeIf { t -> t > 0L } ?: now,
+                    sortOrder = it.sortOrder
                 )
             }
-        }
-        if (metaToUpsert.isNotEmpty()) {
-            dao.upsertAllMetadata(metaToUpsert)
-        }
+            if (albumsToInsert.isNotEmpty()) {
+                dao.upsertAllAlbums(albumsToInsert)
+            }
 
-        val existingAlbums = dao.getAllAlbums().associateBy { it.albumId }
-        val albumsToInsert = payload.albums.filter { it.albumId !in existingAlbums }.map {
-            UserAlbumEntity(
-                albumId = it.albumId,
-                name = it.name,
-                createdAtMillis = it.createdAtMillis.takeIf { t -> t > 0L } ?: now,
-                sortOrder = it.sortOrder
-            )
-        }
-        if (albumsToInsert.isNotEmpty()) {
-            dao.upsertAllAlbums(albumsToInsert)
-        }
+            val allAlbumIds = (existingAlbums.keys + albumsToInsert.map { it.albumId }).toSet()
+            val linksToInsert = payload.albumPhotoLinks
+                .filter { (albumId, _) -> albumId in allAlbumIds }
+                .map { (albumId, uri) -> AlbumPhotoCrossRefEntity(albumId, uri, now) }
+            val insertedLinksCount = if (linksToInsert.isNotEmpty()) {
+                dao.insertAllAlbumPhotoCrossRefs(linksToInsert).count { it != -1L }
+            } else {
+                0
+            }
 
-        val allAlbumIds = (existingAlbums.keys + albumsToInsert.map { it.albumId }).toSet()
-        val linksToInsert = payload.albumPhotoLinks
-            .filter { (albumId, _) -> albumId in allAlbumIds }
-            .map { (albumId, uri) -> AlbumPhotoCrossRefEntity(albumId, uri, now) }
-        if (linksToInsert.isNotEmpty()) {
-            dao.insertAllAlbumPhotoCrossRefs(linksToInsert)
-        }
-
-        Result.success(
             LibraryBackupRestoreResult(
-                favoritesRestored = favEntities.size,
+                favoritesRestored = insertedFavCount,
                 metadataRestored = metaToUpsert.size,
                 albumsRestored = albumsToInsert.size,
-                linksRestored = linksToInsert.size
+                linksRestored = insertedLinksCount
             )
-        )
+        }
+        Result.success(result)
     }
 
     private suspend fun persistOrDelete(meta: PhotoMetadata) {

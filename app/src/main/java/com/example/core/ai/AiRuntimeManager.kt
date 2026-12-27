@@ -159,11 +159,14 @@ class AiRuntimeManager(
     private val thermalStatusProvider: AiThermalStatusProvider = NominalAiThermalStatusProvider
 ) {
     private val sessionMutex = Mutex()
+    private val stateLock = Any()
     private val lifecycleGen = MonotonicGeneration()
     private var activeHandle: AiModelHandle? = null
+    private var activeHandleGen: Long = 0L
     private var unloadCount: Int = 0
     private var modelSwitchCount: Int = 0
     private var lastTrimTier: MemoryPressureTier = MemoryPressureTier.NONE
+    private var unloadRequestedGen: Long = 0L
 
     private val _state = MutableStateFlow(
         AiRuntimeSnapshot(
@@ -181,18 +184,33 @@ class AiRuntimeManager(
         modelId: AiModelId = AiModelId.RESTORE_DEBLUR_DENOISE_FP16
     ): AppResult<AiModelHandle> = withContext(inferenceDispatcher) {
         val requestGen = lifecycleGen.advance()
-        sessionMutex.withLock {
-            val current = activeHandle
+        val result = sessionMutex.withLock {
+            val (staleHandle, shouldCancel) = synchronized(stateLock) {
+                val h = activeHandle
+                val isHandleStale = h != null && activeHandleGen < unloadRequestedGen
+                val cancelled = !lifecycleGen.isCurrent(requestGen) || unloadRequestedGen >= requestGen
+                isHandleStale to cancelled
+            }
+            if (staleHandle) {
+                releaseHandleLocked()
+            }
+            if (shouldCancel) {
+                if (synchronized(stateLock) { activeHandle == null }) {
+                    emitStatus(AiRuntimeStatus.Idle)
+                }
+                throw CancellationException("AI model load superseded by unload request.")
+            }
+            val current = synchronized(stateLock) { activeHandle }
             if (current != null && current.modelId == modelId) {
-                return@withContext AppResult.Success(current)
+                return@withLock AppResult.Success(current)
             }
             if (current != null) {
-                modelSwitchCount++
+                synchronized(stateLock) { modelSwitchCount++ }
                 releaseHandleLocked()
             }
 
             val spec = budgetTracker.registeredSpec(modelId)
-                ?: return@withContext AppResult.Error(
+                ?: return@withLock AppResult.Error(
                     message = "Model '${modelId.displayName}' is not registered in the offline budget.",
                     reason = ErrorReason.UNKNOWN
                 ).also { emitStatus(AiRuntimeStatus.Error(it.message)) }
@@ -202,21 +220,22 @@ class AiRuntimeManager(
                 val budgetCheck = budgetTracker.recordBundledAssetBytes(modelId, bundledBytes)
                 if (budgetCheck is AppResult.Error) {
                     emitStatus(AiRuntimeStatus.Error(budgetCheck.message))
-                    return@withContext budgetCheck
+                    return@withLock budgetCheck
                 }
             }
 
             val thermalSnap = thermalStatusProvider.currentSnapshot()
+            val memoryTierSnapshot = synchronized(stateLock) { lastTrimTier }
             val tuning = AiThermalPolicy.computeTuning(
                 thermalSnapshot = thermalSnap,
-                memoryTier = lastTrimTier,
+                memoryTier = memoryTierSnapshot,
                 mode = AiRestoreMode.entries.firstOrNull { it.modelId == modelId } ?: AiRestoreMode.BALANCED,
                 baseDelegates = preferredDelegates
             )
             if (tuning.shouldAbortForThermalSafety) {
                 val msg = tuning.thermalNotice ?: "Device too hot — AI paused for safety"
                 emitStatus(AiRuntimeStatus.Error(msg, recoverable = true))
-                return@withContext AppResult.Error(msg, reason = ErrorReason.IO_FAILURE)
+                return@withLock AppResult.Error(msg, reason = ErrorReason.IO_FAILURE)
             }
             val effectiveDelegates = if (spec.gpuOnly || !spec.supportsCpuDelegate) {
                 tuning.preferredDelegates.filter { it == AiDelegateType.GPU || it == AiDelegateType.FALLBACK_DSP }
@@ -228,7 +247,10 @@ class AiRuntimeManager(
             val failureNotes = ArrayList<String>(effectiveDelegates.size)
             var assetMissing = false
             for (delegate in effectiveDelegates) {
-                if (!lifecycleGen.isCurrent(requestGen)) {
+                if (isSuperseded(requestGen)) {
+                    if (synchronized(stateLock) { activeHandle == null }) {
+                        emitStatus(AiRuntimeStatus.Idle)
+                    }
                     throw CancellationException("AI model load superseded or cancelled.")
                 }
                 if (delegate == AiDelegateType.GPU && !spec.supportsGpuDelegate) continue
@@ -239,7 +261,9 @@ class AiRuntimeManager(
                 val loadResult = try {
                     backend.loadWithDelegate(spec, delegate)
                 } catch (ce: CancellationException) {
-                    emitStatus(AiRuntimeStatus.Idle)
+                    if (synchronized(stateLock) { activeHandle == null }) {
+                        emitStatus(AiRuntimeStatus.Idle)
+                    }
                     throw ce
                 } catch (oom: OutOfMemoryError) {
                     AiBackendLoadResult.Failed("Insufficient memory for ${delegate.label}", isOutOfMemory = true)
@@ -255,12 +279,23 @@ class AiRuntimeManager(
                             failureNotes.add(residentCheck.message)
                             continue
                         }
-                        if (!lifecycleGen.isCurrent(requestGen)) {
+                        val attached = synchronized(stateLock) {
+                            if (!lifecycleGen.isCurrent(requestGen) || unloadRequestedGen >= requestGen) {
+                                false
+                            } else {
+                                activeHandle = loadResult.handle
+                                activeHandleGen = requestGen
+                                true
+                            }
+                        }
+                        if (!attached) {
                             runCatching { loadResult.handle.close() }
                             budgetTracker.markUnloaded(modelId)
+                            if (synchronized(stateLock) { activeHandle == null }) {
+                                emitStatus(AiRuntimeStatus.Idle)
+                            }
                             throw CancellationException("AI model load cancelled before attach.")
                         }
-                        activeHandle = loadResult.handle
                         val notice = buildFallbackNotice(modelId, spec, loadResult.handle.delegate, failureNotes, assetMissing)
                         val label = if (loadResult.handle.isMlModel) {
                             loadResult.handle.engineDisplayName
@@ -277,7 +312,7 @@ class AiRuntimeManager(
                                 isMlModel = loadResult.handle.isMlModel
                             )
                         )
-                        return@withContext AppResult.Success(loadResult.handle)
+                        return@withLock AppResult.Success(loadResult.handle)
                     }
                     is AiBackendLoadResult.Unavailable -> {
                         failureNotes.add(loadResult.reason)
@@ -295,23 +330,32 @@ class AiRuntimeManager(
                 }
             }
 
+            if (isSuperseded(requestGen) && synchronized(stateLock) { activeHandle == null }) {
+                emitStatus(AiRuntimeStatus.Idle)
+                throw CancellationException("AI model load superseded by unload request.")
+            }
             val errMessage = failureNotes.lastOrNull()
                 ?: "No offline AI restoration engine available on this device."
             emitStatus(AiRuntimeStatus.Error(errMessage))
             AppResult.Error(errMessage, reason = ErrorReason.IO_FAILURE)
         }
+        if (flushPendingUnloadIfNeeded()) {
+            throw CancellationException("AI model load released due to pending unload.")
+        }
+        result
     }
 
     /**
      * Immediately unloads the active model/buffers and notifies the budget tracker.
      */
     suspend fun unload(reason: String = "tool_exit") {
-        lifecycleGen.advance()
+        val gen = lifecycleGen.advance()
+        synchronized(stateLock) {
+            if (gen > unloadRequestedGen) unloadRequestedGen = gen
+        }
         withContext(inferenceDispatcher) {
             sessionMutex.withLock {
-                if (activeHandle != null) {
-                    releaseHandleLocked()
-                }
+                releaseHandleLocked()
                 emitStatus(AiRuntimeStatus.Idle)
             }
         }
@@ -321,30 +365,16 @@ class AiRuntimeManager(
      * Non-blocking synchronous release trigger used from Application `onTrimMemory`.
      */
     fun onTrimMemory(tier: MemoryPressureTier) {
-        lastTrimTier = tier
         if (tier >= MemoryPressureTier.MODERATE) {
-            lifecycleGen.advance()
-            val handleToClose: AiModelHandle? = if (sessionMutex.tryLock()) {
-                try {
-                    val h = activeHandle
-                    activeHandle = null
-                    if (h != null) unloadCount++
-                    h
-                } finally {
-                    sessionMutex.unlock()
-                }
-            } else {
-                null
-            }
-            if (handleToClose != null) {
-                runCatching { handleToClose.close() }
-            }
-            budgetTracker.clearLoaded()
-            emitStatus(AiRuntimeStatus.Idle)
+            requestImmediateRelease(newTrimTier = tier)
         } else {
+            val trimSnapshot = synchronized(stateLock) {
+                lastTrimTier = tier
+                lastTrimTier
+            }
             _state.value = _state.value.copy(
                 budget = budgetTracker.snapshot(),
-                lastTrimEventTier = lastTrimTier
+                lastTrimEventTier = trimSnapshot
             )
         }
     }
@@ -354,33 +384,16 @@ class AiRuntimeManager(
      * coroutine scope is already being cancelled so suspending `unload()` might not execute.
      */
     fun releaseImmediatelyForTeardown() {
-        lifecycleGen.advance()
-        val handleToClose: AiModelHandle? = if (sessionMutex.tryLock()) {
-            try {
-                val h = activeHandle
-                activeHandle = null
-                if (h != null) unloadCount++
-                h
-            } finally {
-                sessionMutex.unlock()
-            }
-        } else {
-            null
-        }
-        if (handleToClose != null) {
-            runCatching { handleToClose.close() }
-        }
-        budgetTracker.clearLoaded()
-        emitStatus(AiRuntimeStatus.Idle)
+        requestImmediateRelease(newTrimTier = null)
     }
 
-    fun currentActiveDelegate(): AiDelegateType? = activeHandle?.delegate
+    fun currentActiveDelegate(): AiDelegateType? = synchronized(stateLock) { activeHandle?.delegate }
 
     fun currentThermalSnapshot(): AiDeviceThermalSnapshot = thermalStatusProvider.currentSnapshot()
 
     fun currentExecutionTuning(
         mode: AiRestoreMode,
-        memoryTier: MemoryPressureTier = lastTrimTier
+        memoryTier: MemoryPressureTier = synchronized(stateLock) { lastTrimTier }
     ): AiExecutionTuning = AiThermalPolicy.computeTuning(
         thermalSnapshot = thermalStatusProvider.currentSnapshot(),
         memoryTier = memoryTier,
@@ -388,13 +401,85 @@ class AiRuntimeManager(
         baseDelegates = preferredDelegates
     )
 
+    private fun isSuperseded(requestGen: Long): Boolean = synchronized(stateLock) {
+        !lifecycleGen.isCurrent(requestGen) || unloadRequestedGen >= requestGen
+    }
+
+    private fun requestImmediateRelease(newTrimTier: MemoryPressureTier?) {
+        val gen = lifecycleGen.advance()
+        val trimSnapshot = synchronized(stateLock) {
+            if (newTrimTier != null) lastTrimTier = newTrimTier
+            if (gen > unloadRequestedGen) unloadRequestedGen = gen
+            lastTrimTier
+        }
+        if (!sessionMutex.tryLock()) {
+            // Do not report Idle or clear budget while another coroutine still holds the mutex.
+            _state.value = _state.value.copy(
+                budget = budgetTracker.snapshot(),
+                lastTrimEventTier = trimSnapshot
+            )
+            return
+        }
+        val handleToClose: AiModelHandle? = try {
+            synchronized(stateLock) {
+                val h = activeHandle
+                activeHandle = null
+                activeHandleGen = 0L
+                if (h != null) unloadCount++
+                h
+            }
+        } finally {
+            sessionMutex.unlock()
+        }
+        if (handleToClose != null) {
+            runCatching { handleToClose.close() }
+            budgetTracker.markUnloaded(handleToClose.modelId)
+        } else {
+            budgetTracker.clearLoaded()
+        }
+        emitStatus(AiRuntimeStatus.Idle)
+    }
+
+    private fun flushPendingUnloadIfNeeded(): Boolean {
+        val needFlush = synchronized(stateLock) {
+            activeHandle != null && activeHandleGen < unloadRequestedGen
+        }
+        if (!needFlush || !sessionMutex.tryLock()) return false
+        val handleToClose = try {
+            synchronized(stateLock) {
+                if (activeHandle == null || activeHandleGen >= unloadRequestedGen) {
+                    null
+                } else {
+                    val h = activeHandle
+                    activeHandle = null
+                    activeHandleGen = 0L
+                    if (h != null) unloadCount++
+                    h
+                }
+            }
+        } finally {
+            sessionMutex.unlock()
+        }
+        if (handleToClose != null) {
+            runCatching { handleToClose.close() }
+            budgetTracker.markUnloaded(handleToClose.modelId)
+            emitStatus(AiRuntimeStatus.Idle)
+            return true
+        }
+        return false
+    }
+
     private fun releaseHandleLocked() {
-        val handle = activeHandle
-        activeHandle = null
+        val handle = synchronized(stateLock) {
+            val h = activeHandle
+            activeHandle = null
+            activeHandleGen = 0L
+            if (h != null) unloadCount++
+            h
+        }
         if (handle != null) {
             runCatching { handle.close() }
             budgetTracker.markUnloaded(handle.modelId)
-            unloadCount++
         }
     }
 
@@ -438,14 +523,17 @@ class AiRuntimeManager(
 
     private fun emitStatus(status: AiRuntimeStatus) {
         val thermal = thermalStatusProvider.currentSnapshot()
+        val (trimSnap, unloadsSnap, switchesSnap) = synchronized(stateLock) {
+            Triple(lastTrimTier, unloadCount, modelSwitchCount)
+        }
         _state.value = AiRuntimeSnapshot(
             status = status,
             budget = budgetTracker.snapshot(),
-            lastTrimEventTier = lastTrimTier,
+            lastTrimEventTier = trimSnap,
             thermalState = thermal.thermalState,
             isBatterySaverActive = thermal.isBatterySaverActive,
-            unloadCount = unloadCount,
-            modelSwitchCount = modelSwitchCount
+            unloadCount = unloadsSnap,
+            modelSwitchCount = switchesSnap
         )
     }
 

@@ -26,7 +26,25 @@ object StudioLookThumbnailEngine {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
 
-    private val sourceBaseCache = object : LruCache<Int, ScaledSource>(4) {}
+    private val sourceBaseCache = object : LruCache<String, ScaledSource>(4) {}
+
+    private val HSL_BAND_LUT: IntArray = IntArray(360) { deg ->
+        var bestIdx = 0
+        var bestDist = Float.MAX_VALUE
+        for (band in HslBand.entries) {
+            val dist = ColorGradingEngine.circularHueDistanceDeg(deg.toFloat(), band.centerHueDeg)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = band.ordinal
+            }
+        }
+        bestIdx
+    }
+
+    internal fun hslBandIndexForHue(hueDeg: Float): Int {
+        val normalized = if (hueDeg.isFinite()) ((hueDeg % 360f) + 360f) % 360f else 0f
+        return HSL_BAND_LUT[normalized.toInt().coerceIn(0, 359)]
+    }
 
     data class ScaledSource(
         val width: Int,
@@ -39,11 +57,50 @@ object StudioLookThumbnailEngine {
         sourceBaseCache.evictAll()
     }
 
-    fun cacheKey(sourceIdentity: Int, lookId: String): String = "$sourceIdentity|$lookId"
+    fun cacheKey(
+        sourceKey: String,
+        lookId: String,
+        strength: Float = StudioLookEngine.DEFAULT_LOOK_STRENGTH
+    ): String {
+        val quantizedStrength = (StudioLookEngine.clampLookStrength(strength) * 1000f).roundToInt()
+        return "$sourceKey|$lookId|$quantizedStrength"
+    }
 
-    fun getCachedThumbnail(sourceBitmap: Bitmap, lookId: String): Bitmap? {
-        if (sourceBitmap.isRecycled) return null
-        return bitmapCache.get(cacheKey(System.identityHashCode(sourceBitmap), lookId))
+    internal fun sourceKeyForBitmap(bitmap: Bitmap): String {
+        val w = bitmap.width
+        val h = bitmap.height
+        val cfg = bitmap.config?.name ?: "null"
+        val gen = bitmap.generationId
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        fun foldLong(v: Long) {
+            hash = (hash xor v) * 1099511628211L
+        }
+        foldLong(w.toLong())
+        foldLong(h.toLong())
+        foldLong(gen.toLong())
+        foldLong(cfg.hashCode().toLong())
+        if (!bitmap.isRecycled && w > 0 && h > 0 && bitmap.config != Bitmap.Config.HARDWARE) {
+            runCatching {
+                val steps = 4
+                for (sy in 0 until steps) {
+                    val py = ((sy * (h - 1)) / (steps - 1).coerceAtLeast(1)).coerceIn(0, h - 1)
+                    for (sx in 0 until steps) {
+                        val px = ((sx * (w - 1)) / (steps - 1).coerceAtLeast(1)).coerceIn(0, w - 1)
+                        foldLong(bitmap.getPixel(px, py).toLong())
+                    }
+                }
+            }
+        }
+        return "${w}x${h}_${cfg}_g${gen}_${java.lang.Long.toHexString(hash)}"
+    }
+
+    fun getCachedThumbnail(
+        sourceBitmap: Bitmap,
+        lookId: String,
+        strength: Float = StudioLookEngine.DEFAULT_LOOK_STRENGTH
+    ): Bitmap? {
+        if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) return null
+        return bitmapCache.get(cacheKey(sourceKeyForBitmap(sourceBitmap), lookId, strength))
             ?.takeIf { !it.isRecycled }
     }
 
@@ -53,12 +110,12 @@ object StudioLookThumbnailEngine {
         strength: Float = StudioLookEngine.DEFAULT_LOOK_STRENGTH
     ): Bitmap? {
         if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) return null
-        val srcId = System.identityHashCode(sourceBitmap)
-        val key = cacheKey(srcId, look.id)
+        val srcKey = sourceKeyForBitmap(sourceBitmap)
+        val key = cacheKey(srcKey, look.id, strength)
         bitmapCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
 
         currentCoroutineContext().ensureActive()
-        val base = getOrBuildScaledSource(sourceBitmap, srcId) ?: return null
+        val base = getOrBuildScaledSource(sourceBitmap, srcKey) ?: return null
         currentCoroutineContext().ensureActive()
         val outPixels = evaluatePixels(
             srcPixels = base.pixels,
@@ -69,30 +126,42 @@ object StudioLookThumbnailEngine {
         )
         currentCoroutineContext().ensureActive()
         val bmp = Bitmap.createBitmap(outPixels, base.width, base.height, Bitmap.Config.ARGB_8888)
-        bitmapCache.put(key, bmp)
-        return bmp
+        return try {
+            bitmapCache.put(key, bmp)
+            bmp
+        } catch (t: Throwable) {
+            if (!bmp.isRecycled) bmp.recycle()
+            throw t
+        }
     }
 
-    private fun getOrBuildScaledSource(sourceBitmap: Bitmap, srcId: Int): ScaledSource? {
-        sourceBaseCache.get(srcId)?.let { return it }
+    private fun getOrBuildScaledSource(sourceBitmap: Bitmap, srcKey: String): ScaledSource? {
+        sourceBaseCache.get(srcKey)?.let { return it }
         if (sourceBitmap.isRecycled) return null
         val w = sourceBitmap.width
         val h = sourceBitmap.height
         val scale = (THUMB_MAX_EDGE_PX.toFloat() / max(w, h).toFloat()).coerceAtMost(1f)
         val tw = (w * scale).roundToInt().coerceAtLeast(16)
         val th = (h * scale).roundToInt().coerceAtLeast(16)
-        val scaled = runCatching {
-            val copy = if (tw == w && th == h) {
+        var copy: Bitmap? = null
+        val scaled = try {
+            val working = if (tw == w && th == h) {
                 sourceBitmap
             } else {
                 Bitmap.createScaledBitmap(sourceBitmap, tw, th, true)
             }
+            copy = working
             val pixels = IntArray(tw * th)
-            copy.getPixels(pixels, 0, tw, 0, 0, tw, th)
-            if (copy !== sourceBitmap) copy.recycle()
+            working.getPixels(pixels, 0, tw, 0, 0, tw, th)
             ScaledSource(tw, th, pixels)
-        }.getOrNull() ?: return null
-        sourceBaseCache.put(srcId, scaled)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            if (copy != null && copy !== sourceBitmap && !copy.isRecycled) {
+                copy.recycle()
+            }
+        } ?: return null
+        sourceBaseCache.put(srcKey, scaled)
         return scaled
     }
 
@@ -215,7 +284,7 @@ object StudioLookThumbnailEngine {
                             else -> ((r - g) / d) + 4f
                         } * 60f
                         if (hDeg < 0f) hDeg += 360f
-                        val bandIdx = (((hDeg + 15f) % 360f) / 45f).toInt().coerceIn(0, 7)
+                        val bandIdx = hslBandIndexForHue(hDeg)
                         val bH = hslVals[bandIdx * 3]
                         val bS = hslVals[bandIdx * 3 + 1]
                         val bL = hslVals[bandIdx * 3 + 2]

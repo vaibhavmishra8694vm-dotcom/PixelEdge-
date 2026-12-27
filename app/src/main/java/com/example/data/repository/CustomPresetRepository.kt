@@ -205,6 +205,7 @@ class CustomPresetRepository(
                 strategy = strategy,
                 nowMillis = now
             )
+            plan.toDeleteIds.forEach { presetDao.deleteById(it) }
             if (plan.toUpsert.isNotEmpty()) {
                 val entities = plan.toUpsert.map { preset ->
                     CustomPresetEntity(

@@ -9,9 +9,26 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Ensures async task-owned resources (such as ML Kit detectors and temporary bitmaps)
+ * are released exactly once when the underlying task completes or fails to start.
+ */
+internal class CompletionResourceReleaser(
+    private val onRelease: () -> Unit
+) {
+    private val released = AtomicBoolean(false)
+
+    fun releaseOnce() {
+        if (released.compareAndSet(false, true)) {
+            onRelease()
+        }
+    }
+}
 
 /**
  * Fully offline bundled ML Kit Face Detection runner (`com.google.mlkit:face-detection:16.1.7`).
@@ -59,16 +76,30 @@ object MlKitFaceDetector {
             .build()
 
         val detector = FaceDetection.getClient(options)
+        val releaser = CompletionResourceReleaser {
+            runCatching { detector.close() }
+            if (scaled !== source && !scaled.isRecycled) {
+                runCatching { scaled.recycle() }
+            }
+        }
+        var taskStarted = false
         try {
             val image = InputImage.fromBitmap(scaled, 0)
             val detected = suspendCancellableCoroutine<List<Face>> { cont ->
-                detector.process(image)
-                    .addOnSuccessListener { faces ->
-                        if (cont.isActive) cont.resume(faces ?: emptyList())
-                    }
+                val task = detector.process(image)
+                task.addOnSuccessListener { faces ->
+                    if (cont.isActive) cont.resume(faces ?: emptyList())
+                }
                     .addOnFailureListener {
                         if (cont.isActive) cont.resume(emptyList())
                     }
+                    .addOnCanceledListener {
+                        if (cont.isActive) cont.resume(emptyList())
+                    }
+                    .addOnCompleteListener {
+                        releaser.releaseOnce()
+                    }
+                taskStarted = true
             }
             val regions = detected
                 .sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }
@@ -78,11 +109,11 @@ object MlKitFaceDetector {
                 synchronized(faceCache) { faceCache[photoKey] = regions }
             }
             regions
-        } finally {
-            runCatching { detector.close() }
-            if (scaled !== source && !scaled.isRecycled) {
-                scaled.recycle()
+        } catch (t: Throwable) {
+            if (!taskStarted) {
+                releaser.releaseOnce()
             }
+            throw t
         }
     }
 

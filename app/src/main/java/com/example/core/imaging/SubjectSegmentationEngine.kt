@@ -114,7 +114,11 @@ object SubjectSegmentationEngine {
             try {
                 val w = readBitmap.width
                 val h = readBitmap.height
-                val pixels = IntArray(w * h)
+                val pixelCount = w.toLong() * h.toLong()
+                if (w <= 0 || h <= 0 || pixelCount > Int.MAX_VALUE.toLong()) {
+                    return buildFallbackResult()
+                }
+                val pixels = IntArray(pixelCount.toInt())
                 readBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
                 segmentRgbPixels(pixels, w, h, analysisMaxDim = maxEdge)
             } finally {
@@ -137,7 +141,7 @@ object SubjectSegmentationEngine {
         srcHeight: Int,
         analysisMaxDim: Int = DEFAULT_ANALYSIS_LONG_EDGE
     ): SubjectSegmentationResult {
-        if (srcWidth <= 0 || srcHeight <= 0 || argbPixels.size < srcWidth * srcHeight) {
+        if (srcWidth <= 0 || srcHeight <= 0 || srcWidth.toLong() * srcHeight.toLong() > argbPixels.size.toLong()) {
             return buildFallbackResult()
         }
 
@@ -327,7 +331,7 @@ object SubjectSegmentationEngine {
         u: Float,
         v: Float
     ): Float {
-        if (gridWidth <= 0 || gridHeight <= 0 || alphaGrid.size < gridWidth * gridHeight) return 0f
+        if (gridWidth <= 0 || gridHeight <= 0 || alphaGrid.size.toLong() < gridWidth.toLong() * gridHeight.toLong()) return 0f
         val cu = if (u.isFinite()) u.coerceIn(0f, 1f) else 0.5f
         val cv = if (v.isFinite()) v.coerceIn(0f, 1f) else 0.5f
         val gx = (cu * gridWidth - 0.5f).coerceIn(0f, (gridWidth - 1).toFloat())
@@ -365,10 +369,13 @@ object SubjectSegmentationEngine {
         uvWidth: Float = 1f,
         uvHeight: Float = 1f
     ): FloatArray {
-        val w = targetWidth.coerceAtLeast(1)
-        val h = targetHeight.coerceAtLeast(1)
-        val out = FloatArray(w * h)
-        if (gridWidth <= 0 || gridHeight <= 0 || alphaGrid.size < gridWidth * gridHeight) return out
+        if (targetWidth <= 0 || targetHeight <= 0) return FloatArray(0)
+        val outPixels = targetWidth.toLong() * targetHeight.toLong()
+        if (outPixels > Int.MAX_VALUE.toLong()) return FloatArray(0)
+        val w = targetWidth
+        val h = targetHeight
+        val out = FloatArray(outPixels.toInt())
+        if (gridWidth <= 0 || gridHeight <= 0 || alphaGrid.size.toLong() < gridWidth.toLong() * gridHeight.toLong()) return out
         val safeW = uvWidth.coerceAtLeast(1e-5f)
         val safeH = uvHeight.coerceAtLeast(1e-5f)
         for (py in 0 until h) {
@@ -409,8 +416,9 @@ object SubjectSegmentationEngine {
 
     fun decodeAlphaB64(alphaB64: String, width: Int, height: Int): FloatArray? {
         if (alphaB64.isBlank() || width <= 0 || height <= 0) return null
-        val expectedCount = width * height
-        if (expectedCount <= 0 || expectedCount > 262_144) return null
+        val expectedCountLong = width.toLong() * height.toLong()
+        if (expectedCountLong <= 0L || expectedCountLong > 262_144L) return null
+        val expectedCount = expectedCountLong.toInt()
         val inflater = Inflater()
         return try {
             val compressed = Base64.getDecoder().decode(alphaB64)

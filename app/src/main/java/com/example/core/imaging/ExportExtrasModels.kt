@@ -135,8 +135,8 @@ object ExportFitEngine {
         val th = targetHeight.coerceAtLeast(1)
         val srcAspect = sw.toDouble() / sh.toDouble()
         val dstAspect = tw.toDouble() / th.toDouble()
-        val fx = focusX.coerceIn(0f, 1f)
-        val fy = focusY.coerceIn(0f, 1f)
+        val fx = if (focusX.isFinite()) focusX.coerceIn(0f, 1f) else 0.5f
+        val fy = if (focusY.isFinite()) focusY.coerceIn(0f, 1f) else 0.5f
 
         return if (srcAspect > dstAspect) {
             // Source is wider than target -> crop horizontally around focusX
@@ -340,10 +340,10 @@ data class WatermarkConfig(
 
     fun sanitized(): WatermarkConfig = copy(
         text = text.take(120),
-        marginPct = marginPct.coerceIn(0f, 0.2f),
-        sizePct = sizePct.coerceIn(0.02f, 0.28f),
-        opacity = opacity.coerceIn(0f, 1f),
-        rotationDeg = rotationDeg.coerceIn(-45f, 45f)
+        marginPct = if (marginPct.isFinite()) marginPct.coerceIn(0f, 0.2f) else 0.04f,
+        sizePct = if (sizePct.isFinite()) sizePct.coerceIn(0.02f, 0.28f) else 0.06f,
+        opacity = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 0.72f,
+        rotationDeg = if (rotationDeg.isFinite()) rotationDeg.coerceIn(-45f, 45f) else 0f
     )
 }
 

@@ -266,7 +266,7 @@ class DngRawDecoder(
         }
     }
 
-    private fun unpackUncompressed(
+    internal fun unpackUncompressed(
         data: ByteArray,
         width: Int,
         height: Int,
@@ -296,22 +296,31 @@ class DngRawDecoder(
                 }
             }
             else -> {
-                // Packed MSB-first bitstream (TIFF standard for 10/12/14-bit uncompressed raw)
+                // Packed MSB-first bitstream with TIFF/DNG byte-alignment at the end of each row
+                if (bitsPerSample !in 1..15 || width <= 0 || height <= 0) return out
                 val mask = (1 shl bitsPerSample) - 1
-                var bytePos = 0
-                var acc = 0L
-                var bitsInAcc = 0
-                for (i in 0 until totalPixels) {
-                    while (bitsInAcc < bitsPerSample && bytePos < data.size) {
-                        acc = (acc shl 8) or (data[bytePos++].toLong() and 0xFFL)
-                        bitsInAcc += 8
-                    }
-                    if (bitsInAcc >= bitsPerSample) {
-                        bitsInAcc -= bitsPerSample
-                        out[i] = ((acc ushr bitsInAcc).toInt() and mask).toShort()
-                        acc = acc and ((1L shl bitsInAcc) - 1L)
-                    } else {
-                        break
+                val rowBits = width.toLong() * bitsPerSample.toLong()
+                val rowBytes = ((rowBits + 7L) / 8L).toInt()
+                for (y in 0 until height) {
+                    val rowStart = y.toLong() * rowBytes.toLong()
+                    if (rowStart >= data.size.toLong()) break
+                    var bytePos = rowStart.toInt()
+                    val rowEnd = min(data.size.toLong(), rowStart + rowBytes.toLong()).toInt()
+                    val outRow = y * width
+                    var acc = 0L
+                    var bitsInAcc = 0
+                    for (x in 0 until width) {
+                        while (bitsInAcc < bitsPerSample && bytePos < rowEnd) {
+                            acc = (acc shl 8) or (data[bytePos++].toLong() and 0xFFL)
+                            bitsInAcc += 8
+                        }
+                        if (bitsInAcc >= bitsPerSample) {
+                            bitsInAcc -= bitsPerSample
+                            out[outRow + x] = ((acc ushr bitsInAcc).toInt() and mask).toShort()
+                            acc = acc and ((1L shl bitsInAcc) - 1L)
+                        } else {
+                            break
+                        }
                     }
                 }
             }

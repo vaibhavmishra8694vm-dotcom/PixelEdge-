@@ -138,8 +138,18 @@ class LensProfileRepository(
 
         val target = File(userDir, safeName)
         return@withContext try {
-            target.writeBytes(bytes)
             mutex.withLock {
+                val tmp = File(userDir, "$safeName.tmp")
+                try {
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                } catch (t: Throwable) {
+                    tmp.delete()
+                    throw t
+                }
                 userDbs = null // Force clean reload on next query
             }
             ensureLoaded()
@@ -155,12 +165,14 @@ class LensProfileRepository(
 
     suspend fun removeImportedFile(fileName: String): Boolean = withContext(Dispatchers.IO) {
         val safeName = sanitizeFileName(fileName)
-        val target = File(userDir, safeName)
-        val deleted = if (target.exists() && target.parentFile == userDir) target.delete() else false
-        if (deleted) {
-            mutex.withLock { userDbs = null }
+        mutex.withLock {
+            val target = File(userDir, safeName)
+            val deleted = if (target.exists() && target.parentFile == userDir) target.delete() else false
+            if (deleted) {
+                userDbs = null
+            }
+            deleted
         }
-        deleted
     }
 
     private suspend fun ensureLoaded() {
@@ -229,13 +241,20 @@ class LensProfileRepository(
             }
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
 
-    private fun sanitizeFileName(raw: String): String {
+    internal fun sanitizeFileName(raw: String): String {
         val base = raw.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .trim('_', '.')
             .ifEmpty { "custom_lensfun" }
-        val withExt = if (base.endsWith(".xml", ignoreCase = true)) base else "$base.xml"
-        return withExt.take(80)
+        val stem = if (base.endsWith(".xml", ignoreCase = true)) {
+            base.dropLast(4)
+        } else {
+            base
+        }.trim('_', '.').ifEmpty { "custom_lensfun" }
+        val truncatedStem = stem.take(MAX_FILE_NAME_LENGTH - 4)
+            .trimEnd('_', '.')
+            .ifEmpty { "custom_lensfun" }
+        return "$truncatedStem.xml"
     }
 
     private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray {
@@ -257,5 +276,6 @@ class LensProfileRepository(
     companion object {
         private const val USER_DIR_NAME = "lens_profiles"
         private const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
+        private const val MAX_FILE_NAME_LENGTH = 80
     }
 }

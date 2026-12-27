@@ -78,6 +78,31 @@ internal class GlOverlayTexture {
                 return false
             }
 
+            val needsPremultiply = uploadBmp.hasAlpha() && !uploadBmp.isPremultiplied
+            val premulBuffer = if (needsPremultiply) {
+                val rgba = ByteArray(uploadBmp.byteCount)
+                uploadBmp.copyPixelsToBuffer(ByteBuffer.wrap(rgba))
+                premultiplyRgbaInPlace(rgba)
+                ByteBuffer.allocateDirect(rgba.size).order(ByteOrder.nativeOrder()).apply {
+                    put(rgba)
+                    flip()
+                }
+            } else {
+                null
+            }
+            fun uploadOverlayLevel0() {
+                if (premulBuffer != null) {
+                    premulBuffer.position(0)
+                    GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+                    GLES30.glTexImage2D(
+                        GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, uploadBmp.width, uploadBmp.height, 0,
+                        GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, premulBuffer
+                    )
+                } else {
+                    GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, uploadBmp, 0)
+                }
+            }
+
             while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
                 // drain stale GL errors
             }
@@ -86,13 +111,13 @@ internal class GlOverlayTexture {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, uploadBmp, 0)
+            uploadOverlayLevel0()
             GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
 
             if (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
                 // Fallback without mipmaps if driver rejects NPOT mipmap generation
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, uploadBmp, 0)
+                uploadOverlayLevel0()
             }
             cachedAssetId = cleanId
             missingAssetId = null
@@ -231,6 +256,29 @@ internal class GlOverlayTexture {
             )
         } else {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fallbackTextureId)
+        }
+    }
+
+    internal companion object {
+        /**
+         * Premultiplies straight RGBA8888 bytes in-place so uploaded overlay textures share a
+         * single premultiplied contract with Android `GLUtils.texImage2D` and mipmap filtering.
+         */
+        internal fun premultiplyRgbaInPlace(rgba: ByteArray) {
+            var i = 0
+            while (i + 3 < rgba.size) {
+                val a = rgba[i + 3].toInt() and 0xFF
+                if (a == 0) {
+                    rgba[i] = 0
+                    rgba[i + 1] = 0
+                    rgba[i + 2] = 0
+                } else if (a < 255) {
+                    rgba[i] = (((rgba[i].toInt() and 0xFF) * a + 127) / 255).toByte()
+                    rgba[i + 1] = (((rgba[i + 1].toInt() and 0xFF) * a + 127) / 255).toByte()
+                    rgba[i + 2] = (((rgba[i + 2].toInt() and 0xFF) * a + 127) / 255).toByte()
+                }
+                i += 4
+            }
         }
     }
 }

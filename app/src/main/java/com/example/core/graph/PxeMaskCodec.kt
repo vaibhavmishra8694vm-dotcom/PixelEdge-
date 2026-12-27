@@ -250,8 +250,10 @@ internal object PxeMaskCodec {
             }
             "brush" -> {
                 val rawStrokes = map["strokes"] as? List<*> ?: emptyList<Any?>()
-                val strokes = ArrayList<MaskBrushStroke>(rawStrokes.size)
+                val strokeCountCap = minOf(rawStrokes.size, MaskBrushStroke.MAX_STROKES_PER_LAYER)
+                val strokes = ArrayList<MaskBrushStroke>(strokeCountCap)
                 for (stItem in rawStrokes) {
+                    if (strokes.size >= MaskBrushStroke.MAX_STROKES_PER_LAYER) break
                     val stMap = stItem as? Map<*, *> ?: return null
                     val stId = (stMap["id"] as? String)?.takeIf { it.isNotBlank() } ?: "stroke"
                     val size = readFiniteFloat(stMap, "size", MaskBrushStroke.DEFAULT_BRUSH_SIZE) ?: return null
@@ -261,9 +263,10 @@ internal object PxeMaskCodec {
                     val isEraser = stMap["isEraser"] as? Boolean ?: false
                     val rawPts = stMap["pts"] as? List<*> ?: return null
                     if (rawPts.size < 2 || rawPts.size % 2 != 0) return null
-                    val pts = ArrayList<MaskBrushPoint>(rawPts.size / 2)
+                    val ptCap = minOf(rawPts.size / 2, MaskBrushStroke.MAX_POINTS_PER_STROKE)
+                    val pts = ArrayList<MaskBrushPoint>(ptCap)
                     var i = 0
-                    while (i + 1 < rawPts.size) {
+                    while (i + 1 < rawPts.size && pts.size < MaskBrushStroke.MAX_POINTS_PER_STROKE) {
                         val px = (rawPts[i] as? Number)?.toFloat() ?: return null
                         val py = (rawPts[i + 1] as? Number)?.toFloat() ?: return null
                         if (!px.isFinite() || !py.isFinite()) return null
@@ -359,8 +362,11 @@ internal object PxeMaskCodec {
             "subject" -> {
                 val targetStr = map["target"] as? String ?: SubjectMaskTarget.SUBJECT.name
                 val target = runCatching { SubjectMaskTarget.valueOf(targetStr) }.getOrNull() ?: return null
-                val maskW = (map["maskWidth"] as? Number)?.toInt() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE
-                val maskH = (map["maskHeight"] as? Number)?.toInt() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE
+                val maskWLong = (map["maskWidth"] as? Number)?.toLong() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE.toLong()
+                val maskHLong = (map["maskHeight"] as? Number)?.toLong() ?: SubjectSegmentationEngine.FALLBACK_GRID_SIZE.toLong()
+                if (!isValidMaskDimensions(maskWLong, maskHLong)) return null
+                val maskW = maskWLong.toInt()
+                val maskH = maskHLong.toInt()
                 val confidence = readFiniteFloat(map, "confidence", 0f) ?: return null
                 val isFallback = map["isFallback"] as? Boolean ?: false
                 val engineLabel = (map["engineLabel"] as? String).orEmpty()
@@ -395,7 +401,7 @@ internal object PxeMaskCodec {
                 val isPolygonMode = map["isPolygonMode"] as? Boolean ?: false
                 val rawPts = map["pts"] as? List<*> ?: emptyList<Any?>()
                 if (rawPts.size % 2 != 0) return null
-                val pts = ArrayList<MaskBrushPoint>(rawPts.size / 2)
+                val pts = ArrayList<MaskBrushPoint>(minOf(rawPts.size / 2, SelectionMaskEngine.MAX_LASSO_POINTS))
                 var i = 0
                 while (i + 1 < rawPts.size && pts.size < SelectionMaskEngine.MAX_LASSO_POINTS) {
                     val px = (rawPts[i] as? Number)?.toFloat() ?: return null
@@ -449,8 +455,11 @@ internal object PxeMaskCodec {
                 val tol = readFiniteFloat(map, "tolerance", MaskComponent.DEFAULT_WAND_TOLERANCE) ?: return null
                 val contiguous = map["contiguous"] as? Boolean ?: true
                 val feather = readFiniteFloat(map, "feather", 0f) ?: return null
-                val maskW = (map["maskWidth"] as? Number)?.toInt() ?: 64
-                val maskH = (map["maskHeight"] as? Number)?.toInt() ?: 64
+                val maskWLong = (map["maskWidth"] as? Number)?.toLong() ?: 64L
+                val maskHLong = (map["maskHeight"] as? Number)?.toLong() ?: 64L
+                if (!isValidMaskDimensions(maskWLong, maskHLong)) return null
+                val maskW = maskWLong.toInt()
+                val maskH = maskHLong.toInt()
                 val rawB64 = (map["alphaB64"] as? String).orEmpty()
                 val validB64 = if (rawB64.isNotBlank() &&
                     SubjectSegmentationEngine.decodeAlphaB64(rawB64, maskW, maskH) != null
@@ -479,6 +488,12 @@ internal object PxeMaskCodec {
             else -> null
         }
     }
+
+    private fun isValidMaskDimensions(width: Long, height: Long): Boolean =
+        width > 0L && height > 0L && width <= MAX_MASK_PIXELS && height <= MAX_MASK_PIXELS &&
+            width * height <= MAX_MASK_PIXELS
+
+    private const val MAX_MASK_PIXELS = 262_144L
 
     private fun readFiniteFloat(map: Map<*, *>, key: String, default: Float): Float? {
         val raw = map[key] ?: return default

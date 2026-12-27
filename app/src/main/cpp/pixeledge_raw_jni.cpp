@@ -125,6 +125,8 @@ bool CheckCancelled(ProgressContext& ctx) {
     return false;
 }
 
+jstring SafeNewString(JNIEnv* env, const char* s, size_t maxLen = 256);
+
 int NativeProgressCallback(void* data, enum LibRaw_progress stage, int iteration, int expected) {
     auto* ctx = static_cast<ProgressContext*>(data);
     if (ctx == nullptr) return 0;
@@ -134,7 +136,7 @@ int NativeProgressCallback(void* data, enum LibRaw_progress stage, int iteration
     int pct = MapProgressPercent(stage, iteration, expected);
     if (pct >= 0 && ctx->onProgressMethod != nullptr) {
         const char* stageName = libraw_strprogress(stage);
-        jstring stageStr = ctx->env->NewStringUTF(stageName ? stageName : "Decoding RAW");
+        jstring stageStr = SafeNewString(ctx->env, stageName ? stageName : "Decoding RAW", 128);
         if (stageStr != nullptr) {
             ctx->env->CallVoidMethod(ctx->callback, ctx->onProgressMethod, pct, stageStr);
             ctx->env->DeleteLocalRef(stageStr);
@@ -196,8 +198,125 @@ std::string SafeJStringToUtf8(JNIEnv* env, jstring str) {
     return out;
 }
 
-jstring SafeNewString(JNIEnv* env, const char* s) {
-    return env->NewStringUTF(s != nullptr ? s : "");
+std::string SanitizeToModifiedUtf8(const char* s, size_t maxLen) {
+    if (s == nullptr || maxLen == 0) return {};
+    std::string out;
+    out.reserve(std::min<size_t>(maxLen, 64));
+
+    auto appendReplacement = [&out]() {
+        out.push_back('?');
+    };
+    auto appendModifiedCodePoint = [&out](uint32_t cp) {
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+            out.push_back('?');
+        } else if (cp == 0) {
+            // Do not emit embedded NUL in Modified UTF-8 C strings.
+        } else if (cp <= 0x7F) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp <= 0x7FF) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0xFFFF) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0x10FFFF) {
+            // Encode supplementary code points as UTF-16 surrogate pair in Modified UTF-8.
+            uint32_t v = cp - 0x10000;
+            uint32_t hi = 0xD800 + ((v >> 10) & 0x3FF);
+            uint32_t lo = 0xDC00 + (v & 0x3FF);
+            out.push_back(static_cast<char>(0xE0 | (hi >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((hi >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (hi & 0x3F)));
+            out.push_back(static_cast<char>(0xE0 | (lo >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((lo >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (lo & 0x3F)));
+        } else {
+            out.push_back('?');
+        }
+    };
+
+    const auto* bytes = reinterpret_cast<const unsigned char*>(s);
+    size_t i = 0;
+    while (i < maxLen && bytes[i] != 0) {
+        unsigned char b0 = bytes[i];
+        if (b0 < 0x80) {
+            // Preserve printable ASCII and common whitespace; replace C0/DEL control bytes.
+            if (b0 >= 0x20 && b0 != 0x7F) {
+                out.push_back(static_cast<char>(b0));
+            } else if (b0 == '\t' || b0 == '\n' || b0 == '\r') {
+                out.push_back(' ');
+            } else {
+                appendReplacement();
+            }
+            ++i;
+        } else if (b0 >= 0xC2 && b0 <= 0xDF && i + 1 < maxLen && bytes[i + 1] != 0) {
+            unsigned char b1 = bytes[i + 1];
+            if ((b1 & 0xC0) == 0x80) {
+                uint32_t cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
+                appendModifiedCodePoint(cp);
+                i += 2;
+            } else {
+                appendReplacement();
+                ++i;
+            }
+        } else if (b0 >= 0xE0 && b0 <= 0xEF && i + 2 < maxLen && bytes[i + 1] != 0 && bytes[i + 2] != 0) {
+            unsigned char b1 = bytes[i + 1];
+            unsigned char b2 = bytes[i + 2];
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+                if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                    appendModifiedCodePoint(cp);
+                } else {
+                    appendReplacement();
+                }
+                i += 3;
+            } else {
+                appendReplacement();
+                ++i;
+            }
+        } else if (b0 >= 0xF0 && b0 <= 0xF4 && i + 3 < maxLen &&
+                   bytes[i + 1] != 0 && bytes[i + 2] != 0 && bytes[i + 3] != 0) {
+            unsigned char b1 = bytes[i + 1];
+            unsigned char b2 = bytes[i + 2];
+            unsigned char b3 = bytes[i + 3];
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                uint32_t cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+                if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                    appendModifiedCodePoint(cp);
+                } else {
+                    appendReplacement();
+                }
+                i += 4;
+            } else {
+                appendReplacement();
+                ++i;
+            }
+        } else {
+            appendReplacement();
+            ++i;
+        }
+    }
+    return out;
+}
+
+jstring SafeNewString(JNIEnv* env, const char* s, size_t maxLen) {
+    if (env == nullptr) return nullptr;
+    std::string sanitized = SanitizeToModifiedUtf8(s, maxLen);
+    jstring result = env->NewStringUTF(sanitized.c_str());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return nullptr;
+    }
+    return result;
+}
+
+bool ClearJniExceptionIfAny(JNIEnv* env) noexcept {
+    if (env != nullptr && env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return true;
+    }
+    return false;
 }
 
 bool ValidateDimensions(int w, int h) {
@@ -207,7 +326,8 @@ bool ValidateDimensions(int w, int h) {
 
 jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
     jclass cls = env->FindClass("com/example/core/imaging/raw/RawNativeProbeData");
-    if (cls == nullptr) {
+    if (cls == nullptr || ClearJniExceptionIfAny(env)) {
+        if (cls != nullptr) env->DeleteLocalRef(cls);
         return nullptr;
     }
     jmethodID ctor = env->GetMethodID(
@@ -215,7 +335,7 @@ jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
         "<init>",
         "(IIIIIIIII[I[F[F[F[FIIIIFFFFLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
     );
-    if (ctor == nullptr) {
+    if (ctor == nullptr || ClearJniExceptionIfAny(env)) {
         env->DeleteLocalRef(cls);
         return nullptr;
     }
@@ -225,7 +345,7 @@ jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
     jfloatArray camMul4 = env->NewFloatArray(4);
     jfloatArray camXyz9 = env->NewFloatArray(9);
     jfloatArray rgbCam9 = env->NewFloatArray(9);
-    if (!cfa4 || !black4 || !camMul4 || !camXyz9 || !rgbCam9) {
+    if (!cfa4 || !black4 || !camMul4 || !camXyz9 || !rgbCam9 || ClearJniExceptionIfAny(env)) {
         if (cfa4) env->DeleteLocalRef(cfa4);
         if (black4) env->DeleteLocalRef(black4);
         if (camMul4) env->DeleteLocalRef(camMul4);
@@ -252,6 +372,9 @@ jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
     const char* make = "";
     const char* model = "";
     const char* lens = "";
+    size_t makeMax = 0;
+    size_t modelMax = 0;
+    size_t lensMax = 0;
 
     if (lr != nullptr && errorCode == LIBRAW_SUCCESS) {
         colors = lr->idata.colors;
@@ -315,53 +438,87 @@ jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
         aperture = lr->other.aperture;
         focal = lr->other.focal_len;
         make = lr->idata.make;
+        makeMax = sizeof(lr->idata.make);
         model = lr->idata.model;
+        modelMax = sizeof(lr->idata.model);
         lens = lr->lens.Lens;
+        lensMax = sizeof(lr->lens.Lens);
     }
 
     env->SetIntArrayRegion(cfa4, 0, 4, cfaVals);
-    env->SetFloatArrayRegion(black4, 0, 4, blackVals);
-    env->SetFloatArrayRegion(camMul4, 0, 4, mulVals);
-    env->SetFloatArrayRegion(camXyz9, 0, 9, camXyzVals);
-    env->SetFloatArrayRegion(rgbCam9, 0, 9, rgbCamVals);
+    bool arrayErr = ClearJniExceptionIfAny(env);
+    if (!arrayErr) {
+        env->SetFloatArrayRegion(black4, 0, 4, blackVals);
+        arrayErr = ClearJniExceptionIfAny(env);
+    }
+    if (!arrayErr) {
+        env->SetFloatArrayRegion(camMul4, 0, 4, mulVals);
+        arrayErr = ClearJniExceptionIfAny(env);
+    }
+    if (!arrayErr) {
+        env->SetFloatArrayRegion(camXyz9, 0, 9, camXyzVals);
+        arrayErr = ClearJniExceptionIfAny(env);
+    }
+    if (!arrayErr) {
+        env->SetFloatArrayRegion(rgbCam9, 0, 9, rgbCamVals);
+        arrayErr = ClearJniExceptionIfAny(env);
+    }
+    if (arrayErr) {
+        env->DeleteLocalRef(cfa4);
+        env->DeleteLocalRef(black4);
+        env->DeleteLocalRef(camMul4);
+        env->DeleteLocalRef(camXyz9);
+        env->DeleteLocalRef(rgbCam9);
+        env->DeleteLocalRef(cls);
+        return nullptr;
+    }
 
-    jstring makeStr = SafeNewString(env, make);
-    jstring modelStr = SafeNewString(env, model);
-    jstring lensStr = SafeNewString(env, lens);
+    jstring makeStr = SafeNewString(env, make, makeMax);
+    jstring modelStr = SafeNewString(env, model, modelMax);
+    jstring lensStr = SafeNewString(env, lens, lensMax);
+    if (makeStr == nullptr) makeStr = SafeNewString(env, "", 0);
+    if (modelStr == nullptr) modelStr = SafeNewString(env, "", 0);
+    if (lensStr == nullptr) lensStr = SafeNewString(env, "", 0);
 
-    jobject result = env->NewObject(
-        cls,
-        ctor,
-        static_cast<jint>(errorCode),
-        static_cast<jint>(rawW),
-        static_cast<jint>(rawH),
-        static_cast<jint>(w),
-        static_cast<jint>(h),
-        static_cast<jint>(topM),
-        static_cast<jint>(leftM),
-        static_cast<jint>(isBayer),
-        static_cast<jint>(isXTrans),
-        cfa4,
-        black4,
-        camMul4,
-        camXyz9,
-        rgbCam9,
-        static_cast<jint>(maxLevel),
-        static_cast<jint>(flip),
-        static_cast<jint>(colors),
-        static_cast<jint>(isFoveon),
-        static_cast<jfloat>(iso),
-        static_cast<jfloat>(shutter),
-        static_cast<jfloat>(aperture),
-        static_cast<jfloat>(focal),
-        makeStr,
-        modelStr,
-        lensStr
-    );
+    jobject result = nullptr;
+    if (makeStr != nullptr && modelStr != nullptr && lensStr != nullptr) {
+        result = env->NewObject(
+            cls,
+            ctor,
+            static_cast<jint>(errorCode),
+            static_cast<jint>(rawW),
+            static_cast<jint>(rawH),
+            static_cast<jint>(w),
+            static_cast<jint>(h),
+            static_cast<jint>(topM),
+            static_cast<jint>(leftM),
+            static_cast<jint>(isBayer),
+            static_cast<jint>(isXTrans),
+            cfa4,
+            black4,
+            camMul4,
+            camXyz9,
+            rgbCam9,
+            static_cast<jint>(maxLevel),
+            static_cast<jint>(flip),
+            static_cast<jint>(colors),
+            static_cast<jint>(isFoveon),
+            static_cast<jfloat>(iso),
+            static_cast<jfloat>(shutter),
+            static_cast<jfloat>(aperture),
+            static_cast<jfloat>(focal),
+            makeStr,
+            modelStr,
+            lensStr
+        );
+        if (ClearJniExceptionIfAny(env)) {
+            result = nullptr;
+        }
+    }
 
-    env->DeleteLocalRef(makeStr);
-    env->DeleteLocalRef(modelStr);
-    env->DeleteLocalRef(lensStr);
+    if (makeStr != nullptr) env->DeleteLocalRef(makeStr);
+    if (modelStr != nullptr) env->DeleteLocalRef(modelStr);
+    if (lensStr != nullptr) env->DeleteLocalRef(lensStr);
     env->DeleteLocalRef(cfa4);
     env->DeleteLocalRef(black4);
     env->DeleteLocalRef(camMul4);
@@ -373,34 +530,42 @@ jobject MakeProbeObject(JNIEnv* env, const libraw_data_t* lr, int errorCode) {
 
 jobject MakeBayerResult(JNIEnv* env, int errorCode, int width, int height, jshortArray samples, jobject probe) {
     jclass cls = env->FindClass("com/example/core/imaging/raw/RawNativeBayerResult");
-    if (cls == nullptr) return nullptr;
+    if (cls == nullptr || ClearJniExceptionIfAny(env)) {
+        if (cls != nullptr) env->DeleteLocalRef(cls);
+        return nullptr;
+    }
     jmethodID ctor = env->GetMethodID(
         cls,
         "<init>",
         "(III[SLcom/example/core/imaging/raw/RawNativeProbeData;)V"
     );
-    if (ctor == nullptr) {
+    if (ctor == nullptr || ClearJniExceptionIfAny(env)) {
         env->DeleteLocalRef(cls);
         return nullptr;
     }
     jobject obj = env->NewObject(cls, ctor, errorCode, width, height, samples, probe);
+    if (ClearJniExceptionIfAny(env)) obj = nullptr;
     env->DeleteLocalRef(cls);
     return obj;
 }
 
 jobject MakeLinearRgbResult(JNIEnv* env, int errorCode, int width, int height, jshortArray rgb16, jobject probe) {
     jclass cls = env->FindClass("com/example/core/imaging/raw/RawNativeLinearRgbResult");
-    if (cls == nullptr) return nullptr;
+    if (cls == nullptr || ClearJniExceptionIfAny(env)) {
+        if (cls != nullptr) env->DeleteLocalRef(cls);
+        return nullptr;
+    }
     jmethodID ctor = env->GetMethodID(
         cls,
         "<init>",
         "(III[SLcom/example/core/imaging/raw/RawNativeProbeData;)V"
     );
-    if (ctor == nullptr) {
+    if (ctor == nullptr || ClearJniExceptionIfAny(env)) {
         env->DeleteLocalRef(cls);
         return nullptr;
     }
     jobject obj = env->NewObject(cls, ctor, errorCode, width, height, rgb16, probe);
+    if (ClearJniExceptionIfAny(env)) obj = nullptr;
     env->DeleteLocalRef(cls);
     return obj;
 }
@@ -411,7 +576,7 @@ extern "C" {
 
 JNIEXPORT jstring JNICALL
 Java_com_example_core_imaging_raw_JniLibRawBridge_nativeGetVersion(JNIEnv* env, jobject /* thiz */) {
-    return env->NewStringUTF(libraw_version());
+    return SafeNewString(env, libraw_version(), 64);
 }
 
 JNIEXPORT jobject JNICALL
@@ -465,6 +630,9 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeBayer(
         ProgressHandlerGuard progressGuard(lr.get());
 
         int rc = libraw_open_file(lr.get(), path.c_str());
+        if (rc != LIBRAW_SUCCESS) return MakeBayerResult(env, rc, 0, 0, nullptr, nullptr);
+
+        rc = libraw_adjust_sizes_info_only(lr.get());
         if (rc != LIBRAW_SUCCESS) return MakeBayerResult(env, rc, 0, 0, nullptr, nullptr);
 
         if (!ValidateDimensions(lr->sizes.raw_width, lr->sizes.raw_height) ||
@@ -550,13 +718,24 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeBayer(
                 }
                 env->SetShortArrayRegion(samples, y * w, w, rowBuf.data());
             }
+            if (ClearJniExceptionIfAny(env)) {
+                env->DeleteLocalRef(samples);
+                return MakeBayerResult(env, LIBRAW_DATA_ERROR, 0, 0, nullptr, nullptr);
+            }
         }
 
         jobject probe = MakeProbeObject(env, lr.get(), LIBRAW_SUCCESS);
+        if (ClearJniExceptionIfAny(env)) {
+            if (probe != nullptr) env->DeleteLocalRef(probe);
+            probe = nullptr;
+        }
         // Unregister progress handler before freeing LibRaw memory and returning Java array.
         progressGuard.clear();
         lr.reset();
-        return MakeBayerResult(env, LIBRAW_SUCCESS, w, h, samples, probe);
+        jobject out = MakeBayerResult(env, LIBRAW_SUCCESS, w, h, samples, probe);
+        if (probe != nullptr) env->DeleteLocalRef(probe);
+        env->DeleteLocalRef(samples);
+        return out;
     } catch (...) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "Exception inside nativeDecodeBayer");
         return MakeBayerResult(env, LIBRAW_UNSPECIFIED_ERROR, 0, 0, nullptr, nullptr);
@@ -662,8 +841,17 @@ Java_com_example_core_imaging_raw_JniLibRawBridge_nativeDecodeLinearRgb16(
             reinterpret_cast<const jshort*>(img->data)
         );
         libraw_dcraw_clear_mem(img);
+        if (ClearJniExceptionIfAny(env)) {
+            env->DeleteLocalRef(outArr);
+            jobject errObj = MakeLinearRgbResult(env, LIBRAW_DATA_ERROR, 0, 0, nullptr, probe);
+            if (probe != nullptr) env->DeleteLocalRef(probe);
+            return errObj;
+        }
 
-        return MakeLinearRgbResult(env, LIBRAW_SUCCESS, w, h, outArr, probe);
+        jobject out = MakeLinearRgbResult(env, LIBRAW_SUCCESS, w, h, outArr, probe);
+        if (probe != nullptr) env->DeleteLocalRef(probe);
+        env->DeleteLocalRef(outArr);
+        return out;
     } catch (...) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "Exception inside nativeDecodeLinearRgb16");
         return MakeLinearRgbResult(env, LIBRAW_UNSPECIFIED_ERROR, 0, 0, nullptr, nullptr);

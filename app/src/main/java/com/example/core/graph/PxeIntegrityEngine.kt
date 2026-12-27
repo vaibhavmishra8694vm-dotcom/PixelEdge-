@@ -49,6 +49,7 @@ data class PxeSafeDecodeResult(
     val document: PxeRecipeDocument?,
     val duplicateSnapshotIdsFixed: Int = 0,
     val skippedCorruptSnapshots: Int = 0,
+    val skippedCorruptElements: Int = 0,
     val recoveredPartialDraft: Boolean = false,
     val errorMessage: String? = null
 )
@@ -138,8 +139,14 @@ object PxeIntegrityEngine {
             )
         }
 
-        val schemaVersion = (parsedRoot["schemaVersion"] as? Number)?.toInt()
-            ?.coerceIn(1, EditGraph.CURRENT_SCHEMA_VERSION)
+        val rawSchemaVersion = (parsedRoot["schemaVersion"] as? Number)?.toLong()
+        if (rawSchemaVersion != null && rawSchemaVersion > EditGraph.CURRENT_SCHEMA_VERSION.toLong()) {
+            return PxeSafeDecodeResult(
+                document = null,
+                errorMessage = "Unsupported .pxe schema version $rawSchemaVersion."
+            )
+        }
+        val schemaVersion = rawSchemaVersion?.toInt()?.coerceIn(1, EditGraph.CURRENT_SCHEMA_VERSION)
             ?: EditGraph.CURRENT_SCHEMA_VERSION
         val sourceUri = (parsedRoot["sourceUri"] as? String)?.takeIf { it.isNotBlank() }
             ?: fallbackSourceUri
@@ -151,6 +158,7 @@ object PxeIntegrityEngine {
         val rawNodes = parsedRoot["nodes"] as? List<*>
         val recoveredNodes = mutableListOf<EditNode>()
         var hadCorruptNode = false
+        var skippedCorruptElements = 0
         if (rawNodes != null) {
             for (item in rawNodes) {
                 val map = item as? Map<*, *>
@@ -159,6 +167,7 @@ object PxeIntegrityEngine {
                     recoveredNodes.add(decoded)
                 } else {
                     hadCorruptNode = true
+                    skippedCorruptElements++
                 }
             }
         }
@@ -173,7 +182,12 @@ object PxeIntegrityEngine {
                     list.add(decoded)
                 } else {
                     hadCorruptNode = true
+                    skippedCorruptElements++
                 }
+            }
+            if (list.size > EditLayer.MAX_LAYERS) {
+                hadCorruptNode = true
+                skippedCorruptElements += list.size - EditLayer.MAX_LAYERS
             }
             EditLayer.normalizeOrder(list.take(EditLayer.MAX_LAYERS))
         } else {
@@ -189,10 +203,18 @@ object PxeIntegrityEngine {
                 val snapNodesRaw = map?.get("nodes") as? List<*>
                 if (map == null || snapNodesRaw == null) {
                     skippedCorruptSnapshots++
+                    skippedCorruptElements++
                     continue
                 }
-                val snapNodes = snapNodesRaw.mapNotNull { entry ->
-                    (entry as? Map<*, *>)?.let { PxeRecipeCodec.decodeSingleNodeMap(it) }
+                val snapNodes = mutableListOf<EditNode>()
+                for (entry in snapNodesRaw) {
+                    val decodedNode = (entry as? Map<*, *>)?.let { PxeRecipeCodec.decodeSingleNodeMap(it) }
+                    if (decodedNode != null) {
+                        snapNodes.add(decodedNode)
+                    } else {
+                        hadCorruptNode = true
+                        skippedCorruptElements++
+                    }
                 }
                 if (snapNodes.isEmpty() && snapNodesRaw.isNotEmpty()) {
                     skippedCorruptSnapshots++
@@ -204,14 +226,29 @@ object PxeIntegrityEngine {
                     ?: "Recovered Snapshot ${idx + 1}"
                 val snapTime = (map["createdAtMillis"] as? Number)?.toLong() ?: 0L
                 val snapGraphId = (map["graphId"] as? String)?.takeIf { it.isNotBlank() } ?: snapId
-                val snapLook = PxeRecipeCodec.decodeActiveLook(map["activeLook"])
+                val rawSnapLook = map["activeLook"]
+                val snapLook = PxeRecipeCodec.decodeActiveLook(rawSnapLook)
+                if (rawSnapLook != null && snapLook == null) {
+                    hadCorruptNode = true
+                    skippedCorruptElements++
+                }
                 val snapLayersRaw = map["layers"] as? List<*>
                 val snapLayers = if (snapLayersRaw != null) {
-                    EditLayer.normalizeOrder(
-                        snapLayersRaw.mapNotNull { entry ->
-                            (entry as? Map<*, *>)?.let { PxeRecipeCodec.decodeSingleLayerMap(it) }
-                        }.take(EditLayer.MAX_LAYERS)
-                    )
+                    val decodedSnapLayers = mutableListOf<EditLayer>()
+                    for (entry in snapLayersRaw) {
+                        val decodedLayer = (entry as? Map<*, *>)?.let { PxeRecipeCodec.decodeSingleLayerMap(it) }
+                        if (decodedLayer != null) {
+                            decodedSnapLayers.add(decodedLayer)
+                        } else {
+                            hadCorruptNode = true
+                            skippedCorruptElements++
+                        }
+                    }
+                    if (decodedSnapLayers.size > EditLayer.MAX_LAYERS) {
+                        hadCorruptNode = true
+                        skippedCorruptElements += decodedSnapLayers.size - EditLayer.MAX_LAYERS
+                    }
+                    EditLayer.normalizeOrder(decodedSnapLayers.take(EditLayer.MAX_LAYERS))
                 } else {
                     emptyList()
                 }
@@ -242,6 +279,7 @@ object PxeIntegrityEngine {
             return PxeSafeDecodeResult(
                 document = null,
                 skippedCorruptSnapshots = skippedCorruptSnapshots,
+                skippedCorruptElements = skippedCorruptElements,
                 errorMessage = (strict as? AppResult.Error)?.message ?: "No recoverable nodes in .pxe recipe."
             )
         }
@@ -259,7 +297,12 @@ object PxeIntegrityEngine {
         } else {
             emptyList()
         }
-        val activeLook = PxeRecipeCodec.decodeActiveLook(parsedRoot["activeLook"])
+        val rawActiveLook = parsedRoot["activeLook"]
+        val activeLook = PxeRecipeCodec.decodeActiveLook(rawActiveLook)
+        if (rawActiveLook != null && activeLook == null) {
+            hadCorruptNode = true
+            skippedCorruptElements++
+        }
         val (dedupedSnapshots, dupFixed) = deduplicateSnapshotIds(recoveredSnapshots)
 
         val graph = EditGraph(
@@ -275,6 +318,7 @@ object PxeIntegrityEngine {
             document = PxeRecipeDocument(schemaVersion, graph, dedupedSnapshots),
             duplicateSnapshotIdsFixed = dupFixed,
             skippedCorruptSnapshots = skippedCorruptSnapshots,
+            skippedCorruptElements = skippedCorruptElements,
             recoveredPartialDraft = hadCorruptNode || skippedCorruptSnapshots > 0 || rawNodes == null
         )
     }
