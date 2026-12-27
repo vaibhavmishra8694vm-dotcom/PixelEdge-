@@ -24,6 +24,8 @@ import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
 import com.example.core.common.UriFileHelper
 import com.example.core.gpu.GeometrySourceWindowUv
+import com.example.core.gpu.HealSourceRegion
+import com.example.core.gpu.HealSourceRegionProvider
 import com.example.core.gpu.MemoryPressureTier
 import com.example.core.gpu.OffscreenTileRenderer
 import com.example.core.gpu.PixelRect
@@ -290,12 +292,18 @@ class FullResExportEngine(
                 lensBlur = lensNode?.let { LensBlurParams.fromNode(it) },
                 motionBlur = motionNode?.let { MotionBlurParams.fromNode(it) }
             )
-            val effectiveHaloPx = max(budget.overlapHaloPx, blurHaloPx)
+            val maxTexSize = hardwareProfile.gpu.maxTextureSize.coerceAtLeast(1024)
+            val adaptiveTile = TilePyramidScheduler.resolveAdaptiveTileDimensions(
+                baseTileSizePx = budget.tileSizePx,
+                baseHaloPx = budget.overlapHaloPx,
+                requiredHaloPx = blurHaloPx,
+                maxTextureSizePx = maxTexSize
+            )
             val tileGrid = TilePyramidScheduler.buildTileGridPlan(
                 imageWidth = photoRenderW,
                 imageHeight = photoRenderH,
-                tileSizePx = budget.tileSizePx,
-                overlapHaloPx = effectiveHaloPx
+                tileSizePx = adaptiveTile.tileSizePx,
+                overlapHaloPx = adaptiveTile.overlapHaloPx
             )
             val colorTransform = ExportPlanner.buildExportColorTransform(
                 inputProfile = sourceInfo.inputProfile,
@@ -382,7 +390,6 @@ class FullResExportEngine(
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
             }
 
-            val maxTexSize = hardwareProfile.gpu.maxTextureSize.coerceAtLeast(1024)
             val activeGeomPayload = preparedGraph
                 .nodes
                 .firstOrNull { it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled }
@@ -399,6 +406,13 @@ class FullResExportEngine(
                         )
                     }
                 }
+            val healSourceProvider = buildHealSourceRegionProvider(
+                regionSource = regionSource,
+                sourceInfo = sourceInfo,
+                outWidth = photoRenderW,
+                outHeight = photoRenderH,
+                geomPayload = activeGeomPayload
+            )
 
             val hasActiveAiNode = preparedGraph.nodes.any { node ->
                 node.kind == EditNodeKind.AI_RESTORE &&
@@ -475,7 +489,8 @@ class FullResExportEngine(
                                 fullOutputWidth = photoRenderW,
                                 fullOutputHeight = photoRenderH,
                                 geomSourceWindowUv = tileMapping.geomSourceWindow,
-                                sourceCropUv = tileMapping.sourceCropUv
+                                sourceCropUv = tileMapping.sourceCropUv,
+                                healSourceRegionProvider = healSourceProvider
                             )
                         } else {
                             session.renderTile(
@@ -488,7 +503,8 @@ class FullResExportEngine(
                                 fullOutputWidth = photoRenderW,
                                 fullOutputHeight = photoRenderH,
                                 geomSourceWindowUv = tileMapping.geomSourceWindow,
-                                sourceCropUv = tileMapping.sourceCropUv
+                                sourceCropUv = tileMapping.sourceCropUv,
+                                healSourceRegionProvider = healSourceProvider
                             )
                         }
                         when (tileRes) {
@@ -759,11 +775,25 @@ class FullResExportEngine(
         val gainH = (targetH / gainDownscale).coerceAtLeast(1)
         val gainMapBytes = ByteArray(gainW * gainH)
 
+        val uhdrLensNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.LENS_BLUR && it.isEnabled }
+        val uhdrMotionNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.MOTION_BLUR && it.isEnabled }
+        val uhdrBlurHalo = BlurEffectEngine.computeRequiredHaloPx(
+            width = targetW,
+            height = targetH,
+            lensBlur = uhdrLensNode?.let { LensBlurParams.fromNode(it) },
+            motionBlur = uhdrMotionNode?.let { MotionBlurParams.fromNode(it) }
+        )
+        val uhdrAdaptive = TilePyramidScheduler.resolveAdaptiveTileDimensions(
+            baseTileSizePx = budget.tileSizePx,
+            baseHaloPx = budget.overlapHaloPx,
+            requiredHaloPx = uhdrBlurHalo,
+            maxTextureSizePx = maxTexSize
+        )
         val tileGrid = TilePyramidScheduler.buildTileGridPlan(
             imageWidth = targetW,
             imageHeight = targetH,
-            tileSizePx = budget.tileSizePx,
-            overlapHaloPx = budget.overlapHaloPx
+            tileSizePx = uhdrAdaptive.tileSizePx,
+            overlapHaloPx = uhdrAdaptive.overlapHaloPx
         )
 
         var sdrBitmap: Bitmap? = null
@@ -797,6 +827,13 @@ class FullResExportEngine(
                     )
                 }
 
+            val uhdrHealProvider = buildHealSourceRegionProvider(
+                regionSource = regionSource,
+                sourceInfo = sourceInfo,
+                outWidth = targetW,
+                outHeight = targetH,
+                geomPayload = activeGeomPayload
+            )
             val totalTiles = tileGrid.tileCount
             val renderResult = offscreenTileRenderer.withExportSession(budget = budget) { session ->
                 val compiledPlan = session.compileGraphPlan(
@@ -840,7 +877,8 @@ class FullResExportEngine(
                         fullOutputWidth = targetW,
                         fullOutputHeight = targetH,
                         geomSourceWindowUv = tileMapping.geomSourceWindow,
-                        sourceCropUv = tileMapping.sourceCropUv
+                        sourceCropUv = tileMapping.sourceCropUv,
+                        healSourceRegionProvider = uhdrHealProvider
                     )
                     val renderedCore = when (sdrTileRes) {
                         is AppResult.Success -> sdrTileRes.data
@@ -1040,7 +1078,7 @@ class FullResExportEngine(
         val outW = dimPlan.outputWidth
         val outH = dimPlan.outputHeight
         val rowsPerStrip = Tiff16Writer.recommendedRowsPerStrip(outW, outH)
-        val tileWidth = budget.tileSizePx.coerceIn(256, 2048)
+        val baseTiffTileWidth = budget.tileSizePx.coerceIn(256, 2048)
         val tiffLensNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.LENS_BLUR && it.isEnabled }
         val tiffMotionNode = preparedGraph.nodes.firstOrNull { it.kind == EditNodeKind.MOTION_BLUR && it.isEnabled }
         val tiffBlurHalo = BlurEffectEngine.computeRequiredHaloPx(
@@ -1049,7 +1087,14 @@ class FullResExportEngine(
             lensBlur = tiffLensNode?.let { LensBlurParams.fromNode(it) },
             motionBlur = tiffMotionNode?.let { MotionBlurParams.fromNode(it) }
         )
-        val haloPx = max(budget.overlapHaloPx.coerceAtLeast(8), tiffBlurHalo)
+        val tiffAdaptive = TilePyramidScheduler.resolveAdaptiveTileDimensions(
+            baseTileSizePx = baseTiffTileWidth,
+            baseHaloPx = budget.overlapHaloPx.coerceAtLeast(8),
+            requiredHaloPx = tiffBlurHalo,
+            maxTextureSizePx = maxTexSize
+        )
+        val tileWidth = tiffAdaptive.tileSizePx
+        val haloPx = tiffAdaptive.overlapHaloPx
         val stripCount = ((outH + rowsPerStrip - 1) / rowsPerStrip).coerceAtLeast(1)
         val cols = ((outW + tileWidth - 1) / tileWidth).coerceAtLeast(1)
         val totalTiles = stripCount * cols
@@ -1070,6 +1115,13 @@ class FullResExportEngine(
                         applyCropWindow = true
                     )
                 }
+            val tiffHealProvider = buildHealSourceRegionProvider(
+                regionSource = regionSource,
+                sourceInfo = sourceInfo,
+                outWidth = outW,
+                outHeight = outH,
+                geomPayload = activeGeomPayload
+            )
             val hasActiveAiNode = preparedGraph.nodes.any { node ->
                 node.kind == EditNodeKind.AI_RESTORE &&
                     node.isEnabled &&
@@ -1166,7 +1218,8 @@ class FullResExportEngine(
                                     fullOutputWidth = outW,
                                     fullOutputHeight = outH,
                                     geomSourceWindowUv = tileMapping.geomSourceWindow,
-                                    sourceCropUv = tileMapping.sourceCropUv
+                                    sourceCropUv = tileMapping.sourceCropUv,
+                                    healSourceRegionProvider = tiffHealProvider
                                 )
                                 when (rgbRes) {
                                     is AppResult.Success -> {
@@ -1264,6 +1317,54 @@ class FullResExportEngine(
             if (!writerTransferred) {
                 runCatching { tempTiffFile.delete() }
             }
+        }
+    }
+
+    private fun buildHealSourceRegionProvider(
+        regionSource: ExportSourceAccessor,
+        sourceInfo: ProbedSourceInfo,
+        outWidth: Int,
+        outHeight: Int,
+        geomPayload: CompiledGeometryPayload?
+    ): HealSourceRegionProvider = HealSourceRegionProvider { requestedOutRect, maxTargetDimension ->
+        val outW = outWidth.coerceAtLeast(1).toFloat()
+        val outH = outHeight.coerceAtLeast(1).toFloat()
+        val mapping = computeSourceMapping(
+            sourceWidth = sourceInfo.orientedWidth,
+            sourceHeight = sourceInfo.orientedHeight,
+            outWidth = outWidth,
+            outHeight = outHeight,
+            paddedOutRect = requestedOutRect,
+            outTileUvLeft = (requestedOutRect.left / outW).coerceIn(0f, 1f),
+            outTileUvTop = (requestedOutRect.top / outH).coerceIn(0f, 1f),
+            outTileUvWidth = (requestedOutRect.width / outW).coerceIn(1e-4f, 1f),
+            outTileUvHeight = (requestedOutRect.height / outH).coerceIn(1e-4f, 1f),
+            geomPayload = geomPayload
+        )
+        val linear = withContext(dispatchers.io) {
+            regionSource.decodeOrientedLinearRegion(
+                orientedRect = mapping.srcRect,
+                maxTargetDimension = maxTargetDimension
+            )
+        }
+        if (linear != null) {
+            HealSourceRegion(
+                sourceLinear = linear,
+                geomSourceWindowUv = mapping.geomSourceWindow,
+                sourceCropUv = mapping.sourceCropUv
+            )
+        } else {
+            val bmp = withContext(dispatchers.io) {
+                regionSource.decodeOrientedRegion(
+                    orientedRect = mapping.srcRect,
+                    maxTargetDimension = maxTargetDimension
+                )
+            } ?: return@HealSourceRegionProvider null
+            HealSourceRegion(
+                sourceBitmap = bmp,
+                geomSourceWindowUv = mapping.geomSourceWindow,
+                sourceCropUv = mapping.sourceCropUv
+            )
         }
     }
 

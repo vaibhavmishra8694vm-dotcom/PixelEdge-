@@ -279,6 +279,14 @@ internal class EditorExportController(
         val photoUriString = photoUriProvider()
         val token = exportGen.advance()
         exportJob?.cancel()
+        uiState.update {
+            it.copy(
+                exportState = ExportProgressState(
+                    phase = ExportPhase.PREPARING,
+                    statusMessage = "Preparing export…"
+                )
+            )
+        }
         exportJob = scope.launch {
             try {
                 val hw = uiState.value.hardwareProfile ?: hardwareProfileInspector.ensureProbed()

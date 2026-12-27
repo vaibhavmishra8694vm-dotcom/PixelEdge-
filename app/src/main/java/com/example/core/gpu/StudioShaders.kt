@@ -738,6 +738,35 @@ ${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
             return max(outRgb, vec3(0.0));
         }
 
+        vec3 applyBrushAdjust(vec3 base, vec2 fullUv, vec4 p2) {
+            // p2.x = inverted (0.0 or 1.0); uOverlayTex holds (dodgeBurn, exposure, temp, sat)
+            // encoded symmetrically with 127/255 == 0.0 and 0..254 mapped to [-1.0..+1.0].
+            vec3 outRgb = max(base, vec3(0.0));
+            if (uHasOverlayTex == 0) return outRgb;
+            vec4 raw = texture(uOverlayTex, clamp(fullUv, vec2(0.0), vec2(1.0)));
+            vec4 adj = clamp(raw * (255.0 / 127.0) - vec4(1.0), vec4(-1.0), vec4(1.0));
+            if (p2.x > 0.5) {
+                adj = -adj;
+            }
+            float db = adj.r;
+            float expAdj = adj.g;
+            float temp = adj.b;
+            float sat = adj.a;
+            if (abs(db) < 1e-5 && abs(expAdj) < 1e-5 && abs(temp) < 1e-5 && abs(sat) < 1e-5) {
+                return outRgb;
+            }
+            float baseGain = expAdj * 1.1 + db * 0.65;
+            outRgb.r *= exp2(baseGain + temp * 0.25);
+            outRgb.g *= exp2(baseGain);
+            outRgb.b *= exp2(baseGain - temp * 0.25);
+            if (abs(sat) > 1e-5) {
+                float lum = luma(outRgb);
+                float f = max(0.0, 1.0 + sat);
+                outRgb = max(vec3(lum) + (outRgb - vec3(lum)) * f, vec3(0.0));
+            }
+            return max(outRgb, vec3(0.0));
+        }
+
         vec3 sanitizeLinearRgb(vec3 rawRgb, vec3 fallbackRgb) {
             bvec3 bad = bvec3(
                 isnan(rawRgb.r) || isinf(rawRgb.r),
@@ -812,6 +841,8 @@ ${StudioStyleShaders.STYLE_FUNCTIONS_GLSL}
                 processed = applyBlackWhiteStyle(base, fullUv, uParams, uParams2);
             } else if (uNodeKind == 28) {
                 processed = applyTonalContrast(base, vTexCoord, uParams, uParams2);
+            } else if (uNodeKind == 29) {
+                processed = applyBrushAdjust(base, fullUv, uParams2);
             } else if (uNodeKind == 30) {
                 processed = applyHdrScape(base, vTexCoord, uParams, uParams2, uWheelShadows);
             } else if (uNodeKind == 31) {

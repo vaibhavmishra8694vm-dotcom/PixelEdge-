@@ -868,6 +868,24 @@ class PixelEdgeGlRenderer(
             } else {
                 overlayTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
             }
+        } else if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_BRUSH_ADJUST) {
+            val bp = node.brushParams
+            if (bp != null && bp.strokes.isNotEmpty()) {
+                val asp = (target.width.coerceAtLeast(1).toFloat() / target.height.coerceAtLeast(1).toFloat())
+                val maxEdge = EditGraphGpuBridge.BRUSH_ADJUST_MAP_MAX_EDGE
+                val mapW = if (asp >= 1f) maxEdge else (maxEdge * asp).toInt().coerceAtLeast(64)
+                val mapH = if (asp >= 1f) (maxEdge / asp).toInt().coerceAtLeast(64) else maxEdge
+                overlayTexture.bindAndSyncRgbaBytes(
+                    cacheKey = "${node.overlayAssetId}:${mapW}x$mapH",
+                    width = mapW,
+                    height = mapH,
+                    textureUnit = GLES30.GL_TEXTURE3
+                ) {
+                    EditGraphGpuBridge.rasterizeBrushAdjustMap(bp, mapW, mapH)
+                }
+            } else {
+                overlayTexture.bindAndSync(null, GLES30.GL_TEXTURE3, null)
+            }
         } else {
             overlayTexture.bindAndSync(
                 assetId = if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_DOUBLE_EXPOSURE) node.overlayAssetId else null,
@@ -908,6 +926,9 @@ class PixelEdgeGlRenderer(
             node.geometry?.inverseHomographyColMajor3x3 ?: GeometryTransformEngine.MATRIX_IDENTITY_3X3
         )
         program.setVec4("uGeomSourceWindow", 0f, 0f, 1f, 1f)
+        program.setInt("uHasHealSrcTex", 0)
+        program.setInt("uHealSrcTex", 4)
+        program.setVec4("uHealSrcUvWindow", 0f, 0f, 1f, 1f)
         val heal = node.healPayload
         if (heal != null && heal.count > 0) {
             program.setInt("uHealCount", heal.count)

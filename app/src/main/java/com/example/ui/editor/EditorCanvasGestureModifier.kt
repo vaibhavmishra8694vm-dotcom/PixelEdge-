@@ -216,7 +216,9 @@ fun Modifier.studioCanvasGestures(
                     if (isLooksSwipeMode) {
                         val visibleLooks = StudioLookCatalog.filterLooks(
                             category = snapshot.selectedLookCategory,
-                            customPresets = snapshot.customPresets
+                            customPresets = snapshot.customPresets,
+                            favoriteIds = snapshot.favoriteLookIds,
+                            recentIds = snapshot.recentLookIds
                         )
                         val totalLookOptions = visibleLooks.size + 1 // 0 = Original/Neutral, 1..N = Looks
                         val activeLook = graph.activeLook

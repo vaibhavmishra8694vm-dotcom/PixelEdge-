@@ -77,6 +77,9 @@ object DngIfdParser {
     private const val MAX_ARRAY_ELEMENTS = 16_384
     private const val MAX_OPCODE_LIST_BYTES = 2_097_152 // 2 MB cap for embedded lens opcodes / GainMaps
     private const val MAX_HEADER_BYTES = 16
+    private const val MAX_TILE_DIM = 65_535L
+    private const val MAX_TILE_PIXELS = 200_000_000L
+    private const val MAX_TILE_GRID_DIM = 65_535L
 
     /**
      * Quick magic check for non-DNG proprietary RAW containers so we can route straight to
@@ -245,14 +248,16 @@ object DngIfdParser {
         rawIfd: ParsedIfd,
         dngVersion: String
     ): AppResult<DngMetadata> {
-        val width = rawIfd.readSingleLong(reader, TAG_IMAGE_WIDTH, littleEndian)?.toInt() ?: 0
-        val height = rawIfd.readSingleLong(reader, TAG_IMAGE_LENGTH, littleEndian)?.toInt() ?: 0
-        if (width <= 0 || height <= 0 || width > 65535 || height > 65535) {
+        val widthL = rawIfd.readSingleLong(reader, TAG_IMAGE_WIDTH, littleEndian) ?: 0L
+        val heightL = rawIfd.readSingleLong(reader, TAG_IMAGE_LENGTH, littleEndian) ?: 0L
+        if (widthL !in 1L..65535L || heightL !in 1L..65535L) {
             return AppResult.Error(
-                message = "Invalid DNG dimensions (${width}x${height}).",
+                message = "Invalid DNG dimensions (${widthL}x${heightL}).",
                 reason = ErrorReason.CORRUPTED_IMAGE
             )
         }
+        val width = widthL.toInt()
+        val height = heightL.toInt()
 
         val compressionTag = rawIfd.readSingleLong(reader, TAG_COMPRESSION, littleEndian)?.toInt() ?: 1
         val compression = DngCompression.fromTag(compressionTag)
@@ -503,20 +508,17 @@ object DngIfdParser {
         if (tileOffsets != null && tileCounts != null && tileOffsets.isNotEmpty() &&
             tileOffsets.size == tileCounts.size
         ) {
-            val tileW = rawIfd.readSingleLong(reader, TAG_TILE_WIDTH, littleEndian)?.toInt() ?: return null
-            val tileH = rawIfd.readSingleLong(reader, TAG_TILE_LENGTH, littleEndian)?.toInt() ?: return null
-            if (tileW <= 0 || tileH <= 0) return null
-            val cols = (width + tileW - 1) / tileW
-            val rows = (height + tileH - 1) / tileH
-            val required = cols.toLong() * rows.toLong() * planeCount.coerceAtLeast(1).toLong()
-            if (tileOffsets.size.toLong() < required) return null
+            val tileWL = rawIfd.readSingleLong(reader, TAG_TILE_WIDTH, littleEndian) ?: return null
+            val tileHL = rawIfd.readSingleLong(reader, TAG_TILE_LENGTH, littleEndian) ?: return null
+            val grid = computeTileGrid(width, height, tileWL, tileHL, planeCount) ?: return null
+            if (tileOffsets.size.toLong() < grid.requiredBlocks) return null
             if (tileOffsets.any { it < 0L || it >= reader.size }) return null
             return DngStorageLayout(
                 isTiled = true,
-                blockWidth = tileW,
-                blockHeight = tileH,
-                blocksPerRow = cols,
-                blocksPerCol = rows,
+                blockWidth = grid.tileWidth,
+                blockHeight = grid.tileHeight,
+                blocksPerRow = grid.cols,
+                blocksPerCol = grid.rows,
                 offsets = tileOffsets,
                 byteCounts = tileCounts
             )
@@ -527,10 +529,10 @@ object DngIfdParser {
         if (stripOffsets != null && stripCounts != null && stripOffsets.isNotEmpty() &&
             stripOffsets.size == stripCounts.size
         ) {
-            val rowsPerStrip = rawIfd.readSingleLong(reader, TAG_ROWS_PER_STRIP, littleEndian)?.toInt()
-                ?.takeIf { it > 0 } ?: height
-            val stripRows = rowsPerStrip.coerceIn(1, height)
-            val rows = (height + stripRows - 1) / stripRows
+            val rowsPerStripL = rawIfd.readSingleLong(reader, TAG_ROWS_PER_STRIP, littleEndian)
+                ?.takeIf { it > 0L } ?: height.toLong()
+            val stripRows = rowsPerStripL.coerceIn(1L, height.toLong()).toInt()
+            val rows = ((height.toLong() + stripRows.toLong() - 1L) / stripRows.toLong()).toInt()
             val required = rows.toLong() * planeCount.coerceAtLeast(1).toLong()
             if (stripOffsets.size.toLong() < required) return null
             if (stripOffsets.any { it < 0L || it >= reader.size }) return null
@@ -545,6 +547,40 @@ object DngIfdParser {
             )
         }
         return null
+    }
+
+    internal data class TileGridInfo(
+        val tileWidth: Int,
+        val tileHeight: Int,
+        val cols: Int,
+        val rows: Int,
+        val requiredBlocks: Long
+    )
+
+    internal fun computeTileGrid(
+        imageWidth: Int,
+        imageHeight: Int,
+        tileWidth: Long,
+        tileHeight: Long,
+        planeCount: Int = 1
+    ): TileGridInfo? {
+        if (imageWidth <= 0 || imageHeight <= 0) return null
+        if (tileWidth !in 1L..MAX_TILE_DIM || tileHeight !in 1L..MAX_TILE_DIM) return null
+        if (tileWidth > MAX_TILE_PIXELS / tileHeight) return null
+        val colsL = (imageWidth.toLong() + tileWidth - 1L) / tileWidth
+        val rowsL = (imageHeight.toLong() + tileHeight - 1L) / tileHeight
+        if (colsL !in 1L..MAX_TILE_GRID_DIM || rowsL !in 1L..MAX_TILE_GRID_DIM) return null
+        val planesL = planeCount.coerceAtLeast(1).toLong()
+        if (colsL > Long.MAX_VALUE / rowsL) return null
+        val gridCount = colsL * rowsL
+        if (gridCount > Long.MAX_VALUE / planesL) return null
+        return TileGridInfo(
+            tileWidth = tileWidth.toInt(),
+            tileHeight = tileHeight.toInt(),
+            cols = colsL.toInt(),
+            rows = rowsL.toInt(),
+            requiredBlocks = gridCount * planesL
+        )
     }
 
     private val SUPPORTED_PREDICTORS = setOf(

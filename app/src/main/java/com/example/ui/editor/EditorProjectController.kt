@@ -259,11 +259,14 @@ internal class EditorProjectController(
         autoSaveJob?.cancel()
         autoSaveJob = null
         hasPendingAutoSave = false
-        val saveToken = draftSaveGen.advance()
+        val uri = photoUriProvider()
+        val saveToken = draftSaveGen.advanceTo(
+            projectDraftRepository.mintDraftToken(uri, minToken = draftSaveGen.current())
+        )
         val now = System.currentTimeMillis()
         projectDraftRepository.flushDraftAsync(
             draft = ProjectDraft(
-                photoUri = photoUriProvider(),
+                photoUri = uri,
                 displayName = ready.displayName,
                 formatName = ready.descriptor.format.name,
                 width = ready.descriptor.width,
@@ -289,7 +292,9 @@ internal class EditorProjectController(
             if (uiState.value.isDraftPinned) {
                 hasPendingAutoSave = false
                 autoSaveJob?.cancel()
-                draftSaveGen.advance()
+                draftSaveGen.advanceTo(
+                    projectDraftRepository.mintDraftToken(uri, minToken = draftSaveGen.current())
+                )
                 projectDraftRepository.deleteDraftByUri(uri)
                 uiState.update { it.copy(draftSaveStatus = DraftAutoSaveStatus.IDLE) }
                 effects.emit(EditorEffect.ShowMessage("Draft removed from local library"))
@@ -349,23 +354,29 @@ internal class EditorProjectController(
         val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return
         hasPendingAutoSave = true
         uiState.update { it.copy(draftSaveStatus = DraftAutoSaveStatus.PENDING) }
-        val saveToken = draftSaveGen.advance()
+        val uri = photoUriProvider()
+        val saveToken = draftSaveGen.advanceTo(
+            projectDraftRepository.mintDraftToken(uri, minToken = draftSaveGen.current())
+        )
         autoSaveJob = scope.launch {
             delay(AUTO_SAVE_DEBOUNCE_MS)
             if (!draftSaveGen.isCurrent(saveToken)) return@launch
-            persistDraftToRoom(ready, graph, saveToken)
+            persistDraftToRoom(ready, graph, saveToken, uri)
         }
     }
 
     private suspend fun persistDraftToRoom(
         ready: EditorCanvasState.Ready,
         graph: EditGraph,
-        saveToken: Long = draftSaveGen.advance()
+        saveToken: Long = draftSaveGen.advanceTo(
+            projectDraftRepository.mintDraftToken(photoUriProvider(), minToken = draftSaveGen.current())
+        ),
+        photoUri: String = photoUriProvider()
     ) {
         val now = System.currentTimeMillis()
         projectDraftRepository.saveDraftIfLatest(
             draft = ProjectDraft(
-                photoUri = photoUriProvider(),
+                photoUri = photoUri,
                 displayName = ready.displayName,
                 formatName = ready.descriptor.format.name,
                 width = ready.descriptor.width,
@@ -388,7 +399,8 @@ internal class EditorProjectController(
     }
 
     fun cancelJobs() {
-        draftSaveGen.advance()
+        // Keep draftSaveGen intact so a final flushPendingDraftSave() launched in onCleared()
+        // is not invalidated before its background coroutine executes.
         relinkGen.advance()
         importGen.advance()
         exifGen.advance()

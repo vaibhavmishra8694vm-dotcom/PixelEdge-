@@ -678,9 +678,9 @@ fun EditorScreen(
                         },
                         onShare = {
                             activeStrip = EditorBottomStripTab.NONE
+                            viewModel.startMediaStoreExport()
                             pendingShareAfterExport = true
                             coroutineScope.launch { snackbarHostState.showSnackbar(sharePreparingMessage) }
-                            viewModel.startMediaStoreExport()
                         },
                         onSaveCopy = {
                             activeStrip = EditorBottomStripTab.NONE
@@ -976,9 +976,9 @@ fun EditorScreen(
                 },
                 onShare = {
                     showExportActionSheet = false
+                    viewModel.startMediaStoreExport()
                     pendingShareAfterExport = true
                     coroutineScope.launch { snackbarHostState.showSnackbar(sharePreparingMessage) }
-                    viewModel.startMediaStoreExport()
                 },
                 onDismiss = { showExportActionSheet = false }
             )

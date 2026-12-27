@@ -165,8 +165,8 @@ data class BlurTapOffset(val dx: Float, val dy: Float, val weight: Float)
  * Ensures preview, tiled full-res export, and unit tests share identical math.
  */
 object BlurEffectEngine {
-    const val MAX_GPU_BLUR_RADIUS_PCT = 0.022f // % of diagonal for single-pass halo-safe gather
-    const val MAX_TILE_HALO_PX = 48
+    const val MAX_GPU_BLUR_RADIUS_PCT = com.example.core.gpu.StudioOpticalShaders.MAX_LENS_BLUR_RADIUS_PCT
+    const val MAX_TILE_HALO_PX = com.example.core.gpu.StudioOpticalShaders.MAX_BLUR_HALO_PX
 
     fun computeDiagonalPx(width: Int, height: Int): Float =
         hypot(width.coerceAtLeast(1).toFloat(), height.coerceAtLeast(1).toFloat())
@@ -177,16 +177,16 @@ object BlurEffectEngine {
         lensBlur: LensBlurParams? = null,
         motionBlur: MotionBlurParams? = null
     ): Int {
-        val diag = computeDiagonalPx(width, height)
-        var maxRadiusPx = 0f
-        if (lensBlur != null && !lensBlur.isNeutral()) {
-            maxRadiusPx = max(maxRadiusPx, diag * MAX_GPU_BLUR_RADIUS_PCT * lensBlur.sanitized().amount)
-        }
-        if (motionBlur != null && !motionBlur.isNeutral()) {
-            val m = motionBlur.sanitized()
-            maxRadiusPx = max(maxRadiusPx, diag * m.distancePct * 0.5f * m.strength)
-        }
-        return maxRadiusPx.roundToInt().coerceIn(0, MAX_TILE_HALO_PX)
+        val activeLens = lensBlur?.sanitized()?.takeIf { !it.isNeutral() }
+        val activeMotion = motionBlur?.sanitized()?.takeIf { !it.isNeutral() }
+        return com.example.core.gpu.StudioOpticalShaders.requiredBlurHaloPx(
+            imageWidth = width,
+            imageHeight = height,
+            lensBlurAmount = activeLens?.amount ?: 0f,
+            motionBlurStrength = activeMotion?.strength ?: 0f,
+            motionBlurDistancePct = activeMotion?.distancePct ?: 0f,
+            motionBlurIsRadial = activeMotion != null && activeMotion.mode != MotionBlurMode.LINEAR
+        )
     }
 
     /**

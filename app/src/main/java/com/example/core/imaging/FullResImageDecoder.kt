@@ -190,7 +190,7 @@ class FullResImageDecoder(
                     val spanFrac = 0.88f - startFrac
                     linearDecoder.decodeSubsampledLinearProxy(
                         targetMaxDim = proxyDim,
-                        target = target,
+                        target = ColorSpaceManager.RAW_WORKING_TARGET,
                         applyCameraToneCurve = false,
                         onProgress = { prog ->
                             onRawProgress?.invoke(
@@ -233,7 +233,7 @@ class FullResImageDecoder(
                 }
 
                 onRawProgress?.invoke(RawDecodeProgress(0.86f, "Demosaicing 16-bit linear RAW…"))
-                val devParams = RawColorMath.buildDevelopParams(parsedMeta, target)
+                val devParams = RawColorMath.buildDevelopParams(parsedMeta, ColorSpaceManager.RAW_WORKING_TARGET)
                 decodePath = RawDecodePath.RAW_LINEAR
                 bitDepth = BitDepth.fromRawBits(parsedMeta.bitsPerSample)
                 RawColorMath.demosaicToLinearRgba16F(
@@ -321,7 +321,7 @@ class FullResImageDecoder(
                 orientedFullH = if (swaps) decoded.region.width else decoded.region.height
                 onRawProgress?.invoke(RawDecodeProgress(0.86f, "Demosaicing 16-bit Bayer RAW…"))
                 val previewRegion = LibRawDecoder.subsampleBayerForPreview(decoded.region, proxyDim)
-                val devParams = RawColorMath.buildDevelopParams(decoded.metadata, target)
+                val devParams = RawColorMath.buildDevelopParams(decoded.metadata, ColorSpaceManager.RAW_WORKING_TARGET)
                 linear16F = RawColorMath.demosaicToLinearRgba16F(
                     region = previewRegion,
                     params = devParams,
@@ -545,22 +545,16 @@ class FullResImageDecoder(
             }
         }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
+        val transform = exifOrientationTransform(orientation) ?: return bitmap
         val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.postRotate(90f)
-                matrix.preScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.postRotate(270f)
-                matrix.preScale(-1f, 1f)
-            }
-            else -> return bitmap
+        if (transform.rotateDegrees != 0f) {
+            matrix.postRotate(transform.rotateDegrees)
+        }
+        if (transform.flipHorizontal) {
+            matrix.preScale(-1f, 1f)
+        }
+        if (transform.flipVertical) {
+            matrix.preScale(1f, -1f)
         }
 
         return runCatching {
@@ -568,6 +562,25 @@ class FullResImageDecoder(
             if (rotated !== bitmap) bitmap.recycle()
             rotated
         }.getOrDefault(bitmap)
+    }
+
+    internal data class ExifOrientationTransform(
+        val rotateDegrees: Float = 0f,
+        val flipHorizontal: Boolean = false,
+        val flipVertical: Boolean = false
+    )
+
+    internal companion object {
+        fun exifOrientationTransform(orientation: Int): ExifOrientationTransform? = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> ExifOrientationTransform(rotateDegrees = 90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> ExifOrientationTransform(rotateDegrees = 180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> ExifOrientationTransform(rotateDegrees = 270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> ExifOrientationTransform(flipHorizontal = true)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> ExifOrientationTransform(flipVertical = true)
+            ExifInterface.ORIENTATION_TRANSPOSE -> ExifOrientationTransform(rotateDegrees = 270f, flipHorizontal = true)
+            ExifInterface.ORIENTATION_TRANSVERSE -> ExifOrientationTransform(rotateDegrees = 90f, flipHorizontal = true)
+            else -> null
+        }
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {

@@ -201,7 +201,7 @@ class ExportFileWriter(
             val fileSize = tempFile.length()
 
             coroutineContext.ensureActive()
-            resolver.openOutputStream(destinationUri, "w")?.use { out ->
+            resolver.openOutputStream(destinationUri, "wt")?.use { out ->
                 BufferedOutputStream(out, IO_BUFFER_BYTES).use { bos ->
                     tempFile.inputStream().use { input ->
                         val buffer = ByteArray(IO_BUFFER_BYTES)
@@ -414,7 +414,7 @@ class ExportFileWriter(
         try {
             coroutineContext.ensureActive()
             val fileSize = tempFile.length()
-            resolver.openOutputStream(destinationUri, "w")?.use { out ->
+            resolver.openOutputStream(destinationUri, "wt")?.use { out ->
                 BufferedOutputStream(out, IO_BUFFER_BYTES).use { bos ->
                     tempFile.inputStream().use { input ->
                         val buffer = ByteArray(IO_BUFFER_BYTES)

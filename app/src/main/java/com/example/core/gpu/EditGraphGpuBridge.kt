@@ -170,7 +170,8 @@ data class CompiledGpuNode(
     val layerId: String? = null,
     val layerMask: MaskGpuPayload? = null,
     val overlayAssetId: String? = null,
-    val portraitParams: com.example.core.imaging.PortraitRetouchParams? = null
+    val portraitParams: com.example.core.imaging.PortraitRetouchParams? = null,
+    val brushParams: com.example.core.imaging.BrushAdjustParams? = null
 )
 
 data class CompiledGpuGraphPlan(
@@ -889,6 +890,7 @@ object EditGraphGpuBridge {
             EditNodeKind.BRUSH_ADJUST -> {
                 val bp = com.example.core.imaging.BrushAdjustParams.fromNode(node)
                 if (bp.isNeutral() && node.blendMode.shaderId == 0) return null
+                val mapKey = "brush:${computeBrushStrokeMapFingerprint(bp.strokes)}"
                 CompiledGpuNode(
                     nodeId = node.id,
                     shaderKindId = SHADER_KIND_BRUSH_ADJUST,
@@ -901,7 +903,9 @@ object EditGraphGpuBridge {
                     p4 = if (bp.inverted) 1f else 0f,
                     p5 = bp.activeMode.ordinal.toFloat(),
                     mask = mask,
-                    cumulativeFingerprint = cumulativeFp
+                    cumulativeFingerprint = cumulativeFp,
+                    overlayAssetId = mapKey,
+                    brushParams = bp
                 )
             }
             EditNodeKind.HDR_SCAPE -> {
@@ -1117,4 +1121,129 @@ object EditGraphGpuBridge {
 
     private fun isAllZero(vararg values: Float): Boolean =
         values.all { it.isFinite() && abs(it) < 0.0005f }
+
+    const val BRUSH_ADJUST_MAP_ZERO_BYTE = 127
+    const val BRUSH_ADJUST_MAP_MAX_EDGE = 256
+
+    fun encodeBrushAdjustChannel(value: Float): Byte {
+        val clamped = if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
+        return kotlin.math.round((clamped + 1f) * BRUSH_ADJUST_MAP_ZERO_BYTE.toFloat())
+            .toInt()
+            .coerceIn(0, 254)
+            .toByte()
+    }
+
+    fun decodeBrushAdjustChannel(rawByte: Byte): Float =
+        (((rawByte.toInt() and 0xFF) / BRUSH_ADJUST_MAP_ZERO_BYTE.toFloat()) - 1f)
+            .coerceIn(-1f, 1f)
+
+    fun computeBrushStrokeMapFingerprint(
+        strokes: List<com.example.core.imaging.BrushAdjustStroke>
+    ): Long {
+        var h = -0x340d631b7bdddcdbL // FNV-1a 64-bit offset basis
+        val prime = 0x100000001b3L
+        fun mixInt(v: Int) {
+            h = (h xor (v.toLong() and 0xffffffffL)) * prime
+        }
+        fun mixFloat(v: Float) {
+            val bits = if (v == 0f) 0 else v.toBits()
+            mixInt(bits)
+        }
+        mixInt(strokes.size)
+        for (raw in strokes) {
+            val s = raw.sanitized()
+            mixInt(s.id.hashCode())
+            mixInt(s.mode.ordinal)
+            mixFloat(s.strength)
+            mixFloat(s.radius)
+            mixFloat(s.softness)
+            mixFloat(s.flow)
+            mixInt(s.points.size)
+            for (pt in s.points) {
+                mixFloat(pt.u)
+                mixFloat(pt.v)
+            }
+        }
+        return h
+    }
+
+    fun rasterizeBrushAdjustMap(
+        params: com.example.core.imaging.BrushAdjustParams,
+        width: Int,
+        height: Int
+    ): ByteArray {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        val count = w * h
+        val out = ByteArray(count * 4) { BRUSH_ADJUST_MAP_ZERO_BYTE.toByte() }
+        if (params.strokes.isEmpty()) return out
+
+        val aspect = (w.toFloat() / h.toFloat()).coerceAtLeast(0.1f)
+        val db = FloatArray(count)
+        val exp = FloatArray(count)
+        val temp = FloatArray(count)
+        val sat = FloatArray(count)
+
+        for (raw in params.strokes) {
+            val s = raw.sanitized()
+            if (s.points.isEmpty()) continue
+            var minU = Float.MAX_VALUE
+            var maxU = -Float.MAX_VALUE
+            var minV = Float.MAX_VALUE
+            var maxV = -Float.MAX_VALUE
+            for (pt in s.points) {
+                if (pt.u < minU) minU = pt.u
+                if (pt.u > maxU) maxU = pt.u
+                if (pt.v < minV) minV = pt.v
+                if (pt.v > maxV) maxV = pt.v
+            }
+            val r = s.radius.coerceAtLeast(0.005f)
+            val rU = if (aspect >= 1f) r / aspect else r
+            val rV = if (aspect >= 1f) r else r * aspect
+            val x0 = kotlin.math.floor((minU - rU) * w).toInt().coerceIn(0, w - 1)
+            val x1 = kotlin.math.ceil((maxU + rU) * w).toInt().coerceIn(0, w - 1)
+            val y0 = kotlin.math.floor((minV - rV) * h).toInt().coerceIn(0, h - 1)
+            val y1 = kotlin.math.ceil((maxV + rV) * h).toInt().coerceIn(0, h - 1)
+            val flow = s.flow
+            val strength = s.strength
+
+            for (y in y0..y1) {
+                val v = (y + 0.5f) / h.toFloat()
+                val rowOffset = y * w
+                for (x in x0..x1) {
+                    val u = (x + 0.5f) / w.toFloat()
+                    val cov = com.example.core.imaging.BrushAdjustEngine.strokeCoverage(u, v, aspect, s)
+                    if (cov <= 1e-5f) continue
+                    val weight = cov * flow
+                    val idx = rowOffset + x
+                    when (s.mode) {
+                        com.example.core.imaging.BrushAdjustMode.DODGE_BURN ->
+                            db[idx] = (db[idx] + strength * weight).coerceIn(-1f, 1f)
+                        com.example.core.imaging.BrushAdjustMode.EXPOSURE ->
+                            exp[idx] = (exp[idx] + strength * weight).coerceIn(-1f, 1f)
+                        com.example.core.imaging.BrushAdjustMode.TEMPERATURE ->
+                            temp[idx] = (temp[idx] + strength * weight).coerceIn(-1f, 1f)
+                        com.example.core.imaging.BrushAdjustMode.SATURATION ->
+                            sat[idx] = (sat[idx] + strength * weight).coerceIn(-1f, 1f)
+                        com.example.core.imaging.BrushAdjustMode.ERASER -> {
+                            val keep = (1f - weight).coerceIn(0f, 1f)
+                            db[idx] *= keep
+                            exp[idx] *= keep
+                            temp[idx] *= keep
+                            sat[idx] *= keep
+                        }
+                    }
+                }
+            }
+        }
+
+        for (i in 0 until count) {
+            val base = i * 4
+            out[base] = encodeBrushAdjustChannel(db[i])
+            out[base + 1] = encodeBrushAdjustChannel(exp[i])
+            out[base + 2] = encodeBrushAdjustChannel(temp[i])
+            out[base + 3] = encodeBrushAdjustChannel(sat[i])
+        }
+        return out
+    }
 }

@@ -38,11 +38,12 @@ data class NormRect(
     val centerY: Float get() = (top + bottom) * 0.5f
 
     fun sanitized(): NormRect {
-        val l = if (left.isFinite()) left.coerceIn(0f, 1f) else 0.25f
-        val t = if (top.isFinite()) top.coerceIn(0f, 1f) else 0.25f
-        val r = if (right.isFinite()) right.coerceIn(l + 0.005f, 1f) else (l + 0.5f).coerceAtMost(1f)
-        val b = if (bottom.isFinite()) bottom.coerceIn(t + 0.005f, 1f) else (t + 0.5f).coerceAtMost(1f)
-        return NormRect(min(l, r - 0.001f).coerceIn(0f, 1f), min(t, b - 0.001f).coerceIn(0f, 1f), r.coerceIn(0.001f, 1f), b.coerceIn(0.001f, 1f))
+        val minSize = 0.005f
+        val l = if (left.isFinite()) left.coerceIn(0f, 1f - minSize) else 0.25f
+        val t = if (top.isFinite()) top.coerceIn(0f, 1f - minSize) else 0.25f
+        val r = if (right.isFinite()) right.coerceIn((l + minSize).coerceAtMost(1f), 1f) else (l + 0.5f).coerceAtMost(1f)
+        val b = if (bottom.isFinite()) bottom.coerceIn((t + minSize).coerceAtMost(1f), 1f) else (t + 0.5f).coerceAtMost(1f)
+        return NormRect(left = l, top = t, right = r, bottom = b)
     }
 }
 

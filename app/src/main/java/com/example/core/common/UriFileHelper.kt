@@ -113,7 +113,7 @@ object UriFileHelper {
         }
 
         return when (scheme) {
-            ContentResolver.SCHEME_FILE -> validateFileUri(uri)
+            ContentResolver.SCHEME_FILE -> validateFileUri(context, uri)
             ContentResolver.SCHEME_CONTENT -> validateContentUri(context.contentResolver, uri)
             else -> AppResult.Error(
                 message = "Unsupported URI scheme.",
@@ -122,11 +122,39 @@ object UriFileHelper {
         }
     }
 
-    private fun validateFileUri(uri: Uri): AppResult<ValidatedUriDescriptor> {
+    /**
+     * Returns true when [uri] is a `file://` URI whose canonical target lies inside this app's
+     * private storage (`dataDir`, `filesDir`, `cacheDir`, or `noBackupFilesDir`).
+     */
+    fun isAppPrivateFileUri(context: Context, uri: Uri): Boolean {
+        if (!uri.scheme.equals(ContentResolver.SCHEME_FILE, ignoreCase = true)) return false
+        val path = uri.path ?: return false
+        val canonicalTarget = runCatching { File(path).canonicalFile }.getOrNull() ?: return true
+        val privateRoots = buildList {
+            context.applicationInfo?.dataDir?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
+            context.filesDir?.let { add(it) }
+            context.cacheDir?.let { add(it) }
+            context.noBackupFilesDir?.let { add(it) }
+        }
+        return privateRoots.any { root ->
+            val canonicalRoot = runCatching { root.canonicalFile }.getOrNull() ?: return@any false
+            val rootPath = canonicalRoot.path.trimEnd(File.separatorChar)
+            canonicalTarget.path == rootPath ||
+                canonicalTarget.path.startsWith("$rootPath${File.separatorChar}")
+        }
+    }
+
+    private fun validateFileUri(context: Context, uri: Uri): AppResult<ValidatedUriDescriptor> {
         val path = uri.path ?: return AppResult.Error(
             message = "Invalid file URI.",
             reason = ErrorReason.FILE_NOT_FOUND
         )
+        if (isAppPrivateFileUri(context, uri)) {
+            return AppResult.Error(
+                message = "Access to private app files is not allowed.",
+                reason = ErrorReason.PERMISSION_DENIED
+            )
+        }
         val file = File(path)
         val exists = runCatching { file.exists() && file.isFile && file.canRead() }.getOrDefault(false)
         val sizeBytes = if (exists) file.length() else 0L

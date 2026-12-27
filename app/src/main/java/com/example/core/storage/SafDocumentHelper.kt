@@ -30,6 +30,10 @@ class SafDocumentHelper(
             else -> null
         }
 
+        if (uri != null && UriFileHelper.isAppPrivateFileUri(context, uri)) {
+            return null
+        }
+
         if (uri != null && (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
             tryPersistReadPermission(uri)
         }

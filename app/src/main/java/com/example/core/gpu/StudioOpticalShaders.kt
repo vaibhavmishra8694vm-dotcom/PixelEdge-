@@ -1,14 +1,77 @@
 package com.example.core.gpu
 
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+
 /**
  * Modular GLSL ES 3.00 optical, atmospheric, and noise-reduction shader kernels
  * spliced into [StudioShaders.NODE_EVAL_FRAGMENT_SHADER].
  *
- * All kernels operate directly inside the 16-bit linear scene-referred GL_RGBA16F
- * FBO pipeline and stay strictly within an 8-texel spatial halo so tiled 50MP+
- * processing never exhibits seam artifacts.
+ * Non-blur optical kernels stay within an 8-texel spatial halo, while `applyLensBlur`
+ * and `applyMotionBlur` can reach up to [MAX_LENS_BLUR_RADIUS_PX] (44 px) and
+ * [MAX_MOTION_BLUR_SPAN_PX] (52.8 px in spin/zoom modes) respectively. Callers must
+ * size tile halos from [requiredBlurHaloPx] (and shrink tile cores via
+ * [TilePyramidScheduler.resolveAdaptiveTileDimensions]) so tiled exports match preview.
  */
 object StudioOpticalShaders {
+
+    const val MAX_OPTICAL_KERNEL_HALO_PX = 8
+    const val MAX_LENS_BLUR_RADIUS_PCT = 0.022f
+    const val MAX_LENS_BLUR_RADIUS_PX = 44.0f
+    const val MAX_MOTION_BLUR_BASE_SPAN_PX = 44.0f
+    const val MAX_MOTION_BLUR_RADIAL_MULTIPLIER = 1.2f
+    const val MAX_MOTION_BLUR_SPAN_PX = MAX_MOTION_BLUR_BASE_SPAN_PX * MAX_MOTION_BLUR_RADIAL_MULTIPLIER // 52.8f
+    const val MAX_BLUR_HALO_PX = 53 // ceil(52.8f)
+
+    fun requiredLensBlurHaloPx(imageWidth: Int, imageHeight: Int, amount: Float): Int {
+        if (!amount.isFinite() || amount <= 0.001f) return 0
+        val diag = hypot(imageWidth.coerceAtLeast(1).toFloat(), imageHeight.coerceAtLeast(1).toFloat())
+        val radiusPx = (diag * MAX_LENS_BLUR_RADIUS_PCT * amount.coerceIn(0f, 1f))
+            .coerceAtMost(MAX_LENS_BLUR_RADIUS_PX)
+        return if (radiusPx <= 0.25f) 0 else ceil(radiusPx.toDouble()).toInt().coerceIn(0, MAX_BLUR_HALO_PX)
+    }
+
+    fun requiredMotionBlurHaloPx(
+        imageWidth: Int,
+        imageHeight: Int,
+        strength: Float,
+        distancePct: Float,
+        isRadialSpinOrZoom: Boolean
+    ): Int {
+        if (!strength.isFinite() || !distancePct.isFinite() || strength <= 0.001f || distancePct <= 0.0005f) {
+            return 0
+        }
+        val diag = hypot(imageWidth.coerceAtLeast(1).toFloat(), imageHeight.coerceAtLeast(1).toFloat())
+        val baseSpan = (diag * distancePct.coerceIn(0f, 0.12f) * 0.5f * strength.coerceIn(0f, 1f))
+            .coerceAtMost(MAX_MOTION_BLUR_BASE_SPAN_PX)
+        if (baseSpan <= 0.25f) return 0
+        val maxReachPx = if (isRadialSpinOrZoom) {
+            baseSpan * MAX_MOTION_BLUR_RADIAL_MULTIPLIER
+        } else {
+            baseSpan
+        }
+        return ceil(maxReachPx.toDouble()).toInt().coerceIn(0, MAX_BLUR_HALO_PX)
+    }
+
+    fun requiredBlurHaloPx(
+        imageWidth: Int,
+        imageHeight: Int,
+        lensBlurAmount: Float = 0f,
+        motionBlurStrength: Float = 0f,
+        motionBlurDistancePct: Float = 0f,
+        motionBlurIsRadial: Boolean = false
+    ): Int {
+        val lensHalo = requiredLensBlurHaloPx(imageWidth, imageHeight, lensBlurAmount)
+        val motionHalo = requiredMotionBlurHaloPx(
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            strength = motionBlurStrength,
+            distancePct = motionBlurDistancePct,
+            isRadialSpinOrZoom = motionBlurIsRadial
+        )
+        return max(lensHalo, motionHalo)
+    }
 
     val OPTICAL_FUNCTIONS_GLSL = """
         vec3 applyVignetteOptics(vec3 rgb, vec4 p, vec4 p2) {
@@ -354,7 +417,7 @@ object StudioOpticalShaders {
             // Compute resolution-independent radius in local tile texels, capped to halo budget
             vec2 fullSizeEst = max(vec2(1.0) / max(uTexelSize * max(uTileUvWindow.zw, vec2(0.0005)), vec2(1e-6)), vec2(1.0));
             float diagPx = length(fullSizeEst);
-            float radiusPx = min(diagPx * 0.022 * effAmt, 44.0);
+            float radiusPx = min(diagPx * $MAX_LENS_BLUR_RADIUS_PCT * effAmt, $MAX_LENS_BLUR_RADIUS_PX);
             if (radiusPx <= 0.25) return safeRgb;
 
             vec2 stepBase = uTexelSize * radiusPx;
@@ -421,7 +484,7 @@ object StudioOpticalShaders {
 
             vec2 fullSizeEst = max(vec2(1.0) / max(uTexelSize * max(uTileUvWindow.zw, vec2(0.0005)), vec2(1e-6)), vec2(1.0));
             float diagPx = length(fullSizeEst);
-            float spanPx = min(diagPx * distPct * 0.5 * effStr, 44.0);
+            float spanPx = min(diagPx * distPct * 0.5 * effStr, $MAX_MOTION_BLUR_BASE_SPAN_PX);
             if (spanPx <= 0.25) return safeRgb;
 
             vec2 dirUv = vec2(cos(rad), sin(rad));
@@ -429,12 +492,12 @@ object StudioOpticalShaders {
                 // Radial spin blur around center
                 float dLen = max(length(toCenter), 0.001);
                 dirUv = vec2(-toCenter.y, toCenter.x) / dLen;
-                spanPx *= clamp(dLen * 2.2, 0.1, 1.2);
+                spanPx *= clamp(dLen * 2.2, 0.1, $MAX_MOTION_BLUR_RADIAL_MULTIPLIER);
             } else if (modeId >= 1.5) {
                 // Zoom blur radiating from center
                 float dLen = max(length(toCenter), 0.001);
                 dirUv = toCenter / dLen;
-                spanPx *= clamp(dLen * 2.2, 0.1, 1.2);
+                spanPx *= clamp(dLen * 2.2, 0.1, $MAX_MOTION_BLUR_RADIAL_MULTIPLIER);
             }
 
             vec2 stepVec = dirUv * uTexelSize * spanPx;

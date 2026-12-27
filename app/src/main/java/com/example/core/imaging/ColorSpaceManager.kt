@@ -69,6 +69,9 @@ data class ColorPipelineTransform(
  */
 object ColorSpaceManager {
 
+    /** RAW buffers are decoded into linear sRGB so display conversion runs exactly once in buildTransform(). */
+    val RAW_WORKING_TARGET: DisplayColorTarget = DisplayColorTarget.SRGB_DISPLAY
+
     // Column-major identity 3x3
     val MATRIX_IDENTITY: FloatArray = floatArrayOf(
         1f, 0f, 0f,

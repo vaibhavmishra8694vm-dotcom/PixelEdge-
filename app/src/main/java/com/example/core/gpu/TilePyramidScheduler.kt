@@ -105,6 +105,13 @@ data class TileGridPlan(
     val tileCount: Int get() = tiles.size
 }
 
+data class AdaptiveTileDimensions(
+    val tileSizePx: Int,
+    val overlapHaloPx: Int
+) {
+    val paddedEdgePx: Int get() = tileSizePx + overlapHaloPx * 2
+}
+
 /**
  * Hardware-aware multi-resolution pyramid planner and overlapping tile scheduler.
  * Keeps 50MP+ photos safely inside GPU texture and RAM limits.
@@ -117,17 +124,20 @@ object TilePyramidScheduler {
 
     fun computeBudget(
         profile: DeviceHardwareProfile,
-        pressureTier: MemoryPressureTier = MemoryPressureTier.NONE
+        pressureTier: MemoryPressureTier = MemoryPressureTier.NONE,
+        requiredHaloPx: Int = 0
     ): TileMemoryBudget = computeBudget(
         gpu = profile.gpu,
         memory = profile.memory,
-        pressureTier = pressureTier
+        pressureTier = pressureTier,
+        requiredHaloPx = requiredHaloPx
     )
 
     fun computeBudget(
         gpu: GpuCapabilityProfile,
         memory: MemoryProfile,
-        pressureTier: MemoryPressureTier = MemoryPressureTier.NONE
+        pressureTier: MemoryPressureTier = MemoryPressureTier.NONE,
+        requiredHaloPx: Int = 0
     ): TileMemoryBudget {
         val safeMaxTex = gpu.maxTextureSize.coerceAtLeast(1024)
         val totalGb = memory.totalRamBytes / (1024.0 * 1024.0 * 1024.0)
@@ -162,8 +172,16 @@ object TilePyramidScheduler {
         }
         // Guarantee tileSize + 2*halo fits inside GL_MAX_TEXTURE_SIZE and halo <= tile/4
         val maxUsableCore = (safeMaxTex - halo * 2).coerceAtLeast(256)
-        val clampedTile = min(rawTile, maxUsableCore)
-        val clampedHalo = halo.coerceIn(8, clampedTile / 4)
+        val baseTile = min(rawTile, maxUsableCore)
+        val baseHalo = halo.coerceIn(8, baseTile / 4)
+        val adaptive = resolveAdaptiveTileDimensions(
+            baseTileSizePx = baseTile,
+            baseHaloPx = baseHalo,
+            requiredHaloPx = requiredHaloPx,
+            maxTextureSizePx = safeMaxTex
+        )
+        val clampedTile = adaptive.tileSizePx
+        val clampedHalo = adaptive.overlapHaloPx
 
         val previewDim = when {
             effectiveTier == MemoryPressureTier.CRITICAL -> min(1280, safeMaxTex)
@@ -220,6 +238,45 @@ object TilePyramidScheduler {
             maxMaskCacheEntries = maxMaskEntries,
             maxMaskTexEdgePx = min(maxMaskEdge, safeMaxTex),
             pressureTier = effectiveTier
+        )
+    }
+
+    /**
+     * Expands the tile overlap halo to cover [requiredHaloPx] while shrinking the tile core
+     * so `tileSizePx + 2 * overlapHaloPx` stays strictly within both the budgeted padded edge
+     * (`baseTileSizePx + 2 * baseHaloPx`) and [maxTextureSizePx].
+     *
+     * Also caps the effective halo at `targetPaddedEdge / 4` so `core >= 2 * halo` and
+     * [buildTileGridPlan] never silently clips the requested halo.
+     */
+    fun resolveAdaptiveTileDimensions(
+        baseTileSizePx: Int,
+        baseHaloPx: Int,
+        requiredHaloPx: Int,
+        maxTextureSizePx: Int = Int.MAX_VALUE,
+        minCoreSizePx: Int = 64
+    ): AdaptiveTileDimensions {
+        val safeBaseCore = baseTileSizePx.coerceAtLeast(minCoreSizePx)
+        val safeBaseHalo = baseHaloPx.coerceAtLeast(0)
+        val safeRequired = requiredHaloPx.coerceAtLeast(0)
+        val budgetPaddedEdge = safeBaseCore + safeBaseHalo * 2
+        val targetPaddedEdge = min(budgetPaddedEdge, maxTextureSizePx.coerceAtLeast(minCoreSizePx))
+
+        if (safeRequired <= safeBaseHalo && budgetPaddedEdge <= targetPaddedEdge) {
+            return AdaptiveTileDimensions(
+                tileSizePx = safeBaseCore,
+                overlapHaloPx = safeBaseHalo
+            )
+        }
+
+        val maxHaloByMinCore = ((targetPaddedEdge - minCoreSizePx) / 2).coerceAtLeast(0)
+        val maxHaloForPlan = targetPaddedEdge / 4
+        val maxHalo = min(maxHaloByMinCore, maxHaloForPlan)
+        val effectiveHalo = max(safeBaseHalo, safeRequired).coerceIn(0, maxHalo)
+        val shrunkCore = (targetPaddedEdge - effectiveHalo * 2).coerceAtLeast(minCoreSizePx)
+        return AdaptiveTileDimensions(
+            tileSizePx = shrunkCore,
+            overlapHaloPx = effectiveHalo
         )
     }
 

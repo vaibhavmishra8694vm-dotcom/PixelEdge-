@@ -40,6 +40,13 @@ object LosslessJpegDecoder {
             var k = 0
             for (len in 1..16) {
                 val count = counts[len]
+                if (count < 0 || k + count > symbols.size) {
+                    throw IOException("Invalid Huffman table symbol count at bit length $len")
+                }
+                val maxCodesForLen = 1 shl len
+                if (count > maxCodesForLen || code + count > maxCodesForLen) {
+                    throw IOException("Invalid Huffman table: oversubscribed at bit length $len")
+                }
                 if (count > 0) {
                     valPtr[len] = k
                     minCode[len] = code
@@ -51,6 +58,9 @@ object LosslessJpegDecoder {
                 }
                 code = code shl 1
             }
+            if (k == 0) {
+                throw IOException("Invalid Huffman table: empty symbol list")
+            }
             symbolCount = k
 
             java.util.Arrays.fill(fastLut, 0)
@@ -58,10 +68,17 @@ object LosslessJpegDecoder {
                 if (maxCode[len] < 0) continue
                 val shift = 8 - len
                 for (c in minCode[len]..maxCode[len]) {
-                    val sym = symbols[valPtr[len] + (c - minCode[len])]
+                    val symIdx = valPtr[len] + (c - minCode[len])
+                    if (symIdx !in 0 until symbolCount) {
+                        throw IOException("Invalid Huffman table: symbol index out of range")
+                    }
+                    val sym = symbols[symIdx]
                     val entry = (len shl 8) or (sym and 0xFF)
                     val base = c shl shift
                     val span = 1 shl shift
+                    if (base < 0 || base + span > fastLut.size) {
+                        throw IOException("Invalid Huffman table: code exceeds 8-bit LUT bounds")
+                    }
                     for (i in 0 until span) {
                         fastLut[base + i] = entry
                     }
@@ -354,21 +371,25 @@ object LosslessJpegDecoder {
         }
 
         var mcuCounter = 0
+        var usePredictor1ForRow = true
         for (y in 0 until sofHeight) {
-            val isFirstRow = (y == 0) || (restartInterval > 0 && mcuCounter == 0)
+            if (y > 0) {
+                usePredictor1ForRow = false
+            }
             for (x in 0 until sofWidth) {
+                var isRestartStart = (x == 0 && y == 0)
                 if (restartInterval > 0 && mcuCounter > 0 && mcuCounter % restartInterval == 0) {
                     reader.consumeRestartMarker()
+                    isRestartStart = true
+                    usePredictor1ForRow = true
                 }
-                val isRestartStart = (x == 0 && y == 0) ||
-                    (restartInterval > 0 && mcuCounter % restartInterval == 0)
                 val rowIdxBase = x * nc
                 for (c in 0 until nc) {
                     val colIdx = rowIdxBase + c
                     val pred = when {
                         isRestartStart -> defaultPred
                         x == 0 -> prevRow[c]
-                        isFirstRow -> currRow[(x - 1) * nc + c]
+                        usePredictor1ForRow -> currRow[(x - 1) * nc + c]
                         else -> predict(
                             predictor = predictor,
                             ra = currRow[(x - 1) * nc + c],

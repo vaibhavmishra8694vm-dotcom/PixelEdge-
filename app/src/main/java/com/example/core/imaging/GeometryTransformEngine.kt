@@ -347,13 +347,16 @@ object GeometryTransformEngine {
 
         val cx = safe.centerX
         val cy = safe.centerY
-        val desiredArea = (safe.width * safe.height).coerceIn(0.04f, maxW * maxH)
-        var w = sqrt(desiredArea * normRatio).coerceIn(NormalizedCropRect.MIN_CROP_EXTENT, maxW)
-        var h = (w / normRatio).coerceIn(NormalizedCropRect.MIN_CROP_EXTENT, maxH)
-        w = (h * normRatio).coerceAtMost(maxW)
+        val minW = min(NormalizedCropRect.MIN_CROP_EXTENT, maxW)
+        val minH = min(NormalizedCropRect.MIN_CROP_EXTENT, maxH)
+        val maxArea = maxW * maxH
+        val desiredArea = (safe.width * safe.height).coerceIn(min(0.04f, maxArea), maxArea)
+        var w = sqrt(desiredArea * normRatio).coerceIn(minW, maxW)
+        var h = (w / normRatio).coerceIn(minH, maxH)
+        w = (h * normRatio).coerceIn(0f, maxW)
 
-        val halfW = w * 0.5f
-        val halfH = h * 0.5f
+        val halfW = (w * 0.5f).coerceIn(0f, 0.5f)
+        val halfH = (h * 0.5f).coerceIn(0f, 0.5f)
         val clampedCx = cx.coerceIn(halfW, 1f - halfW)
         val clampedCy = cy.coerceIn(halfH, 1f - halfH)
 
@@ -427,74 +430,74 @@ object GeometryTransformEngine {
         // Aspect-locked drag anchored at opposite corner/edge
         val safeOriented = if (orientedAspect.isFinite() && orientedAspect > 0.05f) orientedAspect else 1f
         val normRatio = (targetPixelAspect / safeOriented).coerceIn(0.05f, 20f)
-        val minW = max(minExt, minExt * normRatio)
-        val minH = max(minExt, minExt / normRatio)
+        val absMaxW = if (normRatio >= 1f) 1f else normRatio
+        val absMaxH = if (normRatio >= 1f) (1f / normRatio) else 1f
+        val minW = max(minExt, minExt * normRatio).coerceAtMost(absMaxW)
+        val minH = max(minExt, minExt / normRatio).coerceAtMost(absMaxH)
+
+        fun solveCornerWidth(maxWByX: Float, maxHByY: Float, rawW: Float, rawH: Float): Pair<Float, Float> {
+            val maxW = min(maxWByX.coerceAtLeast(0f), maxHByY.coerceAtLeast(0f) * normRatio).coerceIn(0f, absMaxW)
+            val safeMinW = min(minW, maxW)
+            val maxH = (maxW / normRatio).coerceAtLeast(0f)
+            val safeMinH = min(minH, maxH)
+            val candW = rawW.coerceIn(safeMinW, maxW)
+            val candHFromY = rawH.coerceIn(safeMinH, maxH)
+            val w = (if (abs(dx) >= abs(dy)) candW else (candHFromY * normRatio)).coerceIn(safeMinW, maxW)
+            val h = (w / normRatio).coerceIn(0f, 1f)
+            return w to h
+        }
 
         return when (handle) {
             CropDragHandle.TOP_LEFT -> {
                 val anchorX = s.right
                 val anchorY = s.bottom
-                val maxW = min(anchorX, anchorY * normRatio)
-                val candW = (anchorX - (s.left + dx)).coerceIn(minW, maxW)
-                val candHFromY = (anchorY - (s.top + dy)).coerceIn(minH, maxW / normRatio)
-                val w = (if (abs(dx) >= abs(dy)) candW else (candHFromY * normRatio)).coerceIn(minW, maxW)
-                val h = w / normRatio
+                val (w, h) = solveCornerWidth(anchorX, anchorY, anchorX - (s.left + dx), anchorY - (s.top + dy))
                 NormalizedCropRect(anchorX - w, anchorY - h, anchorX, anchorY)
             }
             CropDragHandle.TOP_RIGHT -> {
                 val anchorX = s.left
                 val anchorY = s.bottom
-                val maxW = min(1f - anchorX, anchorY * normRatio)
-                val candW = ((s.right + dx) - anchorX).coerceIn(minW, maxW)
-                val candHFromY = (anchorY - (s.top + dy)).coerceIn(minH, maxW / normRatio)
-                val w = (if (abs(dx) >= abs(dy)) candW else (candHFromY * normRatio)).coerceIn(minW, maxW)
-                val h = w / normRatio
+                val (w, h) = solveCornerWidth(1f - anchorX, anchorY, (s.right + dx) - anchorX, anchorY - (s.top + dy))
                 NormalizedCropRect(anchorX, anchorY - h, anchorX + w, anchorY)
             }
             CropDragHandle.BOTTOM_LEFT -> {
                 val anchorX = s.right
                 val anchorY = s.top
-                val maxW = min(anchorX, (1f - anchorY) * normRatio)
-                val candW = (anchorX - (s.left + dx)).coerceIn(minW, maxW)
-                val candHFromY = ((s.bottom + dy) - anchorY).coerceIn(minH, maxW / normRatio)
-                val w = (if (abs(dx) >= abs(dy)) candW else (candHFromY * normRatio)).coerceIn(minW, maxW)
-                val h = w / normRatio
+                val (w, h) = solveCornerWidth(anchorX, 1f - anchorY, anchorX - (s.left + dx), (s.bottom + dy) - anchorY)
                 NormalizedCropRect(anchorX - w, anchorY, anchorX, anchorY + h)
             }
             CropDragHandle.BOTTOM_RIGHT -> {
                 val anchorX = s.left
                 val anchorY = s.top
-                val maxW = min(1f - anchorX, (1f - anchorY) * normRatio)
-                val candW = ((s.right + dx) - anchorX).coerceIn(minW, maxW)
-                val candHFromY = ((s.bottom + dy) - anchorY).coerceIn(minH, maxW / normRatio)
-                val w = (if (abs(dx) >= abs(dy)) candW else (candHFromY * normRatio)).coerceIn(minW, maxW)
-                val h = w / normRatio
+                val (w, h) = solveCornerWidth(1f - anchorX, 1f - anchorY, (s.right + dx) - anchorX, (s.bottom + dy) - anchorY)
                 NormalizedCropRect(anchorX, anchorY, anchorX + w, anchorY + h)
             }
             CropDragHandle.LEFT, CropDragHandle.RIGHT -> {
                 val anchorX = if (handle == CropDragHandle.LEFT) s.right else s.left
-                val maxWByX = if (handle == CropDragHandle.LEFT) anchorX else (1f - anchorX)
-                val maxHByY = min(s.centerY, 1f - s.centerY) * 2f
-                val maxW = min(maxWByX, maxHByY * normRatio).coerceAtLeast(minW)
+                val maxWByX = (if (handle == CropDragHandle.LEFT) anchorX else (1f - anchorX)).coerceAtLeast(0f)
+                val maxHByY = (min(s.centerY, 1f - s.centerY) * 2f).coerceAtLeast(0f)
+                val maxW = min(maxWByX, maxHByY * normRatio).coerceIn(0f, absMaxW)
+                val safeMinW = min(minW, maxW)
                 val rawW = if (handle == CropDragHandle.LEFT) (anchorX - (s.left + dx)) else ((s.right + dx) - anchorX)
-                val w = rawW.coerceIn(minW, maxW)
-                val h = w / normRatio
+                val w = rawW.coerceIn(safeMinW, maxW)
+                val h = (w / normRatio).coerceIn(0f, 1f)
                 val left = if (handle == CropDragHandle.LEFT) anchorX - w else anchorX
                 val right = if (handle == CropDragHandle.LEFT) anchorX else anchorX + w
-                val top = (s.centerY - h * 0.5f).coerceIn(0f, 1f - h)
+                val top = (s.centerY - h * 0.5f).coerceIn(0f, (1f - h).coerceAtLeast(0f))
                 NormalizedCropRect(left, top, right, top + h)
             }
             CropDragHandle.TOP, CropDragHandle.BOTTOM -> {
                 val anchorY = if (handle == CropDragHandle.TOP) s.bottom else s.top
-                val maxHByY = if (handle == CropDragHandle.TOP) anchorY else (1f - anchorY)
-                val maxWByX = min(s.centerX, 1f - s.centerX) * 2f
-                val maxH = min(maxHByY, maxWByX / normRatio).coerceAtLeast(minH)
+                val maxHByY = (if (handle == CropDragHandle.TOP) anchorY else (1f - anchorY)).coerceAtLeast(0f)
+                val maxWByX = (min(s.centerX, 1f - s.centerX) * 2f).coerceAtLeast(0f)
+                val maxH = min(maxHByY, maxWByX / normRatio).coerceIn(0f, absMaxH)
+                val safeMinH = min(minH, maxH)
                 val rawH = if (handle == CropDragHandle.TOP) (anchorY - (s.top + dy)) else ((s.bottom + dy) - anchorY)
-                val h = rawH.coerceIn(minH, maxH)
-                val w = h * normRatio
+                val h = rawH.coerceIn(safeMinH, maxH)
+                val w = (h * normRatio).coerceIn(0f, 1f)
                 val top = if (handle == CropDragHandle.TOP) anchorY - h else anchorY
                 val bottom = if (handle == CropDragHandle.TOP) anchorY else anchorY + h
-                val left = (s.centerX - w * 0.5f).coerceIn(0f, 1f - w)
+                val left = (s.centerX - w * 0.5f).coerceIn(0f, (1f - w).coerceAtLeast(0f))
                 NormalizedCropRect(left, top, left + w, bottom)
             }
             CropDragHandle.MOVE_CENTER -> s

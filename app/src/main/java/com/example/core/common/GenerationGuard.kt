@@ -13,6 +13,12 @@ class MonotonicGeneration {
 
     fun advance(): Long = counter.incrementAndGet()
 
+    /**
+     * Advances the counter monotonically to at least [token] and returns the resulting value.
+     * Used when tokens are minted by a process-lifetime guard shared across editor sessions.
+     */
+    fun advanceTo(token: Long): Long = counter.updateAndGet { current -> maxOf(current, token) }
+
     fun isCurrent(token: Long): Boolean = counter.get() == token
 }
 

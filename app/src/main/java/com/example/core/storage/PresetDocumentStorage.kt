@@ -3,8 +3,10 @@ package com.example.core.storage
 import android.content.Context
 import android.net.Uri
 import com.example.core.common.AppResult
+import com.example.core.common.BoundedStreamReader
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
+import com.example.core.common.StreamSizeLimitExceededException
 import kotlinx.coroutines.withContext
 
 /**
@@ -20,19 +22,18 @@ class PresetDocumentStorage(
     suspend fun readUtf8Text(uri: Uri): AppResult<String> = withContext(dispatchers.io) {
         try {
             val bytes = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                val chunk = input.readNBytes(MAX_DOCUMENT_BYTES + 1)
-                if (chunk.size > MAX_DOCUMENT_BYTES) {
-                    return@withContext AppResult.Error(
-                        message = "Selected preset file exceeds the 4 MB size limit.",
-                        reason = ErrorReason.UNSUPPORTED_MIME
-                    )
-                }
-                chunk
+                BoundedStreamReader.readAllBounded(input, MAX_DOCUMENT_BYTES)
             } ?: return@withContext AppResult.Error(
                 message = "Unable to open selected preset file.",
                 reason = ErrorReason.FILE_NOT_FOUND
             )
             AppResult.Success(bytes.toString(Charsets.UTF_8))
+        } catch (e: StreamSizeLimitExceededException) {
+            AppResult.Error(
+                message = "Selected preset file exceeds the 4 MB size limit.",
+                cause = e,
+                reason = ErrorReason.UNSUPPORTED_MIME
+            )
         } catch (t: Throwable) {
             AppResult.Error(
                 message = "Failed to read preset file: ${t.localizedMessage ?: "I/O error"}",

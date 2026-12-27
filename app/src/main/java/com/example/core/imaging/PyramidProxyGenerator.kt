@@ -59,8 +59,10 @@ class PyramidProxyGenerator(
             AppResult.Loading -> AppResult.Loading
             is AppResult.Success -> {
                 val decoded = decodedResult.data
-                val isLinearRaw = decoded.linearRgba16F != null &&
-                    decoded.descriptor.rawDecodePath == RawDecodePath.RAW_LINEAR
+                val isLinearRaw = isLinearRawSession(
+                    hasLinearBuffer = decoded.linearRgba16F != null,
+                    rawDecodePath = decoded.descriptor.rawDecodePath
+                )
                 val inputProfile = if (isLinearRaw) {
                     InputColorProfile.RAW_LINEAR
                 } else {
@@ -182,5 +184,10 @@ class PyramidProxyGenerator(
             source.recycle()
         }
         return scaled
+    }
+
+    internal companion object {
+        fun isLinearRawSession(hasLinearBuffer: Boolean, rawDecodePath: RawDecodePath): Boolean =
+            hasLinearBuffer && rawDecodePath.isLinearRaw
     }
 }

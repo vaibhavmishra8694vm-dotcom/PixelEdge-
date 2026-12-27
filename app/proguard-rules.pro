@@ -60,6 +60,23 @@
 -keep enum com.example.ui.editor.EditorActiveSheet { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
 -keep enum com.example.ui.editor.EditorInteractionMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
 -keep enum com.example.ui.gallery.GalleryViewMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.MaskShapeKind { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.ui.editor.StudioToolId { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.ai.AiChannelOrder { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.ai.AiTensorDtype { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.ai.AiTensorLayout { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.BokehApertureShape { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.LensBlurMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.MotionBlurMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportFitMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.WatermarkAnchor { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.FrameAspectRatio { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.FrameStyle { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.HealMode { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.StudioFontFamily { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.TextHorizontalAlign { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportNamingTemplate { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
+-keep enum com.example.core.imaging.ExportPresetProfile { <fields>; public static **[] values(); public static ** valueOf(java.lang.String); }
 
 # OpenGL ES / EGL surface factories & renderer callbacks
 -keepclassmembers class * implements android.opengl.GLSurfaceView$Renderer {

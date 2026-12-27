@@ -76,8 +76,12 @@ data class DngGainMapInfo(
     val gains: FloatArray? = null
 ) {
     val isApplicable: Boolean
-        get() = gains != null && mapPointsV > 0 && mapPointsH > 0 && mapPlanes > 0 &&
-            gains.size >= mapPointsV * mapPointsH * mapPlanes
+        get() {
+            val g = gains ?: return false
+            if (mapPointsV <= 0 || mapPointsH <= 0 || mapPlanes <= 0) return false
+            val needed = mapPointsV.toLong() * mapPointsH.toLong()
+            return needed <= g.size.toLong() / mapPlanes.toLong()
+        }
 
     /**
      * Evaluates the bilinearly interpolated gain factor at image coordinate `(px, py)` for
@@ -466,30 +470,46 @@ object DngOpcodeParser {
         sourceTag: Int
     ): DngGainMapInfo? {
         if (length < GAIN_MAP_HEADER_BYTES) return null
-        val top = readBeU32(bytes, start).toInt()
-        val left = readBeU32(bytes, start + 4).toInt()
-        val bottom = readBeU32(bytes, start + 8).toInt()
-        val right = readBeU32(bytes, start + 12).toInt()
-        val plane = readBeU32(bytes, start + 16).toInt()
-        val planes = readBeU32(bytes, start + 20).toInt()
-        val rowPitch = readBeU32(bytes, start + 24).toInt()
-        val colPitch = readBeU32(bytes, start + 28).toInt()
-        val mapPointsV = readBeU32(bytes, start + 32).toInt()
-        val mapPointsH = readBeU32(bytes, start + 36).toInt()
+        val topL = readBeU32(bytes, start)
+        val leftL = readBeU32(bytes, start + 4)
+        val bottomL = readBeU32(bytes, start + 8)
+        val rightL = readBeU32(bytes, start + 12)
+        val planeL = readBeU32(bytes, start + 16)
+        val planesL = readBeU32(bytes, start + 20)
+        val rowPitchL = readBeU32(bytes, start + 24)
+        val colPitchL = readBeU32(bytes, start + 28)
+        val mapPointsVL = readBeU32(bytes, start + 32)
+        val mapPointsHL = readBeU32(bytes, start + 36)
         val mapSpacingV = readBeDouble(bytes, start + 40)
         val mapSpacingH = readBeDouble(bytes, start + 48)
         val mapOriginV = readBeDouble(bytes, start + 56)
         val mapOriginH = readBeDouble(bytes, start + 64)
-        val mapPlanes = readBeU32(bytes, start + 72).toInt()
-        if (mapPointsV <= 0 || mapPointsH <= 0 || mapPlanes <= 0) return null
+        val mapPlanesL = readBeU32(bytes, start + 72)
 
-        val floatCount = mapPointsV.toLong() * mapPointsH.toLong() * mapPlanes.toLong()
-        if (floatCount > (length - GAIN_MAP_HEADER_BYTES).toLong() / 4L) {
+        if (mapPointsVL !in 1L..MAX_GAIN_MAP_DIM ||
+            mapPointsHL !in 1L..MAX_GAIN_MAP_DIM ||
+            mapPlanesL !in 1L..MAX_GAIN_MAP_PLANES
+        ) {
             return null
         }
+        val maxFloatsAvailable = (length - GAIN_MAP_HEADER_BYTES).toLong() / 4L
+        if (mapPointsVL > maxFloatsAvailable / mapPointsHL) return null
+        val vh = mapPointsVL * mapPointsHL
+        if (mapPlanesL > maxFloatsAvailable / vh) return null
+        val floatCount = vh * mapPlanesL
+
+        val top = topL.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val left = leftL.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val bottom = bottomL.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val right = rightL.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val plane = planeL.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val planes = planesL.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val mapPointsV = mapPointsVL.toInt()
+        val mapPointsH = mapPointsHL.toInt()
+        val mapPlanes = mapPlanesL.toInt()
 
         val gains: FloatArray? = if (floatCount <= MAX_GAIN_MAP_FLOATS &&
-            rowPitch <= 1 && colPitch <= 1 &&
+            rowPitchL <= 1L && colPitchL <= 1L &&
             mapSpacingV.isFinite() && mapSpacingH.isFinite() &&
             mapOriginV.isFinite() && mapOriginH.isFinite()
         ) {
@@ -520,6 +540,8 @@ object DngOpcodeParser {
         )
     }
 
+    private const val MAX_GAIN_MAP_DIM = 4_096L
+    private const val MAX_GAIN_MAP_PLANES = 16L
     private const val MAX_GAIN_MAP_FLOATS = 65_536L
 
     private fun readBeU32(b: ByteArray, off: Int): Long =

@@ -62,25 +62,26 @@ class UriValidationEdgeCasesTest {
     @Test
     fun `validates real local file URIs including zero-byte missing and Unicode RAW names`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val tempDir = File(context.cacheDir, "uri_validation_test").apply { mkdirs() }
+        val tempDir = java.nio.file.Files.createTempDirectory("uri_validation_test_").toFile()
+        try {
+            val zeroFile = File(tempDir, "empty.jpg").apply { writeBytes(ByteArray(0)) }
+            val zeroResult = UriFileHelper.validateImageUri(context, Uri.fromFile(zeroFile))
+            assertTrue(zeroResult is AppResult.Error && zeroResult.reason == ErrorReason.ZERO_BYTE_FILE)
 
-        val zeroFile = File(tempDir, "empty.jpg").apply { writeBytes(ByteArray(0)) }
-        val zeroResult = UriFileHelper.validateImageUri(context, Uri.fromFile(zeroFile))
-        assertTrue(zeroResult is AppResult.Error && zeroResult.reason == ErrorReason.ZERO_BYTE_FILE)
+            val missingFile = File(tempDir, "does_not_exist.dng")
+            val missingResult = UriFileHelper.validateImageUri(context, Uri.fromFile(missingFile))
+            assertTrue(missingResult is AppResult.Error && missingResult.reason == ErrorReason.FILE_NOT_FOUND)
 
-        val missingFile = File(tempDir, "does_not_exist.dng")
-        val missingResult = UriFileHelper.validateImageUri(context, Uri.fromFile(missingFile))
-        assertTrue(missingResult is AppResult.Error && missingResult.reason == ErrorReason.FILE_NOT_FOUND)
-
-        val unicodeRaw = File(tempDir, "फ़ोटो_🌅_raw.dng").apply { writeBytes(byteArrayOf(0x49, 0x49, 0x2A, 0x00)) }
-        val validResult = UriFileHelper.validateImageUri(context, Uri.fromFile(unicodeRaw))
-        assertTrue(validResult is AppResult.Success)
-        val descriptor = (validResult as AppResult.Success).data
-        assertEquals(ImageFormat.DNG, descriptor.format)
-        assertEquals("फ़ोटो_🌅_raw.dng", descriptor.displayName)
-        assertEquals(4L, descriptor.sizeBytes)
-
-        tempDir.deleteRecursively()
+            val unicodeRaw = File(tempDir, "फ़ोटो_🌅_raw.dng").apply { writeBytes(byteArrayOf(0x49, 0x49, 0x2A, 0x00)) }
+            val validResult = UriFileHelper.validateImageUri(context, Uri.fromFile(unicodeRaw))
+            assertTrue(validResult is AppResult.Success)
+            val descriptor = (validResult as AppResult.Success).data
+            assertEquals(ImageFormat.DNG, descriptor.format)
+            assertEquals("फ़ोटो_🌅_raw.dng", descriptor.displayName)
+            assertEquals(4L, descriptor.sizeBytes)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 
     @Test

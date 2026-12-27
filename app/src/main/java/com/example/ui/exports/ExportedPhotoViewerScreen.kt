@@ -99,7 +99,6 @@ fun ExportedPhotoViewerScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             viewModel.onDeleteConfirmedBySystem()
-            onNavigateBack()
         }
     }
 

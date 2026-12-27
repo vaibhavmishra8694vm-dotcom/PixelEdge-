@@ -3,8 +3,10 @@ package com.example.data.repository
 import android.content.Context
 import android.net.Uri
 import com.example.core.common.AppResult
+import com.example.core.common.BoundedStreamReader
 import com.example.core.common.DispatcherProvider
 import com.example.core.common.ErrorReason
+import com.example.core.common.StreamSizeLimitExceededException
 import com.example.core.graph.EditGraph
 import com.example.core.graph.EditSnapshot
 import com.example.core.graph.PxeIntegrityAuditReport
@@ -116,10 +118,14 @@ class ProjectDraftRepository(
         draftDao.getDraftByUri(photoUri)?.toDomain()
     }
 
+    fun mintDraftToken(photoUri: String, minToken: Long = 0L): Long =
+        writeGuard.mintDraftToken(photoUri, minToken)
+
     suspend fun saveDraft(draft: ProjectDraft): Long = withContext(dispatchers.io) {
         draftWriteMutex.withLock {
+            val rowId = draftDao.upsertDraft(draft.toEntity())
             writeGuard.markDraftPersisted(draft.photoUri, draft.graphJson)
-            draftDao.upsertDraft(draft.toEntity())
+            rowId
         }
     }
 
@@ -129,11 +135,12 @@ class ProjectDraftRepository(
         isCurrentGeneration: (Long) -> Boolean = { true }
     ): Boolean = withContext(dispatchers.io) {
         draftWriteMutex.withLock {
-            if (!writeGuard.shouldWriteDraftIfLatest(draft.photoUri, draft.graphJson, generation, isCurrentGeneration)) {
+            if (!writeGuard.canWriteDraft(draft.photoUri, draft.graphJson, generation, isCurrentGeneration)) {
                 return@withLock false
             }
             withContext(NonCancellable) {
                 draftDao.upsertDraft(draft.toEntity())
+                writeGuard.markDraftPersisted(draft.photoUri, draft.graphJson, generation)
             }
             true
         }
@@ -233,7 +240,6 @@ class ProjectDraftRepository(
                             snapshotDao.deleteSnapshotsForPhoto(uri)
                             deduped.forEach { snap ->
                                 val json = PxeRecipeCodec.encode(snap.graph, emptyList(), pretty = false)
-                                writeGuard.markSnapshotRenamed(snap.id, snap.name, json)
                                 snapshotDao.upsertSnapshot(
                                     ProjectSnapshotEntity(
                                         snapshotId = snap.id,
@@ -243,6 +249,7 @@ class ProjectDraftRepository(
                                         createdAtMillis = snap.createdAtMillis
                                     )
                                 )
+                                writeGuard.markSnapshotPersisted(snap.id, snap.name, json)
                             }
                         }
                         repairedCount += dupFixed
@@ -264,8 +271,8 @@ class ProjectDraftRepository(
                         )
                         if (synthesized != null) {
                             withContext(NonCancellable) {
-                                writeGuard.markDraftPersisted(synthesized.photoUri, synthesized.graphJson)
                                 draftDao.upsertDraft(synthesized.toEntity())
+                                writeGuard.markDraftPersisted(synthesized.photoUri, synthesized.graphJson)
                             }
                             allDrafts.add(synthesized.toEntity())
                             draftUriSet.add(uri)
@@ -300,13 +307,13 @@ class ProjectDraftRepository(
                             ?.let { PxeIntegrityEngine.synthesizeDraftFromOrphanSnapshots(uri, it, draftEntity.displayName) }
                         if (snapFallback != null) {
                             withContext(NonCancellable) {
-                                writeGuard.markDraftPersisted(uri, snapFallback.graphJson)
                                 draftDao.upsertDraft(
                                     draftEntity.copy(
                                         graphJson = snapFallback.graphJson,
                                         updatedAtMillis = maxOf(draftEntity.updatedAtMillis, snapFallback.updatedAtMillis)
                                     )
                                 )
+                                writeGuard.markDraftPersisted(uri, snapFallback.graphJson)
                             }
                             draftHealth = PxeProjectHealth.REPAIRED_DRAFT
                             repairedCount++
@@ -333,8 +340,8 @@ class ProjectDraftRepository(
                     } else if (safeDecode.recoveredPartialDraft) {
                         val repairedJson = safeDecode.document.graph.copy(sourceUri = uri).toCompactJson()
                         withContext(NonCancellable) {
-                            writeGuard.markDraftPersisted(uri, repairedJson)
                             draftDao.upsertDraft(draftEntity.copy(graphJson = repairedJson))
+                            writeGuard.markDraftPersisted(uri, repairedJson)
                         }
                         draftHealth = PxeProjectHealth.REPAIRED_DRAFT
                         repairedCount++
@@ -412,8 +419,6 @@ class ProjectDraftRepository(
                             ) ?: EditGraph.defaultStudioGraph(newUri).toCompactJson()
 
                             writeGuard.clearDraft(oldUri)
-                            writeGuard.markDraftPersisted(newUri, rewrittenJson)
-
                             draftDao.upsertDraft(
                                 ProjectDraftEntity(
                                     photoUri = newUri,
@@ -425,6 +430,7 @@ class ProjectDraftRepository(
                                     updatedAtMillis = now
                                 )
                             )
+                            writeGuard.markDraftPersisted(newUri, rewrittenJson)
                             if (oldUri != newUri) {
                                 draftDao.deleteDraftByUri(oldUri)
                             }
@@ -439,13 +445,13 @@ class ProjectDraftRepository(
                                     newSourceUri = newUri
                                 )
                                 if (rewrittenSnap != null) {
-                                    writeGuard.markSnapshotRenamed(snapEntity.snapshotId, snapEntity.name, rewrittenSnap)
                                     snapshotDao.upsertSnapshot(
                                         snapEntity.copy(
                                             photoUri = newUri,
                                             recipeJson = rewrittenSnap
                                         )
                                     )
+                                    writeGuard.markSnapshotPersisted(snapEntity.snapshotId, snapEntity.name, rewrittenSnap)
                                 }
                             }
                             migratedCount += existingSnaps.size
@@ -475,18 +481,21 @@ class ProjectDraftRepository(
                 snapshots = emptyList(),
                 pretty = false
             )
-            if (!writeGuard.shouldWriteSnapshot(snapshot.id, snapshot.name, recipeJson)) {
+            if (!writeGuard.canWriteSnapshot(snapshot.id, snapshot.name, recipeJson)) {
                 return@withLock false
             }
-            snapshotDao.upsertSnapshot(
-                ProjectSnapshotEntity(
-                    snapshotId = snapshot.id,
-                    photoUri = photoUri,
-                    name = snapshot.name,
-                    recipeJson = recipeJson,
-                    createdAtMillis = snapshot.createdAtMillis
+            withContext(NonCancellable) {
+                snapshotDao.upsertSnapshot(
+                    ProjectSnapshotEntity(
+                        snapshotId = snapshot.id,
+                        photoUri = photoUri,
+                        name = snapshot.name,
+                        recipeJson = recipeJson,
+                        createdAtMillis = snapshot.createdAtMillis
+                    )
                 )
-            )
+                writeGuard.markSnapshotPersisted(snapshot.id, snapshot.name, recipeJson)
+            }
             true
         }
     }
@@ -540,13 +549,18 @@ class ProjectDraftRepository(
             try {
                 val rawText = appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
                     val maxBytes = 2 * 1024 * 1024 // 2MB safety cap for JSON recipes
-                    val data = input.readNBytes(maxBytes)
-                    data.toString(Charsets.UTF_8)
+                    BoundedStreamReader.readAllBounded(input, maxBytes).toString(Charsets.UTF_8)
                 } ?: return@withContext AppResult.Error(
                     message = "Unable to open selected .pxe recipe file.",
                     reason = ErrorReason.FILE_NOT_FOUND
                 )
                 PxeRecipeCodec.decode(rawText)
+            } catch (e: StreamSizeLimitExceededException) {
+                AppResult.Error(
+                    message = "Selected .pxe recipe file exceeds the 2 MB size limit.",
+                    cause = e,
+                    reason = ErrorReason.UNSUPPORTED_MIME
+                )
             } catch (t: Throwable) {
                 AppResult.Error(
                     message = "Failed to import .pxe recipe: ${t.localizedMessage ?: "unknown"}",
