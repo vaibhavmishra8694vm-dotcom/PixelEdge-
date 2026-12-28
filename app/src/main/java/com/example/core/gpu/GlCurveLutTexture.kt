@@ -27,7 +27,7 @@ internal class GlCurveLutTexture {
         // gradient never overwrites GL_TEXTURE0 (uInputTex / uSceneTex).
         GLES30.glActiveTexture(textureUnit)
 
-        if (textureId == 0 || !GLES30.glIsTexture(textureId)) {
+        if (textureId == 0) {
             textureId = 0
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)

@@ -100,13 +100,16 @@ class GlFramebufferPool(
         val bpp = if (incomingPrecision == RenderTargetPrecision.RGBA16F_LINEAR) 8L else 4L
         val incomingBytes = safeW.toLong() * safeH.toLong() * bpp
 
-        trimToCapacity(
+        val recycled = trimToCapacity(
             reserveSlot = true,
             incomingBytes = incomingBytes,
-            protectedKeys = protectedKeys
+            protectedKeys = protectedKeys,
+            recycleWidth = safeW,
+            recycleHeight = safeH,
+            recyclePrecision = incomingPrecision
         )
 
-        val created = if (preferHalfFloat16Bit) {
+        val created = recycled ?: if (preferHalfFloat16Bit) {
             createTarget(safeW, safeH, RenderTargetPrecision.RGBA16F_LINEAR)
                 ?: createTarget(safeW, safeH, RenderTargetPrecision.RGBA8_FALLBACK)
         } else {
@@ -143,25 +146,32 @@ class GlFramebufferPool(
     private fun trimToCapacity(
         reserveSlot: Boolean = false,
         incomingBytes: Long = 0L,
-        protectedKeys: Set<String> = emptySet()
-    ) {
-        trimInternal(
-            reservedSlots = if (reserveSlot) 1 else 0,
-            incomingBytes = incomingBytes,
-            maxEntries = maxCapacity,
-            maxBytes = maxMemoryBytes,
-            protectedKeys = protectedKeys
-        )
-    }
+        protectedKeys: Set<String> = emptySet(),
+        recycleWidth: Int = -1,
+        recycleHeight: Int = -1,
+        recyclePrecision: RenderTargetPrecision? = null
+    ): GlFramebufferTarget? = trimInternal(
+        reservedSlots = if (reserveSlot) 1 else 0,
+        incomingBytes = incomingBytes,
+        maxEntries = maxCapacity,
+        maxBytes = maxMemoryBytes,
+        protectedKeys = protectedKeys,
+        recycleWidth = recycleWidth,
+        recycleHeight = recycleHeight,
+        recyclePrecision = recyclePrecision
+    )
 
     private fun trimInternal(
         reservedSlots: Int,
         incomingBytes: Long,
         maxEntries: Int,
         maxBytes: Long,
-        protectedKeys: Set<String>
-    ) {
-        if (pool.isEmpty()) return
+        protectedKeys: Set<String>,
+        recycleWidth: Int = -1,
+        recycleHeight: Int = -1,
+        recyclePrecision: RenderTargetPrecision? = null
+    ): GlFramebufferTarget? {
+        if (pool.isEmpty()) return null
         val footprints = pool.entries.map { (k, v) ->
             CachedGpuResourceFootprint(key = k, estimatedBytes = v.estimatedBytes)
         }
@@ -173,9 +183,21 @@ class GlFramebufferPool(
             maxBytes = maxBytes,
             protectedKeys = protectedKeys
         )
+        var recycled: GlFramebufferTarget? = null
         for (evictKey in evictKeys) {
-            pool.remove(evictKey)?.let { deleteTarget(it) }
+            val evicted = pool.remove(evictKey) ?: continue
+            if (recycled == null &&
+                recyclePrecision != null &&
+                evicted.width == recycleWidth &&
+                evicted.height == recycleHeight &&
+                evicted.precision == recyclePrecision
+            ) {
+                recycled = evicted
+            } else {
+                deleteTarget(evicted)
+            }
         }
+        return recycled
     }
 
     private fun createTarget(

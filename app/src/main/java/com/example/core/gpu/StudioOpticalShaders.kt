@@ -426,12 +426,20 @@ object StudioOpticalShaders {
 
             if (isHex) {
                 // 2-ring hexagonal aperture (1 + 12 = 13 taps, strictly symmetric)
+                const vec2 hexDirs[6] = vec2[6](
+                    vec2(1.0, 0.0),
+                    vec2(0.5, 0.8660254),
+                    vec2(-0.5, 0.8660254),
+                    vec2(-1.0, 0.0),
+                    vec2(-0.5, -0.8660254),
+                    vec2(0.5, -0.8660254)
+                );
                 for (int ring = 1; ring <= 2; ring++) {
                     float rFrac = float(ring) * 0.5;
                     float rW = 1.0 / (1.0 + float(ring) * 0.15);
+                    vec2 ringStep = rFrac * stepBase;
                     for (int i = 0; i < 6; i++) {
-                        float th = float(i) * 1.04719755;
-                        vec2 off = vec2(cos(th), sin(th)) * rFrac * stepBase;
+                        vec2 off = hexDirs[i] * ringStep;
                         vec3 s = max(texture(uInputTex, clamp(vTexCoord + off, vec2(0.0), vec2(1.0))).rgb, vec3(0.0));
                         float l = luma(s);
                         float w = rW * (1.0 + bokehBoost * l * l * 2.5);
@@ -441,12 +449,26 @@ object StudioOpticalShaders {
                 }
             } else {
                 // 2-ring circular bokeh disc (1 + 24 = 25 taps, strictly symmetric)
+                const vec2 circDirs[12] = vec2[12](
+                    vec2(1.0, 0.0),
+                    vec2(0.8660254, 0.5),
+                    vec2(0.5, 0.8660254),
+                    vec2(0.0, 1.0),
+                    vec2(-0.5, 0.8660254),
+                    vec2(-0.8660254, 0.5),
+                    vec2(-1.0, 0.0),
+                    vec2(-0.8660254, -0.5),
+                    vec2(-0.5, -0.8660254),
+                    vec2(0.0, -1.0),
+                    vec2(0.5, -0.8660254),
+                    vec2(0.8660254, -0.5)
+                );
                 for (int ring = 1; ring <= 2; ring++) {
                     float rFrac = float(ring) * 0.5;
                     float rW = 1.0 / (1.0 + float(ring) * 0.15);
+                    vec2 ringStep = rFrac * stepBase;
                     for (int i = 0; i < 12; i++) {
-                        float th = float(i) * 0.52359877;
-                        vec2 off = vec2(cos(th), sin(th)) * rFrac * stepBase;
+                        vec2 off = circDirs[i] * ringStep;
                         vec3 s = max(texture(uInputTex, clamp(vTexCoord + off, vec2(0.0), vec2(1.0))).rgb, vec3(0.0));
                         float l = luma(s);
                         float w = rW * (1.0 + bokehBoost * l * l * 2.5);

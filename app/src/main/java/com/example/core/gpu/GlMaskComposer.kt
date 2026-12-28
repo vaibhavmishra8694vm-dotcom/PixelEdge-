@@ -50,8 +50,7 @@ internal class GlMaskComposer(
     fun isTargetValid(target: GlFramebufferTarget): Boolean =
         target.textureId != 0 &&
             target.fboId != 0 &&
-            maskFboPool.containsTarget(target) &&
-            GLES30.glIsTexture(target.textureId)
+            maskFboPool.containsTarget(target)
 
     /**
      * Resolves the effective mask for a node on a common layer:

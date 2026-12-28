@@ -273,9 +273,13 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
             float bOut = texture(uCurveLutTex, vec2(perc.b * scale + halfTexel, 0.5)).b;
             vec3 mappedLinear = perceptualToLinear(vec3(rOut, gOut, bOut));
 
-            vec3 top1 = perceptualToLinear(texture(uCurveLutTex, vec2(1.0 - halfTexel, 0.5)).rgb);
-            vec3 top0 = perceptualToLinear(texture(uCurveLutTex, vec2(1.0 - 5.0 / 256.0, 0.5)).rgb);
-            vec3 topSlope = clamp((top1 - top0) * 16.0, vec3(0.15), vec3(2.5));
+            float u1 = 1.0 - halfTexel;
+            float u0 = 1.0 - 5.0 / 256.0;
+            vec3 top1 = perceptualToLinear(texture(uCurveLutTex, vec2(u1, 0.5)).rgb);
+            vec3 top0 = perceptualToLinear(texture(uCurveLutTex, vec2(u0, 0.5)).rgb);
+            float inLin1 = perceptualToLinear(vec3(u1)).r;
+            float inLin0 = perceptualToLinear(vec3(u0)).r;
+            vec3 topSlope = clamp((top1 - top0) / max(inLin1 - inLin0, 0.001), vec3(0.15), vec3(2.5));
             return max(mappedLinear + excess * topSlope, vec3(0.0));
         }
 

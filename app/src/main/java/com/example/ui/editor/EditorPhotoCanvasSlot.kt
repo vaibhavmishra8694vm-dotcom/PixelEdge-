@@ -257,16 +257,22 @@ internal fun EditorPhotoCanvasSlot(
                 var expandedPreviewBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                 var expandFillProgress by remember { mutableStateOf(0f) }
                 var isComputingExpandFill by remember { mutableStateOf(false) }
-                val expandCancelRef = remember { AtomicBoolean(false) }
+                val expandCancelRef = remember { mutableStateOf(AtomicBoolean(false)) }
                 LaunchedEffect(state.bitmap, activeExpandParams, selectedNode?.kind) {
                     val showHandles = selectedNode?.kind == EditNodeKind.CANVAS_EXPAND
                     if (activeExpandParams == null || showHandles) {
+                        expandCancelRef.value.set(true)
                         expandedPreviewBmp = null
                         isComputingExpandFill = false
                         expandFillProgress = 0f
                         return@LaunchedEffect
                     }
-                    expandCancelRef.set(false)
+                    val runCancel = AtomicBoolean(false)
+                    expandCancelRef.value.set(true)
+                    expandCancelRef.value = runCancel
+                    currentCoroutineContext()[Job]?.invokeOnCompletion {
+                        runCancel.set(true)
+                    }
                     isComputingExpandFill = true
                     expandFillProgress = 0.05f
                     val rendered = withContext(Dispatchers.Default) {
@@ -274,14 +280,20 @@ internal fun EditorPhotoCanvasSlot(
                             source = state.bitmap,
                             params = activeExpandParams,
                             maxPixels = 4_000_000L,
-                            isCancelled = { expandCancelRef.get() },
-                            onProgress = { p -> expandFillProgress = p }
+                            isCancelled = { runCancel.get() },
+                            onProgress = { p ->
+                                if (!runCancel.get()) {
+                                    expandFillProgress = p
+                                }
+                            }
                         )
                     }
-                    if (!expandCancelRef.get() && rendered != null) {
+                    if (!runCancel.get() && rendered != null) {
                         expandedPreviewBmp = rendered
                     }
-                    isComputingExpandFill = false
+                    if (!runCancel.get()) {
+                        isComputingExpandFill = false
+                    }
                 }
 
                 var isDetectingFaces by remember { mutableStateOf(false) }
@@ -377,6 +389,7 @@ internal fun EditorPhotoCanvasSlot(
                         memoryPressureEvents = viewModel.memoryPressureEvents,
                         onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
                         linearRgba16F = if (effectiveGlBitmap === state.bitmap) state.linearRgba16F else null,
+                        showTelemetryHud = uiState.showTelemetryHud,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -643,7 +656,7 @@ internal fun EditorPhotoCanvasSlot(
                     isComputingExpandFill = isComputingExpandFill,
                     expandFillProgress = expandFillProgress,
                     onCancelExpandFill = {
-                        expandCancelRef.set(true)
+                        expandCancelRef.value.set(true)
                         isComputingExpandFill = false
                     },
                     isDetectingFaces = isDetectingFaces,

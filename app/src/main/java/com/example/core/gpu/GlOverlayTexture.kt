@@ -18,6 +18,7 @@ internal class GlOverlayTexture {
     private var fallbackTextureId: Int = 0
     private var cachedAssetId: String? = null
     private var missingAssetId: String? = null
+    private var scratchByteBuffer: ByteBuffer? = null
 
     /**
      * Binds the overlay texture for [assetId] on [textureUnit].
@@ -36,7 +37,7 @@ internal class GlOverlayTexture {
             return false
         }
 
-        if (cleanId == cachedAssetId && textureId != 0 && GLES30.glIsTexture(textureId)) {
+        if (cleanId == cachedAssetId && textureId != 0) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
             return true
         }
@@ -68,7 +69,7 @@ internal class GlOverlayTexture {
                 return false
             }
 
-            if (textureId == 0 || !GLES30.glIsTexture(textureId)) {
+            if (textureId == 0) {
                 val ids = IntArray(1)
                 GLES30.glGenTextures(1, ids, 0)
                 textureId = ids[0]
@@ -153,7 +154,7 @@ internal class GlOverlayTexture {
             bindFallback()
             return false
         }
-        if (cleanId == cachedAssetId && textureId != 0 && GLES30.glIsTexture(textureId)) {
+        if (cleanId == cachedAssetId && textureId != 0) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
             return true
         }
@@ -169,7 +170,7 @@ internal class GlOverlayTexture {
             return false
         }
         return try {
-            if (textureId == 0 || !GLES30.glIsTexture(textureId)) {
+            if (textureId == 0) {
                 val ids = IntArray(1)
                 GLES30.glGenTextures(1, ids, 0)
                 textureId = ids[0]
@@ -178,19 +179,25 @@ internal class GlOverlayTexture {
                 bindFallback()
                 return false
             }
-            val buf = ByteBuffer.allocateDirect(expected).order(ByteOrder.nativeOrder())
-            buf.put(bytes)
-            buf.flip()
+            val buf = acquireScratchByteBuffer(expected).apply {
+                clear()
+                put(bytes)
+                flip()
+            }
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, width, height, 0,
-                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
-            )
+            try {
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, width, height, 0,
+                    GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
+                )
+            } finally {
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            }
             cachedAssetId = cleanId
             missingAssetId = null
             true
@@ -198,6 +205,16 @@ internal class GlOverlayTexture {
             missingAssetId = cleanId
             bindFallback()
             false
+        }
+    }
+
+    private fun acquireScratchByteBuffer(minCapacity: Int): ByteBuffer {
+        val existing = scratchByteBuffer
+        if (existing != null && existing.capacity() >= minCapacity) {
+            return existing
+        }
+        return ByteBuffer.allocateDirect(minCapacity).order(ByteOrder.nativeOrder()).also {
+            scratchByteBuffer = it
         }
     }
 
@@ -214,6 +231,7 @@ internal class GlOverlayTexture {
         fallbackTextureId = 0
         cachedAssetId = null
         missingAssetId = null
+        scratchByteBuffer = null
     }
 
     internal val currentTextureIdForTest: Int
@@ -233,10 +251,11 @@ internal class GlOverlayTexture {
         }
         cachedAssetId = null
         missingAssetId = null
+        scratchByteBuffer = null
     }
 
     private fun bindFallback() {
-        if (fallbackTextureId == 0 || !GLES30.glIsTexture(fallbackTextureId)) {
+        if (fallbackTextureId == 0) {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             fallbackTextureId = ids[0]
