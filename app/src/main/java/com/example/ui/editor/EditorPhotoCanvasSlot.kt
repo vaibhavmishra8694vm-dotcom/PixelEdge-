@@ -389,6 +389,7 @@ internal fun EditorPhotoCanvasSlot(
                         memoryPressureEvents = viewModel.memoryPressureEvents,
                         onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
                         linearRgba16F = if (effectiveGlBitmap === state.bitmap) state.linearRgba16F else null,
+                        showTelemetryHud = uiState.showTelemetryHud,
                         modifier = Modifier.fillMaxSize()
                     )
 

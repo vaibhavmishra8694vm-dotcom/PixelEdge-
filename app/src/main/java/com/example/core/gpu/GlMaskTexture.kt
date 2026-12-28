@@ -69,8 +69,7 @@ internal class GlMaskTextureCache(
     }
 
     fun getFallbackWhiteTextureId(): Int {
-        if (fallbackWhiteTexId == 0 || !GLES30.glIsTexture(fallbackWhiteTexId)) {
-            fallbackWhiteTexId = 0
+        if (fallbackWhiteTexId == 0) {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             fallbackWhiteTexId = ids[0]
@@ -114,7 +113,7 @@ internal class GlMaskTextureCache(
         val h = height.coerceIn(32, 1024)
         val key = computeKey(strokes, w, h, fullImageAspect, uvLeft, uvTop, uvWidth, uvHeight)
         lru[key]?.let { entry ->
-            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) {
+            if (entry.textureId != 0) {
                 return entry.textureId
             }
             lru.remove(key)
@@ -169,7 +168,7 @@ internal class GlMaskTextureCache(
         val h = height.coerceIn(32, 512)
         val key = computeSubjectKey(clean, w, h, uvLeft, uvTop, uvWidth, uvHeight)
         lru[key]?.let { entry ->
-            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) {
+            if (entry.textureId != 0) {
                 return entry.textureId
             }
             lru.remove(key)
@@ -235,7 +234,7 @@ internal class GlMaskTextureCache(
         key = key * 31L + uvWidth.toBits().toLong()
         key = key * 31L + uvHeight.toBits().toLong()
         lru[key]?.let { entry ->
-            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) return entry.textureId
+            if (entry.textureId != 0) return entry.textureId
             lru.remove(key)
         }
         val alpha = SelectionMaskEngine.rasterizeLassoMask(
@@ -274,7 +273,7 @@ internal class GlMaskTextureCache(
         key = key * 31L + uvWidth.toBits().toLong()
         key = key * 31L + uvHeight.toBits().toLong()
         lru[key]?.let { entry ->
-            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) return entry.textureId
+            if (entry.textureId != 0) return entry.textureId
             lru.remove(key)
         }
         val alpha = SelectionMaskEngine.rasterizeShapeMask(
@@ -315,7 +314,7 @@ internal class GlMaskTextureCache(
         key = key * 31L + uvWidth.toBits().toLong()
         key = key * 31L + uvHeight.toBits().toLong()
         lru[key]?.let { entry ->
-            if (entry.textureId != 0 && GLES30.glIsTexture(entry.textureId)) return entry.textureId
+            if (entry.textureId != 0) return entry.textureId
             lru.remove(key)
         }
         val alpha = SubjectSegmentationEngine.sampleTileAlphaGrid(

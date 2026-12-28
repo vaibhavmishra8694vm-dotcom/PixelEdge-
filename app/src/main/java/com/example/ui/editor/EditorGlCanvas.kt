@@ -63,7 +63,8 @@ fun EditorGlCanvas(
     memoryPressureEvents: SharedFlow<Int>,
     onTelemetryChanged: (GpuRenderTelemetry) -> Unit,
     modifier: Modifier = Modifier,
-    linearRgba16F: LinearRgba16FBuffer? = null
+    linearRgba16F: LinearRgba16FBuffer? = null,
+    showTelemetryHud: Boolean = false
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val canvasBg = LocalStudioColors.current.canvasBg
@@ -129,6 +130,10 @@ fun EditorGlCanvas(
         LaunchedEffect(canvasBg, glSurfaceViewRef) {
             renderer.setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
             glSurfaceViewRef?.requestRender()
+        }
+
+        LaunchedEffect(showTelemetryHud) {
+            renderer.setTelemetryHudEnabled(showTelemetryHud)
         }
 
         LaunchedEffect(telemetry) {
@@ -270,8 +275,8 @@ fun EditorGlCanvas(
             update = { view ->
                 if (glSurfaceViewRef !== view) {
                     glSurfaceViewRef = view
+                    view.requestRender()
                 }
-                view.requestRender()
             }
         )
     }

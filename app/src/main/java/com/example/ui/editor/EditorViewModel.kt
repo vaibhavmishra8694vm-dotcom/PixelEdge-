@@ -365,7 +365,9 @@ class EditorViewModel(
     fun relinkCurrentProjectUri(newUri: Uri) = projectController.relinkCurrentProjectUri(newUri)
     fun loadFullResolutionPreview(): Unit = previewLoader.loadFullResolutionPreview()
     fun onGpuTelemetryUpdated(telemetry: GpuRenderTelemetry) {
-        _uiState.update { it.copy(gpuTelemetry = telemetry) }
+        if (_uiState.value.gpuTelemetry != telemetry) {
+            _uiState.update { it.copy(gpuTelemetry = telemetry) }
+        }
     }
 
     // --- Node/Parameter Selection, Layer Stack, Gestures & Viewport ---
@@ -848,7 +850,11 @@ class EditorViewModel(
     fun importPxeRecipe(sourceUri: Uri) = projectController.importPxeRecipe(sourceUri)
     fun dismissRecoveryBanner() = projectController.dismissRecoveryBanner()
     fun revertRecoveredDraftToOriginal() = projectController.revertRecoveredDraftToOriginal()
-    fun flushPendingDraftSave(): Unit = projectController.flushPendingDraftSave()
+    fun flushPendingDraftSave() {
+        val hState = historyManager.state()
+        stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
+        projectController.flushPendingDraftSave()
+    }
     fun togglePinDraft() = projectController.togglePinDraft()
     fun openExifInspector() = projectController.openExifInspector()
 

@@ -21,7 +21,10 @@ internal object EditorHistorySync {
         onScheduleAutoSave: () -> Unit
     ) {
         val hState = historyManager.state()
-        stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
+        val isDragging = uiState.value.gestureOverlay.isDragging
+        if (!isDragging) {
+            stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
+        }
         uiState.update { state ->
             val updatedCanvas = when (val c = state.canvasState) {
                 is EditorCanvasState.Ready -> c.copy(graph = hState.currentGraph)
@@ -85,10 +88,18 @@ internal object EditorHistorySync {
             if (state.comparingSnapshotId != null && validComparingSnap == null) {
                 stateStore.saveComparingSnapshotId(null)
             }
-            stateStore.saveSelectedNode(validSelected, validParamIdx)
-            stateStore.saveSelectedHealStrokeIndex(validHealIdx)
-            stateStore.saveSelectedSelectivePointIndex(validSelectiveIdx)
-            stateStore.saveSelectedMaskComponentId(validMaskCompId)
+            if (validSelected != state.selectedNodeId || validParamIdx != state.selectedParamIndex) {
+                stateStore.saveSelectedNode(validSelected, validParamIdx)
+            }
+            if (validHealIdx != state.selectedHealStrokeIndex) {
+                stateStore.saveSelectedHealStrokeIndex(validHealIdx)
+            }
+            if (validSelectiveIdx != state.selectedSelectivePointIndex) {
+                stateStore.saveSelectedSelectivePointIndex(validSelectiveIdx)
+            }
+            if (validMaskCompId != state.selectedMaskComponentId) {
+                stateStore.saveSelectedMaskComponentId(validMaskCompId)
+            }
             state.copy(
                 canvasState = updatedCanvas,
                 historyState = hState,

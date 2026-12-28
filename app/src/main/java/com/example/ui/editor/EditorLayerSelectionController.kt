@@ -294,6 +294,8 @@ internal class EditorLayerSelectionController(
 
     fun endParameterDragSession() {
         historyManager.endCoalesceSession()
+        val hState = historyManager.state()
+        stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
     }
 
     fun onGestureStarted(axisLock: GestureAxisLock) {
@@ -317,6 +319,8 @@ internal class EditorLayerSelectionController(
             it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = false, axisLock = GestureAxisLock.NONE))
         }
         if (wasDragging) {
+            val hState = historyManager.state()
+            stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
             onGestureUsed()
         }
     }

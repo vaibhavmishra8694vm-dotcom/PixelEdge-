@@ -96,6 +96,9 @@ class PixelEdgeGlRenderer(
     private var clearGreen: Float = 0.031f
     @Volatile
     private var clearBlue: Float = 0.039f
+    @Volatile
+    private var telemetryHudEnabled: Boolean = false
+    private var lastTelemetryEmitNs: Long = 0L
 
     private var viewportWidth: Int = 1
     private var viewportHeight: Int = 1
@@ -212,6 +215,10 @@ class PixelEdgeGlRenderer(
         clearRed = red.coerceIn(0f, 1f)
         clearGreen = green.coerceIn(0f, 1f)
         clearBlue = blue.coerceIn(0f, 1f)
+    }
+
+    fun setTelemetryHudEnabled(enabled: Boolean) {
+        telemetryHudEnabled = enabled
     }
 
     fun updateMemoryBudget(budget: TileMemoryBudget) {
@@ -375,7 +382,7 @@ class PixelEdgeGlRenderer(
         var runPass1: Boolean
         var runGraphPass: Boolean
 
-        val sourceTextureMissingOrInvalid = sourceTextureId == 0 || !GLES30.glIsTexture(sourceTextureId)
+        val sourceTextureMissingOrInvalid = sourceTextureId == 0
         val hasNewVersion: Boolean
         synchronized(lock) {
             targetVersion = bitmapVersion
@@ -624,18 +631,34 @@ class PixelEdgeGlRenderer(
         }
         executeDisplayPass(p2, finalTarget, activeMaskOverlayTarget, activeTransform, rollOffAmount)
 
-        val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000f
-        _telemetry.value = _telemetry.value.copy(
-            isInitialized = true,
-            activePrecision = finalTarget.precision,
-            sourceWidth = sourceWidth,
-            sourceHeight = sourceHeight,
-            lastFrameDurationMs = elapsedMs,
-            activeNodeCount = activeNodesTotal,
-            cachedNodeHits = cacheHits,
-            evaluatedNodeCount = evaluatedCount,
-            lastError = null
-        )
+        val nowNs = SystemClock.elapsedRealtimeNanos()
+        val elapsedMs = (nowNs - startNs) / 1_000_000f
+        val prev = _telemetry.value
+        val structuralChanged = !prev.isInitialized ||
+            prev.activePrecision != finalTarget.precision ||
+            prev.sourceWidth != sourceWidth ||
+            prev.sourceHeight != sourceHeight ||
+            prev.activeNodeCount != activeNodesTotal ||
+            prev.cachedNodeHits != cacheHits ||
+            prev.evaluatedNodeCount != evaluatedCount ||
+            prev.lastError != null ||
+            prev.isFatalError
+        val hudDue = telemetryHudEnabled && (nowNs - lastTelemetryEmitNs >= TELEMETRY_HUD_INTERVAL_NS)
+        if (structuralChanged || hudDue) {
+            lastTelemetryEmitNs = nowNs
+            _telemetry.value = prev.copy(
+                isInitialized = true,
+                activePrecision = finalTarget.precision,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                lastFrameDurationMs = if (telemetryHudEnabled) elapsedMs else prev.lastFrameDurationMs,
+                activeNodeCount = activeNodesTotal,
+                cachedNodeHits = cacheHits,
+                evaluatedNodeCount = evaluatedCount,
+                lastError = null,
+                isFatalError = false
+            )
+        }
     }
 
     fun trimGpuCaches(critical: Boolean) {
@@ -1120,6 +1143,7 @@ class PixelEdgeGlRenderer(
     internal companion object {
         const val TAG = "PixelEdgeGlRenderer"
         const val SCENE_FBO_KEY = "studio_scene_linear"
+        const val TELEMETRY_HUD_INTERVAL_NS = 250_000_000L
 
         fun shouldReuploadSource(
             targetVersion: Long,
