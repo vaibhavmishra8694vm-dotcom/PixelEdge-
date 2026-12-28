@@ -37,7 +37,8 @@ data class GpuRenderTelemetry(
     val activeNodeCount: Int = 0,
     val cachedNodeHits: Int = 0,
     val evaluatedNodeCount: Int = 0,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val isFatalError: Boolean = false
 )
 
 /**
@@ -64,6 +65,7 @@ class PixelEdgeGlRenderer(
     private var lastUploadedLinearRgba16F: LinearRgba16FBuffer? = null
     private var bitmapVersion: Long = 0L
     private var uploadedBitmapVersion: Long = -1L
+    private var failedUploadVersion: Long = -1L
 
     private var colorTransform: ColorPipelineTransform = ColorSpaceManager.buildTransform(
         inputProfile = InputColorProfile.SRGB,
@@ -175,6 +177,7 @@ class PixelEdgeGlRenderer(
             pendingLinearRgba16F = null
             lastUploadedBitmap = null
             lastUploadedLinearRgba16F = null
+            failedUploadVersion = -1L
         }
     }
 
@@ -274,6 +277,7 @@ class PixelEdgeGlRenderer(
 
         synchronized(lock) {
             uploadedBitmapVersion = -1L
+            failedUploadVersion = -1L
             scenePassDirty = true
             graphDirty = true
         }
@@ -322,7 +326,7 @@ class PixelEdgeGlRenderer(
             pMask.getOrNull()?.release()
             pNode.getOrNull()?.release()
             p2.getOrNull()?.release()
-            _telemetry.value = _telemetry.value.copy(isInitialized = false, lastError = err)
+            _telemetry.value = _telemetry.value.copy(isInitialized = false, lastError = err, isFatalError = true)
             return
         }
 
@@ -335,7 +339,8 @@ class PixelEdgeGlRenderer(
         _telemetry.value = _telemetry.value.copy(
             isInitialized = true,
             glVersion = glVersion,
-            lastError = null
+            lastError = null,
+            isFatalError = false
         )
     }
 
@@ -417,7 +422,8 @@ class PixelEdgeGlRenderer(
 
         val uploadBitmapCandidate = bitmapToUpload
         val uploadLinearCandidate = linearToUpload
-        if (uploadLinearCandidate != null || (uploadBitmapCandidate != null && !uploadBitmapCandidate.isRecycled)) {
+        val shouldAttemptUpload = targetVersion != failedUploadVersion || sourceTextureMissingOrInvalid
+        if (shouldAttemptUpload && (uploadLinearCandidate != null || (uploadBitmapCandidate != null && !uploadBitmapCandidate.isRecycled))) {
             val uploaded = if (uploadLinearCandidate != null && uploadLinearSourceTexture(uploadLinearCandidate)) {
                 true
             } else if (uploadBitmapCandidate != null && !uploadBitmapCandidate.isRecycled) {
@@ -427,6 +433,7 @@ class PixelEdgeGlRenderer(
             }
             if (uploaded) {
                 uploadedBitmapVersion = targetVersion
+                failedUploadVersion = -1L
                 synchronized(lock) {
                     if (hasNewVersion) {
                         lastUploadedBitmap = uploadBitmapCandidate?.takeIf { !it.isRecycled }
@@ -446,15 +453,19 @@ class PixelEdgeGlRenderer(
                 graphDirtyTracker.invalidateAll()
                 runPass1 = true
                 runGraphPass = true
-            } else if (sourceTextureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+            } else {
+                failedUploadVersion = targetVersion
                 _telemetry.value = _telemetry.value.copy(
-                    lastError = "Source texture upload failed"
+                    lastError = "Source texture upload failed",
+                    isFatalError = false
                 )
-                return
+                if (sourceTextureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+                    return
+                }
             }
         }
 
-        if (sourceTextureId == 0 || !GLES30.glIsTexture(sourceTextureId) || sourceWidth <= 0 || sourceHeight <= 0) {
+        if (sourceTextureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) {
             return
         }
 
@@ -468,7 +479,8 @@ class PixelEdgeGlRenderer(
             )
             if (baseFbo == null) {
                 _telemetry.value = _telemetry.value.copy(
-                    lastError = "Scene framebuffer allocation failed"
+                    lastError = "Scene framebuffer allocation failed",
+                    isFatalError = false
                 )
                 return
             }
@@ -745,6 +757,7 @@ class PixelEdgeGlRenderer(
             lastUploadedBitmap = null
             lastUploadedLinearRgba16F = null
             uploadedBitmapVersion = -1L
+            failedUploadVersion = -1L
             scenePassDirty = true
             graphDirty = true
         }

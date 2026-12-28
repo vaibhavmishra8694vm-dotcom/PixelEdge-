@@ -133,7 +133,7 @@ fun EditorGlCanvas(
 
         LaunchedEffect(telemetry) {
             latestOnTelemetryChanged.value(telemetry)
-            if (telemetry.lastError != null) {
+            if (telemetry.isFatalError && telemetry.lastError != null) {
                 glSetupFailed = true
             }
         }
@@ -206,10 +206,7 @@ fun EditorGlCanvas(
         }
 
         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
-            glSurfaceViewRef?.let { view ->
-                view.queueEvent { renderer.trimGpuCaches(critical = false) }
-                view.onPause()
-            }
+            glSurfaceViewRef?.onPause()
         }
 
         DisposableEffect(renderer) {

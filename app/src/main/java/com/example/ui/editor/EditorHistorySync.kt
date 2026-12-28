@@ -45,6 +45,7 @@ internal object EditorHistorySync {
                 wheelZone = state.selectedColorWheelZone,
                 hslBand = state.selectedHslBand,
                 selectivePointIndex = validSelectiveIdx,
+                activeToolId = state.activeToolId,
                 requestedIndex = state.selectedParamIndex
             )
             val healStrokeCount = hState.currentGraph.nodes
