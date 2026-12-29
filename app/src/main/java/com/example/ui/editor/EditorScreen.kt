@@ -375,12 +375,12 @@ fun EditorScreen(
         }
     }
 
-    val axisSlopPx = with(density) { EditorGestureEngine.DEFAULT_AXIS_SLOP_DP.dp.toPx() }
-    val verticalStepPx = with(density) { EditorGestureEngine.DEFAULT_VERTICAL_STEP_DP.dp.toPx() }
-    val doubleTapSlopPx = with(density) { 48.dp.toPx() }
+    val axisSlopPx = remember(density) { with(density) { EditorGestureEngine.DEFAULT_AXIS_SLOP_DP.dp.toPx() } }
+    val verticalStepPx = remember(density) { with(density) { EditorGestureEngine.DEFAULT_VERTICAL_STEP_DP.dp.toPx() } }
+    val doubleTapSlopPx = remember(density) { with(density) { 48.dp.toPx() } }
     val maxHorizontalSweepWidthPx = 0f
 
-    val activeLayerCount = currentGraph.nodes.count { it.isEnabled }
+    val activeLayerCount = remember(currentGraph) { currentGraph.nodes.count { it.isEnabled } }
     val showActiveToolStripBar = readyState != null &&
         showToolControlsBar &&
         selectedNode != null &&

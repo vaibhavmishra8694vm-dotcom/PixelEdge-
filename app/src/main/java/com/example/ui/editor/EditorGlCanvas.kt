@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -64,7 +66,8 @@ fun EditorGlCanvas(
     onTelemetryChanged: (GpuRenderTelemetry) -> Unit,
     modifier: Modifier = Modifier,
     linearRgba16F: LinearRgba16FBuffer? = null,
-    showTelemetryHud: Boolean = false
+    showTelemetryHud: Boolean = false,
+    isInteracting: Boolean = false
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val canvasBg = LocalStudioColors.current.canvasBg
@@ -126,14 +129,74 @@ fun EditorGlCanvas(
 
         val telemetry by renderer.telemetry.collectAsStateWithLifecycle()
         var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
-
-        LaunchedEffect(canvasBg, glSurfaceViewRef) {
-            renderer.setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
-            glSurfaceViewRef?.requestRender()
+        val syncTracker = remember { GlCanvasSyncTracker() }
+        val settleRefineRunnable = remember(renderer) {
+            Runnable {
+                renderer.requestSettleRefine()
+                glSurfaceViewRef?.requestRender()
+            }
         }
 
-        LaunchedEffect(showTelemetryHud) {
-            renderer.setTelemetryHudEnabled(showTelemetryHud)
+        SideEffect {
+            var shouldRender = false
+            if (syncTracker.lastBg != canvasBg) {
+                syncTracker.lastBg = canvasBg
+                renderer.setCanvasBackgroundColor(canvasBg.red, canvasBg.green, canvasBg.blue)
+                shouldRender = true
+            }
+            if (syncTracker.lastShowTelemetry != showTelemetryHud) {
+                syncTracker.lastShowTelemetry = showTelemetryHud
+                renderer.setTelemetryHudEnabled(showTelemetryHud)
+            }
+            if (syncTracker.lastInteracting != isInteracting) {
+                syncTracker.lastInteracting = isInteracting
+                renderer.setInteractivePreview(isInteracting)
+                if (!isInteracting) {
+                    glSurfaceViewRef?.removeCallbacks(settleRefineRunnable)
+                }
+                shouldRender = true
+            }
+            val graphChanged = syncTracker.lastGraph !== editGraph ||
+                syncTracker.lastShowBefore != showBeforeOriginal ||
+                syncTracker.lastApplyCrop != applyCropWindow ||
+                syncTracker.lastMaskNodeId != maskOverlayNodeId ||
+                syncTracker.lastMaskLayerId != maskOverlayLayerId ||
+                syncTracker.lastShowMaskOverlay != showMaskOverlay
+            if (graphChanged) {
+                syncTracker.lastGraph = editGraph
+                syncTracker.lastShowBefore = showBeforeOriginal
+                syncTracker.lastApplyCrop = applyCropWindow
+                syncTracker.lastMaskNodeId = maskOverlayNodeId
+                syncTracker.lastMaskLayerId = maskOverlayLayerId
+                syncTracker.lastShowMaskOverlay = showMaskOverlay
+                renderer.setEditGraph(
+                    graph = editGraph,
+                    showBeforeOriginal = showBeforeOriginal,
+                    applyCropWindow = applyCropWindow,
+                    maskOverlayNodeId = maskOverlayNodeId,
+                    maskOverlayLayerId = maskOverlayLayerId,
+                    showMaskOverlay = showMaskOverlay
+                )
+                shouldRender = true
+            }
+            if (syncTracker.lastScale != scale || syncTracker.lastOffset != offset) {
+                syncTracker.lastScale = scale
+                syncTracker.lastOffset = offset
+                renderer.updateViewportTransform(
+                    scale = scale,
+                    panPixelsX = offset.x,
+                    panPixelsY = offset.y
+                )
+                shouldRender = true
+            }
+            val view = glSurfaceViewRef
+            if (view != null && shouldRender) {
+                view.requestRender()
+                if (graphChanged && !isInteracting && renderer.shouldScheduleSettleRefine()) {
+                    view.removeCallbacks(settleRefineRunnable)
+                    view.postDelayed(settleRefineRunnable, PixelEdgeGlRenderer.SETTLE_REFINE_DELAY_MS)
+                }
+            }
         }
 
         LaunchedEffect(telemetry) {
@@ -148,27 +211,6 @@ fun EditorGlCanvas(
                 renderer.setSourceImage(bitmap, colorTransform, linearRgba16F)
                 glSurfaceViewRef?.requestRender()
             }
-        }
-
-        LaunchedEffect(editGraph, showBeforeOriginal, applyCropWindow, maskOverlayNodeId, maskOverlayLayerId, showMaskOverlay) {
-            renderer.setEditGraph(
-                graph = editGraph,
-                showBeforeOriginal = showBeforeOriginal,
-                applyCropWindow = applyCropWindow,
-                maskOverlayNodeId = maskOverlayNodeId,
-                maskOverlayLayerId = maskOverlayLayerId,
-                showMaskOverlay = showMaskOverlay
-            )
-            glSurfaceViewRef?.requestRender()
-        }
-
-        LaunchedEffect(scale, offset) {
-            renderer.updateViewportTransform(
-                scale = scale,
-                panPixelsX = offset.x,
-                panPixelsY = offset.y
-            )
-            glSurfaceViewRef?.requestRender()
         }
 
         LaunchedEffect(budget, glSurfaceViewRef) {
@@ -211,7 +253,10 @@ fun EditorGlCanvas(
         }
 
         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
-            glSurfaceViewRef?.onPause()
+            glSurfaceViewRef?.let { view ->
+                view.removeCallbacks(settleRefineRunnable)
+                view.onPause()
+            }
         }
 
         DisposableEffect(renderer) {
@@ -221,6 +266,7 @@ fun EditorGlCanvas(
                 val view = glSurfaceViewRef
                 glSurfaceViewRef = null
                 if (view != null) {
+                    view.removeCallbacks(settleRefineRunnable)
                     view.queueEvent { renderer.releaseGlResources() }
                     view.onPause()
                 } else {
@@ -327,4 +373,18 @@ private class WideGamutWindowSurfaceFactory(
         const val EGL_GL_COLORSPACE_KHR = 0x309D
         const val EGL_GL_COLORSPACE_DISPLAY_P3_PASSTHROUGH_EXT = 0x3490
     }
+}
+
+private class GlCanvasSyncTracker {
+    var lastBg: Color = Color.Unspecified
+    var lastShowTelemetry: Boolean = false
+    var lastInteracting: Boolean = false
+    var lastGraph: EditGraph? = null
+    var lastShowBefore: Boolean = false
+    var lastApplyCrop: Boolean = true
+    var lastMaskNodeId: EditNodeId? = null
+    var lastMaskLayerId: String? = null
+    var lastShowMaskOverlay: Boolean = false
+    var lastScale: Float = Float.NaN
+    var lastOffset: Offset = Offset.Unspecified
 }

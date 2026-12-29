@@ -99,6 +99,15 @@ class PixelEdgeGlRenderer(
     @Volatile
     private var telemetryHudEnabled: Boolean = false
     private var lastTelemetryEmitNs: Long = 0L
+    @Volatile
+    private var externalInteractiveActive: Boolean = false
+    @Volatile
+    private var settleRefinePending: Boolean = false
+    private var lastEditGraphUpdateMs: Long = 0L
+    private var lastGraphWasRapidBurst: Boolean = false
+    private var lastRenderedInteractive: Boolean = false
+    private var interactiveBaseDirty: Boolean = true
+    private var activeInteractiveBaseTarget: GlFramebufferTarget? = null
 
     private var viewportWidth: Int = 1
     private var viewportHeight: Int = 1
@@ -109,9 +118,10 @@ class PixelEdgeGlRenderer(
     private var pass1Program: GlShaderProgram? = null
     private var maskComposeProgram: GlShaderProgram? = null
     private var nodeEvalProgram: GlShaderProgram? = null
+    private var fastPointProgram: GlShaderProgram? = null
     private var pass2Program: GlShaderProgram? = null
     private val fboPool = GlFramebufferPool(
-        maxCapacity = maxCachedFbos.coerceAtLeast(3),
+        maxCapacity = maxCachedFbos.coerceAtLeast(4),
         maxMemoryBytes = 96L * 1024L * 1024L
     )
     private val maskComposer = GlMaskComposer(maxCachedMaskFbos = 6)
@@ -124,6 +134,13 @@ class PixelEdgeGlRenderer(
     private var activeFinalSceneTarget: GlFramebufferTarget? = null
     private var activeFinalTargetKey: String = SCENE_FBO_KEY
     private var activeMaskOverlayTarget: GlFramebufferTarget? = null
+
+    private val protectedKeyScratch = HashSet<String>(6)
+    private val fusedOpKinds = IntArray(StudioFastShaders.MAX_FUSED_OPS)
+    private val fusedOpOpacities = FloatArray(StudioFastShaders.MAX_FUSED_OPS)
+    private val fusedOpParams0 = FloatArray(StudioFastShaders.MAX_FUSED_OPS * 4)
+    private val fusedOpParams1 = FloatArray(StudioFastShaders.MAX_FUSED_OPS * 4)
+    private val singleTexIdScratch = IntArray(1)
 
     private val _telemetry = MutableStateFlow(GpuRenderTelemetry())
     val telemetry: StateFlow<GpuRenderTelemetry> = _telemetry.asStateFlow()
@@ -192,7 +209,21 @@ class PixelEdgeGlRenderer(
         showMaskOverlay: Boolean = false,
         maskOverlayLayerId: String? = null
     ) {
+        val nowMs = SystemClock.uptimeMillis()
         synchronized(lock) {
+            val unchanged = graph === activeGraph &&
+                this.showBeforeOriginal == showBeforeOriginal &&
+                this.applyCropWindow == applyCropWindow &&
+                this.maskOverlayNodeId == maskOverlayNodeId &&
+                this.maskOverlayLayerId == maskOverlayLayerId &&
+                this.showMaskOverlay == showMaskOverlay
+            if (unchanged) return
+
+            val rapid = lastEditGraphUpdateMs > 0L && (nowMs - lastEditGraphUpdateMs) <= RAPID_EDIT_WINDOW_MS
+            lastEditGraphUpdateMs = nowMs
+            lastGraphWasRapidBurst = rapid
+            settleRefinePending = rapid || externalInteractiveActive
+
             activeGraph = graph
             this.showBeforeOriginal = showBeforeOriginal
             this.applyCropWindow = applyCropWindow
@@ -202,6 +233,34 @@ class PixelEdgeGlRenderer(
             graphDirty = true
         }
     }
+
+    fun setInteractivePreview(active: Boolean) {
+        synchronized(lock) {
+            val wasActive = externalInteractiveActive
+            externalInteractiveActive = active
+            if (active) {
+                settleRefinePending = true
+            } else if (wasActive) {
+                lastGraphWasRapidBurst = false
+                settleRefinePending = false
+                if (lastRenderedInteractive) {
+                    graphDirty = true
+                }
+            }
+        }
+    }
+
+    fun requestSettleRefine() {
+        synchronized(lock) {
+            lastGraphWasRapidBurst = false
+            settleRefinePending = false
+            if (lastRenderedInteractive) {
+                graphDirty = true
+            }
+        }
+    }
+
+    fun shouldScheduleSettleRefine(): Boolean = settleRefinePending
 
     fun setSurfaceWideColorGamut(enabled: Boolean) {
         surfaceSupportsWideP3 = enabled
@@ -265,6 +324,8 @@ class PixelEdgeGlRenderer(
         maskComposeProgram = null
         nodeEvalProgram?.invalidate()
         nodeEvalProgram = null
+        fastPointProgram?.invalidate()
+        fastPointProgram = null
         pass2Program?.invalidate()
         pass2Program = null
 
@@ -272,6 +333,7 @@ class PixelEdgeGlRenderer(
         sourceWidth = 0
         sourceHeight = 0
         activeBaseSceneTarget = null
+        activeInteractiveBaseTarget = null
         activeFinalSceneTarget = null
         activeMaskOverlayTarget = null
         fboPool.invalidateAll()
@@ -286,6 +348,8 @@ class PixelEdgeGlRenderer(
             uploadedBitmapVersion = -1L
             failedUploadVersion = -1L
             scenePassDirty = true
+            interactiveBaseDirty = true
+            lastRenderedInteractive = false
             graphDirty = true
         }
     }
@@ -341,6 +405,14 @@ class PixelEdgeGlRenderer(
         maskComposeProgram = pMask.getOrThrow()
         nodeEvalProgram = pNode.getOrThrow()
         pass2Program = p2.getOrThrow()
+        // Optional compact low-register shader for fused point ops; falls back cleanly to nodeEvalProgram.
+        fastPointProgram = GlShaderProgram.compileAndLink(
+            label = "FastPointOpsPass",
+            vertexSource = StudioShaders.SCENE_LINEAR_VERTEX_SHADER,
+            fragmentSource = StudioFastShaders.FAST_POINT_OPS_FRAGMENT_SHADER
+        ).onFailure { err ->
+            Log.w(TAG, "FastPointOps shader unavailable, using standard node shader: ${err.message}")
+        }.getOrNull()
 
         val glVersion = GLES30.glGetString(GLES30.GL_VERSION).orEmpty()
         _telemetry.value = _telemetry.value.copy(
@@ -456,9 +528,11 @@ class PixelEdgeGlRenderer(
                 }
                 fboPool.releaseAll()
                 maskComposer.releaseAll()
+                activeInteractiveBaseTarget = null
                 activeMaskOverlayTarget = null
                 graphDirtyTracker.invalidateAll()
                 runPass1 = true
+                interactiveBaseDirty = true
                 runGraphPass = true
             } else {
                 failedUploadVersion = targetVersion
@@ -476,13 +550,22 @@ class PixelEdgeGlRenderer(
             return
         }
 
+        val useInteractive = viewportScale <= INTERACTIVE_MAX_ZOOM_SCALE &&
+            maxOf(sourceWidth, sourceHeight) > INTERACTIVE_MAX_EDGE_PX &&
+            (externalInteractiveActive || lastGraphWasRapidBurst)
+        if (useInteractive != lastRenderedInteractive) {
+            runGraphPass = true
+        }
+
         if (runPass1) {
+            protectedKeyScratch.clear()
+            protectedKeyScratch.add(SCENE_FBO_KEY)
             val baseFbo = fboPool.acquireOrCreate(
                 key = SCENE_FBO_KEY,
                 width = sourceWidth,
                 height = sourceHeight,
                 preferHalfFloat16Bit = preferHalfFloat16Bit,
-                protectedKeys = setOf(SCENE_FBO_KEY)
+                protectedKeys = protectedKeyScratch
             )
             if (baseFbo == null) {
                 _telemetry.value = _telemetry.value.copy(
@@ -495,9 +578,43 @@ class PixelEdgeGlRenderer(
             activeBaseTargetKey = SCENE_FBO_KEY
             executeSceneLinearPass(p1, baseFbo, activeTransform)
             synchronized(lock) { scenePassDirty = false }
+            interactiveBaseDirty = true
+            activeInteractiveBaseTarget = null
         }
 
         val baseScene = activeBaseSceneTarget ?: return
+        var evalBase = baseScene
+        var evalBaseKey = SCENE_FBO_KEY
+        if (useInteractive) {
+            val (iW, iH) = computeInteractiveDimensions(sourceWidth, sourceHeight, INTERACTIVE_MAX_EDGE_PX)
+            val existingInteractive = activeInteractiveBaseTarget?.takeIf {
+                !interactiveBaseDirty && it.width == iW && it.height == iH && fboPool.containsTarget(it)
+            }
+            if (existingInteractive != null) {
+                evalBase = existingInteractive
+                evalBaseKey = INTERACTIVE_SCENE_FBO_KEY
+            } else {
+                protectedKeyScratch.clear()
+                protectedKeyScratch.add(SCENE_FBO_KEY)
+                protectedKeyScratch.add(INTERACTIVE_SCENE_FBO_KEY)
+                val iFbo = fboPool.acquireOrCreate(
+                    key = INTERACTIVE_SCENE_FBO_KEY,
+                    width = iW,
+                    height = iH,
+                    preferHalfFloat16Bit = preferHalfFloat16Bit,
+                    protectedKeys = protectedKeyScratch
+                )
+                if (iFbo != null) {
+                    executeLinearDownscalePass(p1, baseScene.textureId, iFbo)
+                    activeInteractiveBaseTarget = iFbo
+                    interactiveBaseDirty = false
+                    evalBase = iFbo
+                    evalBaseKey = INTERACTIVE_SCENE_FBO_KEY
+                }
+            }
+        }
+
+        val isInteractiveEval = evalBaseKey == INTERACTIVE_SCENE_FBO_KEY
         var cacheHits = 0
         var evaluatedCount = 0
         var activeNodesTotal = 0
@@ -507,63 +624,130 @@ class PixelEdgeGlRenderer(
                 graph = currentGraph,
                 showBeforeOriginal = bypassOriginal,
                 dirtyTracker = graphDirtyTracker,
-                sourceWidth = sourceWidth,
-                sourceHeight = sourceHeight,
+                sourceWidth = evalBase.width,
+                sourceHeight = evalBase.height,
                 applyCropWindow = cropEnabled
             )
-            activeNodesTotal = compiled.activeNodes.size
-            var currentTarget = baseScene
-            var currentProtectedKey = SCENE_FBO_KEY
+            val nodes = compiled.activeNodes
+            activeNodesTotal = nodes.size
+            var currentTarget = evalBase
+            var currentProtectedKey = evalBaseKey
             var overlayTargetMatch: GlFramebufferTarget? = null
             var overlayInputTexId = 0
-            var overlayTargetW = baseScene.width
-            var overlayTargetH = baseScene.height
+            var overlayTargetW = evalBase.width
+            var overlayTargetH = evalBase.height
+            var pingToggle = false
+            val pFast = fastPointProgram
 
-            for (node in compiled.activeNodes) {
+            var idx = 0
+            while (idx < nodes.size) {
+                val first = nodes[idx]
                 val nodeInputTexId = currentTarget.textureId
-                val targetW = node.geometry?.outputWidth ?: currentTarget.width
-                val targetH = node.geometry?.outputHeight ?: currentTarget.height
-                if (overlayEnabled && !bypassOriginal && node.nodeId == overlayNodeId) {
+                val targetW = first.geometry?.outputWidth ?: currentTarget.width
+                val targetH = first.geometry?.outputHeight ?: currentTarget.height
+                if (overlayEnabled && !bypassOriginal && first.nodeId == overlayNodeId) {
                     overlayInputTexId = nodeInputTexId
                     overlayTargetW = targetW
                     overlayTargetH = targetH
                 }
-                val cacheKey = "node_fp_${node.cumulativeFingerprint}_c${if (cropEnabled) 1 else 0}"
-                val cached = fboPool.peekValid(cacheKey, targetW, targetH)
+
+                // Coalesce contiguous unmasked, Normal-blend point ops into a single compact shader pass.
+                var fusedEnd = idx
+                var colorGradeUsed = false
+                if (pFast != null && isFusablePointOp(first) && !(overlayEnabled && !bypassOriginal && first.nodeId == overlayNodeId)) {
+                    while (fusedEnd < nodes.size && (fusedEnd - idx) < StudioFastShaders.MAX_FUSED_OPS) {
+                        val cand = nodes[fusedEnd]
+                        if (!isFusablePointOp(cand)) break
+                        if (fusedEnd > idx && overlayEnabled && !bypassOriginal && cand.nodeId == overlayNodeId) break
+                        if (cand.shaderKindId == EditGraphGpuBridge.SHADER_KIND_COLOR_GRADE) {
+                            if (colorGradeUsed) break
+                            colorGradeUsed = true
+                        }
+                        fusedEnd++
+                    }
+                }
+
+                if (pFast != null && fusedEnd > idx) {
+                    val lastInBatch = nodes[fusedEnd - 1]
+                    val batchKey = if (isInteractiveEval) {
+                        if (pingToggle) INTERACTIVE_PING_B_KEY else INTERACTIVE_PING_A_KEY
+                    } else {
+                        "fused_fp_${lastInBatch.cumulativeFingerprint}_c${if (cropEnabled) 1 else 0}"
+                    }
+                    val cached = if (isInteractiveEval) null else fboPool.peekValid(batchKey, targetW, targetH)
+                    if (cached != null) {
+                        currentTarget = cached
+                        currentProtectedKey = batchKey
+                        cacheHits += (fusedEnd - idx)
+                    } else {
+                        protectedKeyScratch.clear()
+                        protectedKeyScratch.add(SCENE_FBO_KEY)
+                        protectedKeyScratch.add(evalBaseKey)
+                        protectedKeyScratch.add(currentProtectedKey)
+                        val outFbo = fboPool.acquireOrCreate(
+                            key = batchKey,
+                            width = targetW,
+                            height = targetH,
+                            preferHalfFloat16Bit = preferHalfFloat16Bit,
+                            protectedKeys = protectedKeyScratch
+                        ) ?: break
+                        executeFusedPointPass(pFast, nodeInputTexId, outFbo, nodes, idx, fusedEnd)
+                        currentTarget = outFbo
+                        currentProtectedKey = batchKey
+                        if (isInteractiveEval) pingToggle = !pingToggle
+                        evaluatedCount++
+                    }
+                    idx = fusedEnd
+                    continue
+                }
+
+                val cacheKey = if (isInteractiveEval) {
+                    if (pingToggle) INTERACTIVE_PING_B_KEY else INTERACTIVE_PING_A_KEY
+                } else {
+                    "node_fp_${first.cumulativeFingerprint}_c${if (cropEnabled) 1 else 0}"
+                }
+                val cached = if (isInteractiveEval) null else fboPool.peekValid(cacheKey, targetW, targetH)
                 if (cached != null) {
                     currentTarget = cached
                     currentProtectedKey = cacheKey
                     cacheHits++
                 } else {
+                    protectedKeyScratch.clear()
+                    protectedKeyScratch.add(SCENE_FBO_KEY)
+                    protectedKeyScratch.add(evalBaseKey)
+                    protectedKeyScratch.add(currentProtectedKey)
                     val outFbo = fboPool.acquireOrCreate(
                         key = cacheKey,
                         width = targetW,
                         height = targetH,
                         preferHalfFloat16Bit = preferHalfFloat16Bit,
-                        protectedKeys = setOf(SCENE_FBO_KEY, currentProtectedKey)
+                        protectedKeys = protectedKeyScratch
                     ) ?: break
                     val composedMask = maskComposer.composeEffectiveMask(
                         program = pMask,
                         quadBuffer = fboQuadBuffer,
-                        nodeMask = node.mask,
-                        layerMask = node.layerMask,
+                        nodeMask = first.mask,
+                        layerMask = first.layerMask,
                         sceneInputTextureId = nodeInputTexId,
                         targetWidth = targetW,
                         targetHeight = targetH,
                         fullImageAspect = targetW.toFloat() / targetH.coerceAtLeast(1).toFloat(),
                         preferHalfFloat = preferHalfFloat16Bit
                     )
-                    if (overlayEnabled && !bypassOriginal && overlayLayerId == null && node.nodeId == overlayNodeId && composedMask != null) {
+                    if (overlayEnabled && !bypassOriginal && overlayLayerId == null && first.nodeId == overlayNodeId && composedMask != null) {
                         overlayTargetMatch = composedMask
                     }
-                    executeNodePass(pNode, nodeInputTexId, outFbo, node, composedMask?.textureId)
+                    executeNodePass(pNode, nodeInputTexId, outFbo, first, composedMask?.textureId)
                     currentTarget = outFbo
                     currentProtectedKey = cacheKey
+                    if (isInteractiveEval) pingToggle = !pingToggle
                     evaluatedCount++
                 }
+                idx++
             }
             activeFinalSceneTarget = currentTarget
             activeFinalTargetKey = currentProtectedKey
+            lastRenderedInteractive = isInteractiveEval
 
             // Compose live translucent ruby/amber mask overlay for either an active common layer
             // or the active tool's per-node mask stack.
@@ -673,7 +857,8 @@ class PixelEdgeGlRenderer(
                     fboPool.releaseAll()
                     maskComposer.trimCaches(critical = true)
                     if (sourceTextureId != 0) {
-                        GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+                        singleTexIdScratch[0] = sourceTextureId
+                        GLES30.glDeleteTextures(1, singleTexIdScratch, 0)
                         sourceTextureId = 0
                     }
                     curveLutTexture.release()
@@ -690,12 +875,15 @@ class PixelEdgeGlRenderer(
                     brushMaskTexture.invalidate()
                 }
                 activeBaseSceneTarget = null
+                activeInteractiveBaseTarget = null
                 activeFinalSceneTarget = null
                 activeMaskOverlayTarget = null
                 graphDirtyTracker.invalidateAll()
                 synchronized(lock) {
                     uploadedBitmapVersion = -1L
                     scenePassDirty = true
+                    interactiveBaseDirty = true
+                    lastRenderedInteractive = false
                     graphDirty = true
                 }
             }
@@ -708,25 +896,32 @@ class PixelEdgeGlRenderer(
                     maskComposer.invalidateAll()
                 }
                 activeBaseSceneTarget = null
+                activeInteractiveBaseTarget = null
                 activeFinalSceneTarget = null
                 activeMaskOverlayTarget = null
                 graphDirtyTracker.invalidateAll()
                 synchronized(lock) {
                     scenePassDirty = true
+                    interactiveBaseDirty = true
+                    lastRenderedInteractive = false
                     graphDirty = true
                 }
             }
             MemoryPressureTier.MODERATE -> {
                 if (canDeleteGl) {
                     // Shed idle cached intermediate FBOs while keeping active base/final FBOs if present
-                    val protected = setOf(activeBaseTargetKey, activeFinalTargetKey)
+                    protectedKeyScratch.clear()
+                    protectedKeyScratch.add(activeBaseTargetKey)
+                    protectedKeyScratch.add(activeFinalTargetKey)
                     fboPool.trimToMemoryBudget(
                         targetMaxEntries = 2,
                         targetMaxBytes = 32L * 1024L * 1024L,
-                        protectedKeys = protected
+                        protectedKeys = protectedKeyScratch
                     )
                     maskComposer.trimCaches(critical = false)
                 }
+                activeInteractiveBaseTarget = null
+                interactiveBaseDirty = true
                 activeMaskOverlayTarget = null
             }
             MemoryPressureTier.NONE -> Unit
@@ -738,7 +933,8 @@ class PixelEdgeGlRenderer(
         val canDeleteGl = hadActiveContext && hasCurrentEglContext()
         if (canDeleteGl) {
             if (sourceTextureId != 0) {
-                GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+                singleTexIdScratch[0] = sourceTextureId
+                GLES30.glDeleteTextures(1, singleTexIdScratch, 0)
                 sourceTextureId = 0
             }
             curveLutTexture.release()
@@ -750,6 +946,7 @@ class PixelEdgeGlRenderer(
             pass1Program?.release()
             maskComposeProgram?.release()
             nodeEvalProgram?.release()
+            fastPointProgram?.release()
             pass2Program?.release()
         } else {
             sourceTextureId = 0
@@ -762,17 +959,20 @@ class PixelEdgeGlRenderer(
             pass1Program?.invalidate()
             maskComposeProgram?.invalidate()
             nodeEvalProgram?.invalidate()
+            fastPointProgram?.invalidate()
             pass2Program?.invalidate()
         }
         sourceWidth = 0
         sourceHeight = 0
         activeBaseSceneTarget = null
+        activeInteractiveBaseTarget = null
         activeFinalSceneTarget = null
         activeMaskOverlayTarget = null
         graphDirtyTracker.invalidateAll()
         pass1Program = null
         maskComposeProgram = null
         nodeEvalProgram = null
+        fastPointProgram = null
         pass2Program = null
         synchronized(lock) {
             pendingBitmap = null
@@ -782,6 +982,8 @@ class PixelEdgeGlRenderer(
             uploadedBitmapVersion = -1L
             failedUploadVersion = -1L
             scenePassDirty = true
+            interactiveBaseDirty = true
+            lastRenderedInteractive = false
             graphDirty = true
         }
     }
@@ -904,6 +1106,95 @@ class PixelEdgeGlRenderer(
         program.setInt("uInputTransferId", transform.inputProfile.shaderTransferId)
         program.setMat3("uInputToWorkingMatrix", transform.inputToWorkingMatrix3x3)
         program.setVec4("uSourceCropUv", 0f, 0f, 1f, 1f)
+
+        drawQuad(fboQuadBuffer)
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun executeLinearDownscalePass(
+        program: GlShaderProgram,
+        inputTextureId: Int,
+        target: GlFramebufferTarget
+    ) {
+        if (inputTextureId == 0) return
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fboId)
+        GLES30.glViewport(0, 0, target.width, target.height)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+        program.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTextureId)
+        program.setInt("uSourceTex", 0)
+        // Input is already scene-referred linear working space -> bypass EOTF and matrix.
+        program.setInt("uInputTransferId", 2)
+        program.setMat3("uInputToWorkingMatrix", ColorSpaceManager.MATRIX_IDENTITY)
+        program.setVec4("uSourceCropUv", 0f, 0f, 1f, 1f)
+
+        drawQuad(fboQuadBuffer)
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun executeFusedPointPass(
+        program: GlShaderProgram,
+        inputTextureId: Int,
+        target: GlFramebufferTarget,
+        nodes: List<CompiledGpuNode>,
+        startIndex: Int,
+        endExclusive: Int
+    ) {
+        if (inputTextureId == 0) return
+        val count = (endExclusive - startIndex).coerceIn(1, StudioFastShaders.MAX_FUSED_OPS)
+        var wheelNode: CompiledGpuNode? = null
+        for (i in 0 until count) {
+            val node = nodes[startIndex + i]
+            fusedOpKinds[i] = node.shaderKindId
+            fusedOpOpacities[i] = node.opacity
+            val base = i * 4
+            fusedOpParams0[base] = node.p0
+            fusedOpParams0[base + 1] = node.p1
+            fusedOpParams0[base + 2] = node.p2
+            fusedOpParams0[base + 3] = node.p3
+            fusedOpParams1[base] = node.p4
+            fusedOpParams1[base + 1] = node.p5
+            fusedOpParams1[base + 2] = node.p6
+            fusedOpParams1[base + 3] = node.p7
+            if (node.shaderKindId == EditGraphGpuBridge.SHADER_KIND_COLOR_GRADE) {
+                wheelNode = node
+            }
+        }
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fboId)
+        GLES30.glViewport(0, 0, target.width, target.height)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+
+        program.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTextureId)
+        program.setInt("uInputTex", 0)
+        program.setInt("uOpCount", count)
+        program.setIntArray("uOpKinds", fusedOpKinds, count)
+        program.setFloatArray("uOpOpacities", fusedOpOpacities, count)
+        program.setVec4Array("uOpParams0", fusedOpParams0, count)
+        program.setVec4Array("uOpParams1", fusedOpParams1, count)
+        val wheels = wheelNode?.colorWheels
+        if (wheels != null) {
+            val s = wheels.shadowsRgba
+            val m = wheels.midtonesRgba
+            val h = wheels.highlightsRgba
+            program.setVec4("uWheelShadows", s[0], s[1], s[2], s[3])
+            program.setVec4("uWheelMidtones", m[0], m[1], m[2], m[3])
+            program.setVec4("uWheelHighlights", h[0], h[1], h[2], h[3])
+        } else {
+            program.setVec4("uWheelShadows", 0f, 0f, 0f, 0f)
+            program.setVec4("uWheelMidtones", 0f, 0f, 0f, 0f)
+            program.setVec4("uWheelHighlights", 0f, 0f, 0f, 0f)
+        }
+        program.setVec4("uTileUvWindow", 0f, 0f, 1f, 1f)
+        program.setFloat("uFullImageAspect", target.width.toFloat() / target.height.coerceAtLeast(1).toFloat())
 
         drawQuad(fboQuadBuffer)
 
@@ -1143,7 +1434,43 @@ class PixelEdgeGlRenderer(
     internal companion object {
         const val TAG = "PixelEdgeGlRenderer"
         const val SCENE_FBO_KEY = "studio_scene_linear"
+        const val INTERACTIVE_SCENE_FBO_KEY = "studio_scene_interactive"
+        const val INTERACTIVE_PING_A_KEY = "studio_interactive_ping_a"
+        const val INTERACTIVE_PING_B_KEY = "studio_interactive_ping_b"
+        const val INTERACTIVE_MAX_EDGE_PX = 1080
+        const val INTERACTIVE_MAX_ZOOM_SCALE = 1.25f
+        const val RAPID_EDIT_WINDOW_MS = 220L
+        const val SETTLE_REFINE_DELAY_MS = 180L
         const val TELEMETRY_HUD_INTERVAL_NS = 250_000_000L
+
+        fun computeInteractiveDimensions(
+            sourceWidth: Int,
+            sourceHeight: Int,
+            maxEdgePx: Int = INTERACTIVE_MAX_EDGE_PX
+        ): Pair<Int, Int> {
+            val w = sourceWidth.coerceAtLeast(1)
+            val h = sourceHeight.coerceAtLeast(1)
+            val cap = maxEdgePx.coerceAtLeast(256)
+            val longEdge = maxOf(w, h)
+            if (longEdge <= cap) return w to h
+            val scale = cap.toFloat() / longEdge.toFloat()
+            return (w * scale).toInt().coerceAtLeast(1) to (h * scale).toInt().coerceAtLeast(1)
+        }
+
+        fun isFusablePointOp(node: CompiledGpuNode): Boolean {
+            if (node.blendModeId != 0) return false
+            if (node.mask.hasMaskStack || node.mask.maskType != 0) return false
+            val lm = node.layerMask
+            if (lm != null && (lm.hasMaskStack || lm.maskType != 0)) return false
+            return when (node.shaderKindId) {
+                EditGraphGpuBridge.SHADER_KIND_EXPOSURE_TONE,
+                EditGraphGpuBridge.SHADER_KIND_WHITE_BALANCE,
+                EditGraphGpuBridge.SHADER_KIND_COLOR_GRADE,
+                EditGraphGpuBridge.SHADER_KIND_COLOUR,
+                EditGraphGpuBridge.SHADER_KIND_VIGNETTE -> true
+                else -> false
+            }
+        }
 
         fun shouldReuploadSource(
             targetVersion: Long,

@@ -45,6 +45,18 @@ class GlShaderProgram private constructor(
         if (loc >= 0) GLES30.glUniform4f(loc, x, y, z, w)
     }
 
+    fun setIntArray(name: String, values: IntArray, count: Int) {
+        if (count <= 0) return
+        val loc = getUniformLocation(name)
+        if (loc >= 0) GLES30.glUniform1iv(loc, count, values, 0)
+    }
+
+    fun setFloatArray(name: String, values: FloatArray, count: Int) {
+        if (count <= 0) return
+        val loc = getUniformLocation(name)
+        if (loc >= 0) GLES30.glUniform1fv(loc, count, values, 0)
+    }
+
     fun setVec4Array(name: String, values: FloatArray, vec4Count: Int) {
         if (vec4Count <= 0) return
         val loc = getUniformLocation(name)
