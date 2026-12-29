@@ -5,7 +5,8 @@ import android.util.Log
 
 enum class RenderTargetPrecision(val label: String) {
     RGBA16F_LINEAR("16-bit FP16 Linear"),
-    RGBA8_FALLBACK("8-bit RGBA8 Fallback")
+    RGBA8_FALLBACK("8-bit RGBA8 Fallback"),
+    R8_MASK("8-bit R8 Mask")
 }
 
 data class GlFramebufferTarget(
@@ -17,7 +18,11 @@ data class GlFramebufferTarget(
 ) {
     val estimatedBytes: Long
         get() {
-            val bytesPerPixel = if (precision == RenderTargetPrecision.RGBA16F_LINEAR) 8L else 4L
+            val bytesPerPixel = when (precision) {
+                RenderTargetPrecision.RGBA16F_LINEAR -> 8L
+                RenderTargetPrecision.RGBA8_FALLBACK -> 4L
+                RenderTargetPrecision.R8_MASK -> 1L
+            }
             return width.toLong().coerceAtLeast(1L) * height.toLong().coerceAtLeast(1L) * bytesPerPixel
         }
 }
@@ -78,13 +83,23 @@ class GlFramebufferPool(
         width: Int,
         height: Int,
         preferHalfFloat16Bit: Boolean,
-        protectedKeys: Set<String> = emptySet()
+        protectedKeys: Set<String> = emptySet(),
+        preferredPrecision: RenderTargetPrecision? = null
     ): GlFramebufferTarget? {
         val safeW = width.coerceAtLeast(1)
         val safeH = height.coerceAtLeast(1)
 
+        val incomingPrecision = preferredPrecision ?: if (preferHalfFloat16Bit) {
+            RenderTargetPrecision.RGBA16F_LINEAR
+        } else {
+            RenderTargetPrecision.RGBA8_FALLBACK
+        }
         val existing = pool[key]
-        if (existing != null && existing.width == safeW && existing.height == safeH) {
+        if (existing != null &&
+            existing.width == safeW &&
+            existing.height == safeH &&
+            (preferredPrecision == null || existing.precision == incomingPrecision || existing.precision == RenderTargetPrecision.RGBA8_FALLBACK)
+        ) {
             return existing
         }
         if (existing != null) {
@@ -92,12 +107,11 @@ class GlFramebufferPool(
             deleteTarget(existing)
         }
 
-        val incomingPrecision = if (preferHalfFloat16Bit) {
-            RenderTargetPrecision.RGBA16F_LINEAR
-        } else {
-            RenderTargetPrecision.RGBA8_FALLBACK
+        val bpp = when (incomingPrecision) {
+            RenderTargetPrecision.RGBA16F_LINEAR -> 8L
+            RenderTargetPrecision.RGBA8_FALLBACK -> 4L
+            RenderTargetPrecision.R8_MASK -> 1L
         }
-        val bpp = if (incomingPrecision == RenderTargetPrecision.RGBA16F_LINEAR) 8L else 4L
         val incomingBytes = safeW.toLong() * safeH.toLong() * bpp
 
         val recycled = trimToCapacity(
@@ -109,11 +123,15 @@ class GlFramebufferPool(
             recyclePrecision = incomingPrecision
         )
 
-        val created = recycled ?: if (preferHalfFloat16Bit) {
-            createTarget(safeW, safeH, RenderTargetPrecision.RGBA16F_LINEAR)
-                ?: createTarget(safeW, safeH, RenderTargetPrecision.RGBA8_FALLBACK)
-        } else {
-            createTarget(safeW, safeH, RenderTargetPrecision.RGBA8_FALLBACK)
+        val created = recycled ?: when (incomingPrecision) {
+            RenderTargetPrecision.R8_MASK ->
+                createTarget(safeW, safeH, RenderTargetPrecision.R8_MASK)
+                    ?: createTarget(safeW, safeH, RenderTargetPrecision.RGBA8_FALLBACK)
+            RenderTargetPrecision.RGBA16F_LINEAR ->
+                createTarget(safeW, safeH, RenderTargetPrecision.RGBA16F_LINEAR)
+                    ?: createTarget(safeW, safeH, RenderTargetPrecision.RGBA8_FALLBACK)
+            RenderTargetPrecision.RGBA8_FALLBACK ->
+                createTarget(safeW, safeH, RenderTargetPrecision.RGBA8_FALLBACK)
         }
 
         if (created != null) {
@@ -225,15 +243,18 @@ class GlFramebufferPool(
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
-        val internalFormat = if (precision == RenderTargetPrecision.RGBA16F_LINEAR) {
-            GLES30.GL_RGBA16F
-        } else {
-            GLES30.GL_RGBA8
+        val internalFormat = when (precision) {
+            RenderTargetPrecision.RGBA16F_LINEAR -> GLES30.GL_RGBA16F
+            RenderTargetPrecision.RGBA8_FALLBACK -> GLES30.GL_RGBA8
+            RenderTargetPrecision.R8_MASK -> GLES30.GL_R8
         }
-        val pixelType = if (precision == RenderTargetPrecision.RGBA16F_LINEAR) {
-            GLES30.GL_HALF_FLOAT
-        } else {
-            GLES30.GL_UNSIGNED_BYTE
+        val uploadFormat = when (precision) {
+            RenderTargetPrecision.R8_MASK -> GLES30.GL_RED
+            else -> GLES30.GL_RGBA
+        }
+        val pixelType = when (precision) {
+            RenderTargetPrecision.RGBA16F_LINEAR -> GLES30.GL_HALF_FLOAT
+            else -> GLES30.GL_UNSIGNED_BYTE
         }
 
         GLES30.glTexImage2D(
@@ -243,7 +264,7 @@ class GlFramebufferPool(
             width,
             height,
             0,
-            GLES30.GL_RGBA,
+            uploadFormat,
             pixelType,
             null
         )

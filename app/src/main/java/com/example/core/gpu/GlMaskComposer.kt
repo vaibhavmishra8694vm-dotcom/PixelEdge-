@@ -174,6 +174,7 @@ internal class GlMaskComposer(
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
+            preferredPrecision = RenderTargetPrecision.R8_MASK,
             protectedKeys = setOf(KEY_SCRATCH_A, KEY_SCRATCH_B, effKey, layerKey, nodeKey)
         ) ?: return nodeTarget
 
@@ -263,6 +264,7 @@ internal class GlMaskComposer(
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
+            preferredPrecision = RenderTargetPrecision.R8_MASK,
             protectedKeys = scratchProtected
         ) ?: return null
         val pingB = maskFboPool.acquireOrCreate(
@@ -270,6 +272,7 @@ internal class GlMaskComposer(
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
+            preferredPrecision = RenderTargetPrecision.R8_MASK,
             protectedKeys = scratchProtected
         ) ?: return null
 
@@ -435,6 +438,7 @@ internal class GlMaskComposer(
             width = w,
             height = h,
             preferHalfFloat16Bit = preferHalfFloat,
+            preferredPrecision = RenderTargetPrecision.R8_MASK,
             protectedKeys = extraProtectedKeys + setOf(KEY_SCRATCH_A, KEY_SCRATCH_B, finalKey)
         ) ?: return readFbo
 

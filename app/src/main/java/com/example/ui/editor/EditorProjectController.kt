@@ -353,14 +353,17 @@ internal class EditorProjectController(
         autoSaveJob?.cancel()
         val ready = uiState.value.canvasState as? EditorCanvasState.Ready ?: return
         hasPendingAutoSave = true
-        uiState.update { it.copy(draftSaveStatus = DraftAutoSaveStatus.PENDING) }
+        if (uiState.value.draftSaveStatus != DraftAutoSaveStatus.PENDING) {
+            uiState.update { it.copy(draftSaveStatus = DraftAutoSaveStatus.PENDING) }
+        }
         val uri = photoUriProvider()
-        val saveToken = draftSaveGen.advanceTo(
-            projectDraftRepository.mintDraftToken(uri, minToken = draftSaveGen.current())
-        )
+        val pendingGen = draftSaveGen.advance()
         autoSaveJob = scope.launch {
             delay(AUTO_SAVE_DEBOUNCE_MS)
-            if (!draftSaveGen.isCurrent(saveToken)) return@launch
+            if (!draftSaveGen.isCurrent(pendingGen)) return@launch
+            val saveToken = draftSaveGen.advanceTo(
+                projectDraftRepository.mintDraftToken(uri, minToken = pendingGen)
+            )
             persistDraftToRoom(ready, graph, saveToken, uri)
         }
     }

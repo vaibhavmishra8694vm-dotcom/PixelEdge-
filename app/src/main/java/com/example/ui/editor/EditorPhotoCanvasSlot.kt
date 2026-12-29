@@ -390,11 +390,14 @@ internal fun EditorPhotoCanvasSlot(
                         onTelemetryChanged = viewModel::onGpuTelemetryUpdated,
                         linearRgba16F = if (effectiveGlBitmap === state.bitmap) state.linearRgba16F else null,
                         showTelemetryHud = uiState.showTelemetryHud,
+                        isInteracting = uiState.gestureOverlay.isDragging,
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    val cropNode = currentGraph.nodes.firstOrNull {
-                        it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled
+                    val cropNode = remember(currentGraph) {
+                        currentGraph.nodes.firstOrNull {
+                            it.kind == EditNodeKind.CROP_TRANSFORM && it.isEnabled
+                        }
                     }
                     val displayedAspect = remember(cropNode, state.bitmap.width, state.bitmap.height) {
                         if (cropNode != null) {
@@ -415,8 +418,10 @@ internal fun EditorPhotoCanvasSlot(
                         }
                     }
 
-                    val frameNode = currentGraph.nodes.firstOrNull {
-                        it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled
+                    val frameNode = remember(currentGraph) {
+                        currentGraph.nodes.firstOrNull {
+                            it.kind == EditNodeKind.FRAME_BORDER && it.isEnabled
+                        }
                     }
                     val activeFrameParams = remember(frameNode) {
                         if (frameNode != null && frameNode.clampedOpacity > 0.001f) {
@@ -437,8 +442,10 @@ internal fun EditorPhotoCanvasSlot(
                         )
                     }
 
-                    val textNode = currentGraph.nodes.firstOrNull {
-                        it.kind == EditNodeKind.TEXT_OVERLAY && it.isEnabled
+                    val textNode = remember(currentGraph) {
+                        currentGraph.nodes.firstOrNull {
+                            it.kind == EditNodeKind.TEXT_OVERLAY && it.isEnabled
+                        }
                     }
                     val activeTextItems = remember(textNode) {
                         TextOverlayCodec.itemsFromNode(textNode)
