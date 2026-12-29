@@ -504,6 +504,8 @@ fun EditorScreen(
                         activeParams = activeParams,
                         onSelectParamIndex = viewModel::selectParameterIndex,
                         onDragSessionBoundary = viewModel::endParameterDragSession,
+                        onDragStart = viewModel::beginParameterDragSession,
+                        onDragEnd = viewModel::endParameterDragSession,
                         onParamValueChange = viewModel::applyActiveParameterValue,
                         onResetParam = viewModel::resetActiveParameter,
                         isPanelExpanded = isToolPanelExpanded,

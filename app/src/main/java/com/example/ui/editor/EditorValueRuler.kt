@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -198,6 +199,18 @@ fun EditorParameterRow(
     }
 
     val changedLabel = stringResource(R.string.editor_param_changed_desc)
+    val changedFlags = remember(selectedNode, params, selectedCurveChannel, selectedSelectivePointIndex) {
+        BooleanArray(params.size) { index ->
+            val spec = params[index]
+            val value = EditorGestureEngine.readParamValue(
+                node = selectedNode,
+                spec = spec,
+                curveChannel = selectedCurveChannel,
+                selectivePointIndex = selectedSelectivePointIndex
+            )
+            !EditorGestureEngine.isNearDefault(spec, value)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -215,13 +228,7 @@ fun EditorParameterRow(
         ) {
             itemsIndexed(params, key = { idx, spec -> "${selectedNode.id.value}_${idx}_${spec.key}" }) { index, spec ->
                 val isSelected = index == safeIndex
-                val value = EditorGestureEngine.readParamValue(
-                    node = selectedNode,
-                    spec = spec,
-                    curveChannel = selectedCurveChannel,
-                    selectivePointIndex = selectedSelectivePointIndex
-                )
-                val isChanged = !EditorGestureEngine.isNearDefault(spec, value)
+                val isChanged = changedFlags.getOrElse(index) { false }
                 val chipDesc = if (isChanged) {
                     "${spec.label}, $changedLabel"
                 } else {
@@ -332,7 +339,31 @@ fun EditorValueRuler(
 
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var dragAccumulator by remember(spec.key) { mutableFloatStateOf(clampedValue) }
+    var liveDragValue by remember(spec.key) { mutableFloatStateOf(clampedValue) }
     var isDraggingRuler by remember { mutableStateOf(false) }
+    val pendingDispatch = remember(spec.key) { floatArrayOf(Float.NaN) }
+    val lastDispatched = remember(spec.key) { floatArrayOf(clampedValue) }
+
+    val displayValue = if (isDraggingRuler) liveDragValue else clampedValue
+    val displayFormatted = if (isDraggingRuler) {
+        EditorGestureEngine.formatParamValue(spec, liveDragValue)
+    } else {
+        formattedValue
+    }
+
+    LaunchedEffect(isDraggingRuler) {
+        if (!isDraggingRuler) return@LaunchedEffect
+        while (isDraggingRuler) {
+            withFrameNanos {
+                val pending = pendingDispatch[0]
+                if (!pending.isNaN()) {
+                    pendingDispatch[0] = Float.NaN
+                    lastDispatched[0] = pending
+                    latestOnValueChange(pending)
+                }
+            }
+        }
+    }
 
     val resetDesc = stringResource(R.string.editor_tool_reset_param, spec.label)
     val rulerDesc = stringResource(R.string.editor_value_ruler_desc, spec.label)
@@ -341,6 +372,27 @@ fun EditorValueRuler(
     val trackSpanPx = remember(trackWidthPx, density) {
         val minSpan = with(density) { 240.dp.toPx() }
         maxOf(trackWidthPx * 0.78f, minSpan)
+    }
+
+    // Pre-compute tick geometry in pixels so Canvas draw never runs dp.toPx() inside the 41-tick loop.
+    val rulerMetrics = remember(density) {
+        with(density) {
+            object {
+                val fillOffsetY = 8.dp.toPx()
+                val fillStroke = 3.dp.toPx()
+                val zeroTickHeight = 22.dp.toPx()
+                val majorTickHeight = 15.dp.toPx()
+                val minorTickHeight = 8.dp.toPx()
+                val zeroTickStroke = 2.4.dp.toPx()
+                val majorTickStroke = 1.5.dp.toPx()
+                val minorTickStroke = 1.dp.toPx()
+                val zeroDotRadius = 2.6.dp.toPx()
+                val zeroDotOffset = 5.dp.toPx()
+                val needleTop = 6.dp.toPx()
+                val needleBottomOffset = 10.dp.toPx()
+                val needleStroke = 2.5.dp.toPx()
+            }
+        }
     }
 
     Column(
@@ -400,9 +452,13 @@ fun EditorValueRuler(
                         .testTag("editor_tool_param_value_reset")
                 ) {
                     Text(
-                        text = formattedValue,
+                        text = displayFormatted,
                         style = MonoBadgeStyle,
-                        color = if (isChanged) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        color = if (isChanged || isDraggingRuler && !EditorGestureEngine.isNearDefault(spec, liveDragValue)) {
+                            colorScheme.primary
+                        } else {
+                            colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -429,7 +485,15 @@ fun EditorValueRuler(
         val activeNeedleColor = colorScheme.primary
         val zeroMarkerColor = colorScheme.onSurface
         val zeroFillColor = colorScheme.primary.copy(alpha = 0.55f)
-        val fadeEdgeColor = colorScheme.surfaceContainerLowest
+
+        fun flushPendingDispatch() {
+            val pending = pendingDispatch[0]
+            if (!pending.isNaN()) {
+                pendingDispatch[0] = Float.NaN
+                lastDispatched[0] = pending
+                latestOnValueChange(pending)
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -439,9 +503,9 @@ fun EditorValueRuler(
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .semantics {
                     contentDescription = rulerDesc
-                    stateDescription = formattedValue
+                    stateDescription = displayFormatted
                     progressBarRangeInfo = ProgressBarRangeInfo(
-                        current = clampedValue,
+                        current = displayValue,
                         range = spec.min..spec.max
                     )
                     setProgress(label = rulerDesc) { target ->
@@ -455,18 +519,24 @@ fun EditorValueRuler(
                 .pointerInput(spec.key, trackSpanPx) {
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            val startVal = latestValue
+                            dragAccumulator = startVal
+                            liveDragValue = startVal
+                            lastDispatched[0] = startVal
+                            pendingDispatch[0] = Float.NaN
                             isDraggingRuler = true
-                            dragAccumulator = latestValue
                             latestOnDragStart()
                         },
                         onDragEnd = {
                             if (isDraggingRuler) {
+                                flushPendingDispatch()
                                 isDraggingRuler = false
                                 latestOnDragEnd()
                             }
                         },
                         onDragCancel = {
                             if (isDraggingRuler) {
+                                flushPendingDispatch()
                                 isDraggingRuler = false
                                 latestOnDragEnd()
                             }
@@ -483,14 +553,18 @@ fun EditorValueRuler(
                             )
                             dragAccumulator = rawNext
                             val snapped = EditorValueRulerMath.snapToZeroIfClose(
-                                previousValue = latestValue,
+                                previousValue = liveDragValue,
                                 nextValue = rawNext,
                                 spec = activeSpec
                             )
                             if (snapped.crossedOrSnappedZero) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            latestOnValueChange(snapped.value)
+                            liveDragValue = snapped.value
+                            val eps = (activeSpec.max - activeSpec.min) * 0.0002f
+                            if (abs(snapped.value - lastDispatched[0]) > eps || snapped.crossedOrSnappedZero) {
+                                pendingDispatch[0] = snapped.value
+                            }
                         }
                     )
                 }
@@ -502,7 +576,7 @@ fun EditorValueRuler(
                 val height = size.height
                 val centerX = width * 0.5f
                 val baselineY = height * 0.72f
-                val normalized = EditorValueRulerMath.normalizedPosition(spec, clampedValue)
+                val normalized = EditorValueRulerMath.normalizedPosition(spec, displayValue)
                 val zeroNormalized = if (isBipolar) {
                     EditorValueRulerMath.normalizedPosition(spec, 0f)
                 } else {
@@ -514,9 +588,9 @@ fun EditorValueRuler(
                 if (abs(startOffsetX - centerX) > 1f) {
                     drawLine(
                         color = zeroFillColor,
-                        start = Offset(startOffsetX.coerceIn(0f, width), baselineY + 8.dp.toPx()),
-                        end = Offset(centerX, baselineY + 8.dp.toPx()),
-                        strokeWidth = 3.dp.toPx(),
+                        start = Offset(startOffsetX.coerceIn(0f, width), baselineY + rulerMetrics.fillOffsetY),
+                        end = Offset(centerX, baselineY + rulerMetrics.fillOffsetY),
+                        strokeWidth = rulerMetrics.fillStroke,
                         cap = StrokeCap.Round
                     )
                 }
@@ -524,29 +598,30 @@ fun EditorValueRuler(
                 // Fine tick marks scrolling under the fixed center needle.
                 val tickCount = EditorValueRulerMath.MINOR_TICK_COUNT
                 val zeroTickIndex = (zeroNormalized * tickCount).roundToInt()
+                val invHalfWidth = 1f / (width * 0.52f).coerceAtLeast(1f)
                 for (i in 0..tickCount) {
                     val t = i.toFloat() / tickCount.toFloat()
                     val x = centerX + (t - normalized) * trackSpanPx
                     if (x < -4f || x > width + 4f) continue
 
-                    val distanceFade = (1f - (abs(x - centerX) / (width * 0.52f))).coerceIn(0.18f, 1f)
+                    val distanceFade = (1f - (abs(x - centerX) * invHalfWidth)).coerceIn(0.18f, 1f)
                     val isZeroTick = isBipolar && i == zeroTickIndex
                     val isMajorTick = i % EditorValueRulerMath.MAJOR_TICK_INTERVAL == 0
 
                     val tickHeight = when {
-                        isZeroTick -> 22.dp.toPx()
-                        isMajorTick -> 15.dp.toPx()
-                        else -> 8.dp.toPx()
+                        isZeroTick -> rulerMetrics.zeroTickHeight
+                        isMajorTick -> rulerMetrics.majorTickHeight
+                        else -> rulerMetrics.minorTickHeight
                     }
                     val tickStroke = when {
-                        isZeroTick -> 2.4.dp.toPx()
-                        isMajorTick -> 1.5.dp.toPx()
-                        else -> 1.dp.toPx()
+                        isZeroTick -> rulerMetrics.zeroTickStroke
+                        isMajorTick -> rulerMetrics.majorTickStroke
+                        else -> rulerMetrics.minorTickStroke
                     }
                     val tickColor = when {
-                        isZeroTick -> zeroMarkerColor.copy(alpha = distanceFade)
-                        isMajorTick -> majorTickColor.copy(alpha = distanceFade)
-                        else -> minorTickColor.copy(alpha = distanceFade)
+                        isZeroTick -> zeroMarkerColor
+                        isMajorTick -> majorTickColor
+                        else -> minorTickColor
                     }
 
                     drawLine(
@@ -554,13 +629,15 @@ fun EditorValueRuler(
                         start = Offset(x, baselineY - tickHeight),
                         end = Offset(x, baselineY),
                         strokeWidth = tickStroke,
+                        alpha = distanceFade,
                         cap = StrokeCap.Round
                     )
                     if (isZeroTick) {
                         drawCircle(
-                            color = zeroMarkerColor.copy(alpha = distanceFade),
-                            radius = 2.6.dp.toPx(),
-                            center = Offset(x, baselineY - tickHeight - 5.dp.toPx())
+                            color = zeroMarkerColor,
+                            radius = rulerMetrics.zeroDotRadius,
+                            center = Offset(x, baselineY - tickHeight - rulerMetrics.zeroDotOffset),
+                            alpha = distanceFade
                         )
                     }
                 }
@@ -568,9 +645,9 @@ fun EditorValueRuler(
                 // Fixed center indicator needle.
                 drawLine(
                     color = activeNeedleColor,
-                    start = Offset(centerX, 6.dp.toPx()),
-                    end = Offset(centerX, baselineY + 10.dp.toPx()),
-                    strokeWidth = 2.5.dp.toPx(),
+                    start = Offset(centerX, rulerMetrics.needleTop),
+                    end = Offset(centerX, baselineY + rulerMetrics.needleBottomOffset),
+                    strokeWidth = rulerMetrics.needleStroke,
                     cap = StrokeCap.Round
                 )
             }

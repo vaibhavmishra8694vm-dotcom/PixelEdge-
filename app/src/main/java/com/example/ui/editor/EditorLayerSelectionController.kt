@@ -241,18 +241,60 @@ internal class EditorLayerSelectionController(
         uiState.update { it.copy(showCurveMiniGraph = next) }
     }
 
-    fun applyActiveParameterValue(value: Float) {
-        val state = uiState.value
-        val graph = state.historyState.currentGraph
-        val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
-        val params = EditorGestureEngine.paramsForNode(
+    private data class ParamCacheKey(
+        val nodeId: EditNodeId,
+        val nodeKind: EditNodeKind,
+        val activeToolId: StudioToolId?,
+        val curveChannel: CurveChannel,
+        val wheelZone: ColorWheelZone,
+        val hslBand: HslBand,
+        val selectivePointIndex: Int
+    )
+
+    private var cachedParamKey: ParamCacheKey? = null
+    private var cachedParams: List<AdjustableParamSpec> = emptyList()
+
+    private fun resolveParamsCached(state: EditorUiState, node: com.example.core.graph.EditNode): List<AdjustableParamSpec> {
+        if (node.kind == EditNodeKind.CURVE || node.kind == EditNodeKind.SELECTIVE_POINTS) {
+            return EditorGestureEngine.paramsForNode(
+                node = node,
+                curveChannel = state.selectedCurveChannel,
+                wheelZone = state.selectedColorWheelZone,
+                hslBand = state.selectedHslBand,
+                selectivePointIndex = state.selectedSelectivePointIndex,
+                activeToolId = state.activeToolId
+            )
+        }
+        val key = ParamCacheKey(
+            nodeId = node.id,
+            nodeKind = node.kind,
+            activeToolId = state.activeToolId,
+            curveChannel = state.selectedCurveChannel,
+            wheelZone = state.selectedColorWheelZone,
+            hslBand = state.selectedHslBand,
+            selectivePointIndex = state.selectedSelectivePointIndex
+        )
+        if (cachedParamKey == key && cachedParams.isNotEmpty()) {
+            return cachedParams
+        }
+        return EditorGestureEngine.paramsForNode(
             node = node,
             curveChannel = state.selectedCurveChannel,
             wheelZone = state.selectedColorWheelZone,
             hslBand = state.selectedHslBand,
             selectivePointIndex = state.selectedSelectivePointIndex,
             activeToolId = state.activeToolId
-        )
+        ).also {
+            cachedParamKey = key
+            cachedParams = it
+        }
+    }
+
+    fun applyActiveParameterValue(value: Float) {
+        val state = uiState.value
+        val graph = state.historyState.currentGraph
+        val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
+        val params = resolveParamsCached(state, node)
         val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
         val nextGraph = EditorGraphMutations.applyParamValue(
             graph = graph,
@@ -262,6 +304,7 @@ internal class EditorLayerSelectionController(
             value = value,
             selectivePointIndex = state.selectedSelectivePointIndex
         )
+        if (nextGraph === graph || nextGraph == graph) return
         historyManager.commit(nextGraph, actionLabel = "${node.label}: ${spec.label}", coalesceSameAction = true)
         syncHistoryToUiState(true)
     }
@@ -270,14 +313,7 @@ internal class EditorLayerSelectionController(
         val state = uiState.value
         val graph = state.historyState.currentGraph
         val node = graph.findNode(state.selectedNodeId ?: EditNodeId("")) ?: graph.nodes.firstOrNull() ?: return
-        val params = EditorGestureEngine.paramsForNode(
-            node = node,
-            curveChannel = state.selectedCurveChannel,
-            wheelZone = state.selectedColorWheelZone,
-            hslBand = state.selectedHslBand,
-            selectivePointIndex = state.selectedSelectivePointIndex,
-            activeToolId = state.activeToolId
-        )
+        val params = resolveParamsCached(state, node)
         val spec = params.getOrNull(state.selectedParamIndex.coerceIn(0, params.lastIndex)) ?: return
         val nextGraph = EditorGraphMutations.applyParamValue(
             graph = graph,
@@ -292,8 +328,22 @@ internal class EditorLayerSelectionController(
         uiState.update { it.copy(gestureOverlay = it.gestureOverlay.copy(showParamHud = true)) }
     }
 
+    fun beginParameterDragSession() {
+        historyManager.endCoalesceSession()
+        if (!uiState.value.gestureOverlay.isDragging) {
+            uiState.update {
+                it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = true))
+            }
+        }
+    }
+
     fun endParameterDragSession() {
         historyManager.endCoalesceSession()
+        if (uiState.value.gestureOverlay.isDragging) {
+            uiState.update {
+                it.copy(gestureOverlay = it.gestureOverlay.copy(isDragging = false))
+            }
+        }
         val hState = historyManager.state()
         stateStore.saveGraphAndCompare(hState.currentGraph, hState.showBeforeOriginal)
     }

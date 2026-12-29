@@ -242,23 +242,39 @@ ${StudioSelectiveShaders.SELECTIVE_UNIFORMS_GLSL}
         }
 
         vec3 applyExposureTone(vec3 rgb, vec4 p, vec4 p2) {
-            vec3 outRgb = max(rgb, vec3(0.0)) * exp2(p.x);
-            float contrastPow = pow(2.0, p.y * 0.85);
-            vec3 pivot = vec3(0.18);
-            vec3 safePos = max(outRgb, vec3(0.00001));
-            outRgb = pivot * pow(safePos / pivot, vec3(contrastPow));
-
-            float lum = max(luma(outRgb), 0.0);
-            float shadowMask = 1.0 - smoothstep(0.02, 0.35, lum);
-            float highlightMask = smoothstep(0.35, 1.35, lum);
-            outRgb = outRgb * exp2(p.w * 1.35 * shadowMask) * exp2(p.z * 1.15 * highlightMask);
-
-            float whiteMask = smoothstep(0.45, 1.15, max(luma(outRgb), 0.0));
-            outRgb = outRgb * exp2(p2.x * 0.95 * whiteMask);
-
-            float blackLift = p2.y * 0.045;
-            float toeMask = 1.0 - smoothstep(0.0, 0.28, max(luma(outRgb), 0.0));
-            return max(outRgb + vec3(blackLift * toeMask), vec3(0.0));
+            vec3 outRgb = max(rgb, vec3(0.0));
+            if (abs(p.x) > 0.0005) {
+                outRgb *= exp2(p.x);
+            }
+            if (abs(p.y) > 0.0005) {
+                float contrastPow = pow(2.0, p.y * 0.85);
+                vec3 pivot = vec3(0.18);
+                vec3 safePos = max(outRgb, vec3(0.00001));
+                outRgb = pivot * pow(safePos / pivot, vec3(contrastPow));
+            }
+            if (abs(p.w) > 0.0005 || abs(p.z) > 0.0005) {
+                float lum = max(luma(outRgb), 0.0);
+                float gain = 1.0;
+                if (abs(p.w) > 0.0005) {
+                    float shadowMask = 1.0 - smoothstep(0.02, 0.35, lum);
+                    gain *= exp2(p.w * 1.35 * shadowMask);
+                }
+                if (abs(p.z) > 0.0005) {
+                    float highlightMask = smoothstep(0.35, 1.35, lum);
+                    gain *= exp2(p.z * 1.15 * highlightMask);
+                }
+                outRgb *= gain;
+            }
+            if (abs(p2.x) > 0.0005) {
+                float whiteMask = smoothstep(0.45, 1.15, max(luma(outRgb), 0.0));
+                outRgb *= exp2(p2.x * 0.95 * whiteMask);
+            }
+            if (abs(p2.y) > 0.0005) {
+                float blackLift = p2.y * 0.045;
+                float toeMask = 1.0 - smoothstep(0.0, 0.28, max(luma(outRgb), 0.0));
+                outRgb = max(outRgb + vec3(blackLift * toeMask), vec3(0.0));
+            }
+            return outRgb;
         }
 
         vec3 applyCurveLevels(vec3 rgb) {

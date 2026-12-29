@@ -32,42 +32,57 @@ internal object EditorHistorySync {
             }
             val validSelected = state.selectedNodeId?.takeIf { hState.currentGraph.findNode(it) != null }
                 ?: hState.currentGraph.nodes.firstOrNull()?.id
-            val selectiveCount = hState.currentGraph.nodes
-                .firstOrNull { it.kind == EditNodeKind.SELECTIVE_POINTS }
-                ?.let { SelectivePointsNodeParams.fromNode(it).points.size }
-                ?: 0
-            val validSelectiveIdx = when {
-                selectiveCount <= 0 -> -1
-                state.selectedSelectivePointIndex in 0 until selectiveCount -> state.selectedSelectivePointIndex
-                else -> selectiveCount - 1
+            val selectedKind = validSelected?.let { hState.currentGraph.findNode(it)?.kind }
+            val validSelectiveIdx = if (isDragging && selectedKind != EditNodeKind.SELECTIVE_POINTS) {
+                state.selectedSelectivePointIndex
+            } else {
+                val selectiveCount = hState.currentGraph.nodes
+                    .firstOrNull { it.kind == EditNodeKind.SELECTIVE_POINTS }
+                    ?.let { SelectivePointsNodeParams.fromNode(it).points.size }
+                    ?: 0
+                when {
+                    selectiveCount <= 0 -> -1
+                    state.selectedSelectivePointIndex in 0 until selectiveCount -> state.selectedSelectivePointIndex
+                    else -> selectiveCount - 1
+                }
             }
-            val validParamIdx = stateStore.clampParamIndex(
-                graph = hState.currentGraph,
-                nodeId = validSelected,
-                curveChannel = state.selectedCurveChannel,
-                wheelZone = state.selectedColorWheelZone,
-                hslBand = state.selectedHslBand,
-                selectivePointIndex = validSelectiveIdx,
-                activeToolId = state.activeToolId,
-                requestedIndex = state.selectedParamIndex
-            )
-            val healStrokeCount = hState.currentGraph.nodes
-                .firstOrNull { it.kind == EditNodeKind.HEAL_RETOUCH }
-                ?.let { HealingNodeParams.fromNode(it).strokes.size }
-                ?: 0
-            val validHealIdx = when {
-                healStrokeCount <= 0 -> -1
-                state.selectedHealStrokeIndex in 0 until healStrokeCount -> state.selectedHealStrokeIndex
-                else -> healStrokeCount - 1
+            val validParamIdx = if (isDragging &&
+                validSelected == state.selectedNodeId &&
+                state.selectedParamIndex >= 0
+            ) {
+                state.selectedParamIndex
+            } else {
+                stateStore.clampParamIndex(
+                    graph = hState.currentGraph,
+                    nodeId = validSelected,
+                    curveChannel = state.selectedCurveChannel,
+                    wheelZone = state.selectedColorWheelZone,
+                    hslBand = state.selectedHslBand,
+                    selectivePointIndex = validSelectiveIdx,
+                    activeToolId = state.activeToolId,
+                    requestedIndex = state.selectedParamIndex
+                )
+            }
+            val validHealIdx = if (isDragging && selectedKind != EditNodeKind.HEAL_RETOUCH) {
+                state.selectedHealStrokeIndex
+            } else {
+                val healStrokeCount = hState.currentGraph.nodes
+                    .firstOrNull { it.kind == EditNodeKind.HEAL_RETOUCH }
+                    ?.let { HealingNodeParams.fromNode(it).strokes.size }
+                    ?: 0
+                when {
+                    healStrokeCount <= 0 -> -1
+                    state.selectedHealStrokeIndex in 0 until healStrokeCount -> state.selectedHealStrokeIndex
+                    else -> healStrokeCount - 1
+                }
             }
             val validEditingLayer = state.editingLayerMaskId?.let { hState.currentGraph.findLayer(it) }
             val isEditingLayerMask = state.isMaskEditingMode && validEditingLayer != null
             val selectedNodeMaskStack = if (isEditingLayerMask) {
-                validEditingLayer?.effectiveMaskStack()
+                validEditingLayer.effectiveMaskStack()
             } else {
                 validSelected?.let { hState.currentGraph.findNode(it) }?.effectiveMaskStack()
             }
-            val selectedKind = validSelected?.let { hState.currentGraph.findNode(it)?.kind }
             val nextMaskMode = if (isEditingLayerMask) {
                 true
             } else {
