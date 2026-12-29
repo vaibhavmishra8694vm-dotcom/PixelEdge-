@@ -368,6 +368,10 @@ fun Modifier.studioCanvasGestures(
                                 spec = spec,
                                 sweepFraction = EditorGestureEngine.HORIZONTAL_SWEEP_FACTOR
                             )
+                            if (kotlin.math.abs(nextVal - lastAppliedValue) <= (spec.max - spec.min) * 0.0002f) {
+                                change.consume()
+                                continue
+                            }
                             if (EditorGestureEngine.crossedDefaultValue(lastAppliedValue, nextVal, spec)) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }

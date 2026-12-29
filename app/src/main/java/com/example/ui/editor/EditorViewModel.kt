@@ -638,6 +638,7 @@ class EditorViewModel(
     fun toggleCurveMiniGraph() = layerController.toggleCurveMiniGraph()
     fun applyActiveParameterValue(value: Float) = layerController.applyActiveParameterValue(value)
     fun resetActiveParameter() = layerController.resetActiveParameter()
+    fun beginParameterDragSession() = layerController.beginParameterDragSession()
     fun endParameterDragSession() = layerController.endParameterDragSession()
     fun onGestureStarted(axisLock: GestureAxisLock) = layerController.onGestureStarted(axisLock)
     fun onGestureEnded() = layerController.onGestureEnded()

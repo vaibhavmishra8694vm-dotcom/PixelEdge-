@@ -86,6 +86,8 @@ fun EditorToolActionBar(
     activeParams: List<AdjustableParamSpec> = emptyList(),
     onSelectParamIndex: (Int) -> Unit = {},
     onDragSessionBoundary: () -> Unit = {},
+    onDragStart: () -> Unit = onDragSessionBoundary,
+    onDragEnd: () -> Unit = onDragSessionBoundary,
     paramIndex: Int = 0,
     paramCount: Int = 0,
     modifier: Modifier = Modifier
@@ -146,8 +148,8 @@ fun EditorToolActionBar(
                         paramCount = paramCount.coerceAtLeast(rulerParams.size),
                         onValueChange = onParamValueChange,
                         onResetParam = onResetParam,
-                        onDragStart = onDragSessionBoundary,
-                        onDragEnd = onDragSessionBoundary
+                        onDragStart = onDragStart,
+                        onDragEnd = onDragEnd
                     )
                 } else {
                     val resetDesc = stringResource(R.string.editor_tool_reset_param, activeSpec.label)
@@ -227,10 +229,22 @@ fun EditorToolActionBar(
                                 }
                             }
                         }
+                        val sliderDragging = androidx.compose.runtime.remember(activeSpec.key) {
+                            androidx.compose.runtime.mutableStateOf(false)
+                        }
                         Slider(
                             value = currentValue.coerceIn(activeSpec.min, activeSpec.max),
-                            onValueChange = onParamValueChange,
-                            onValueChangeFinished = onDragSessionBoundary,
+                            onValueChange = { next ->
+                                if (!sliderDragging.value) {
+                                    sliderDragging.value = true
+                                    onDragStart()
+                                }
+                                onParamValueChange(next)
+                            },
+                            onValueChangeFinished = {
+                                sliderDragging.value = false
+                                onDragEnd()
+                            },
                             valueRange = activeSpec.min..activeSpec.max,
                             colors = SliderDefaults.colors(
                                 thumbColor = colorScheme.primary,

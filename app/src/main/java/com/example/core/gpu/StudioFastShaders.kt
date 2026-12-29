@@ -46,26 +46,43 @@ object StudioFastShaders {
         }
 
         vec3 fastExposureTone(vec3 rgb, vec4 p, vec4 p2) {
-            vec3 outRgb = max(rgb, vec3(0.0)) * exp2(p.x);
-            float contrastPow = pow(2.0, p.y * 0.85);
-            vec3 pivot = vec3(0.18);
-            vec3 safePos = max(outRgb, vec3(0.00001));
-            outRgb = pivot * pow(safePos / pivot, vec3(contrastPow));
-
-            float lum = max(luma(outRgb), 0.0);
-            float shadowMask = 1.0 - smoothstep(0.02, 0.35, lum);
-            float highlightMask = smoothstep(0.35, 1.35, lum);
-            outRgb = outRgb * exp2(p.w * 1.35 * shadowMask) * exp2(p.z * 1.15 * highlightMask);
-
-            float whiteMask = smoothstep(0.45, 1.15, max(luma(outRgb), 0.0));
-            outRgb = outRgb * exp2(p2.x * 0.95 * whiteMask);
-
-            float blackLift = p2.y * 0.045;
-            float toeMask = 1.0 - smoothstep(0.0, 0.28, max(luma(outRgb), 0.0));
-            return max(outRgb + vec3(blackLift * toeMask), vec3(0.0));
+            vec3 outRgb = max(rgb, vec3(0.0));
+            if (abs(p.x) > 0.0005) {
+                outRgb *= exp2(p.x);
+            }
+            if (abs(p.y) > 0.0005) {
+                float contrastPow = pow(2.0, p.y * 0.85);
+                vec3 pivot = vec3(0.18);
+                vec3 safePos = max(outRgb, vec3(0.00001));
+                outRgb = pivot * pow(safePos / pivot, vec3(contrastPow));
+            }
+            if (abs(p.w) > 0.0005 || abs(p.z) > 0.0005) {
+                float lum = max(luma(outRgb), 0.0);
+                float gain = 1.0;
+                if (abs(p.w) > 0.0005) {
+                    float shadowMask = 1.0 - smoothstep(0.02, 0.35, lum);
+                    gain *= exp2(p.w * 1.35 * shadowMask);
+                }
+                if (abs(p.z) > 0.0005) {
+                    float highlightMask = smoothstep(0.35, 1.35, lum);
+                    gain *= exp2(p.z * 1.15 * highlightMask);
+                }
+                outRgb *= gain;
+            }
+            if (abs(p2.x) > 0.0005) {
+                float whiteMask = smoothstep(0.45, 1.15, max(luma(outRgb), 0.0));
+                outRgb *= exp2(p2.x * 0.95 * whiteMask);
+            }
+            if (abs(p2.y) > 0.0005) {
+                float blackLift = p2.y * 0.045;
+                float toeMask = 1.0 - smoothstep(0.0, 0.28, max(luma(outRgb), 0.0));
+                outRgb = max(outRgb + vec3(blackLift * toeMask), vec3(0.0));
+            }
+            return outRgb;
         }
 
         vec3 fastWhiteBalance(vec3 rgb, vec4 p) {
+            if (abs(p.x) <= 0.0005 && abs(p.y) <= 0.0005) return max(rgb, vec3(0.0));
             float temp = p.x * 0.32;
             float tint = p.y * 0.24;
             vec3 gains = vec3(
@@ -91,13 +108,16 @@ object StudioFastShaders {
             outRgb = outRgb * exp2(wheelTint * 0.95 + vec3(wheelLum));
             outRgb = max(outRgb + sh.rgb * (0.016 * wShadow) + vec3(sh.a * 0.014 * wShadow), vec3(0.0));
 
-            float lum = luma(outRgb);
-            float maxC = max(outRgb.r, max(outRgb.g, outRgb.b));
-            float minC = min(outRgb.r, min(outRgb.g, outRgb.b));
-            float approxSat = (maxC - minC) / max(maxC, 0.0001);
-            float vibBoost = p.x * (1.0 - clamp(approxSat, 0.0, 1.0));
-            float satFactor = max(0.0, 1.0 + p.y + vibBoost);
-            return max(mix(vec3(lum), outRgb, satFactor), vec3(0.0));
+            if (abs(p.x) > 0.0005 || abs(p.y) > 0.0005) {
+                float lum = luma(outRgb);
+                float maxC = max(outRgb.r, max(outRgb.g, outRgb.b));
+                float minC = min(outRgb.r, min(outRgb.g, outRgb.b));
+                float approxSat = (maxC - minC) / max(maxC, 0.0001);
+                float vibBoost = p.x * (1.0 - clamp(approxSat, 0.0, 1.0));
+                float satFactor = max(0.0, 1.0 + p.y + vibBoost);
+                outRgb = max(mix(vec3(lum), outRgb, satFactor), vec3(0.0));
+            }
+            return outRgb;
         }
 
         vec3 fastColour(vec3 rgb, vec4 p) {
@@ -106,17 +126,21 @@ object StudioFastShaders {
             if (abs(warm) > 0.0005) {
                 outRgb *= vec3(exp2(warm), 1.0, exp2(-warm));
             }
-            float lum = luma(outRgb);
-            float maxC = max(outRgb.r, max(outRgb.g, outRgb.b));
-            float minC = min(outRgb.r, min(outRgb.g, outRgb.b));
-            float approxSat = (maxC - minC) / max(maxC, 0.0001);
-            float vibBoost = p.y * (1.0 - clamp(approxSat, 0.0, 1.0));
-            float satFactor = max(0.0, 1.0 + p.x + vibBoost);
-            return max(mix(vec3(lum), outRgb, satFactor), vec3(0.0));
+            if (abs(p.x) > 0.0005 || abs(p.y) > 0.0005) {
+                float lum = luma(outRgb);
+                float maxC = max(outRgb.r, max(outRgb.g, outRgb.b));
+                float minC = min(outRgb.r, min(outRgb.g, outRgb.b));
+                float approxSat = (maxC - minC) / max(maxC, 0.0001);
+                float vibBoost = p.y * (1.0 - clamp(approxSat, 0.0, 1.0));
+                float satFactor = max(0.0, 1.0 + p.x + vibBoost);
+                outRgb = max(mix(vec3(lum), outRgb, satFactor), vec3(0.0));
+            }
+            return outRgb;
         }
 
         vec3 fastVignette(vec3 rgb, vec2 fullUv, vec4 p, vec4 p2) {
             vec3 safeRgb = max(rgb, vec3(0.0));
+            if (abs(p.x) <= 0.0005) return safeRgb;
             float asp = max(uFullImageAspect, 0.1);
             vec2 centered = (fullUv - vec2(0.5)) * 2.0;
 
